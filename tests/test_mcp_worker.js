@@ -60,6 +60,19 @@ globalThis.fetch = async (url) => {
   const seedFiles = execFileSync('find', [path.join(dir, 'seed'), '-type', 'f'], { encoding: 'utf8' }).trim().split('\n');
   const biggest = Math.max(...seedFiles.map(f => fs.statSync(f).size));
   chk(biggest < 200_000 && fs.statSync(path.join(dir, 'seed', '_tree.json')).size < 64_000, `largest seed shard ${(biggest / 1024).toFixed(0)} KB, the tree map ${(fs.statSync(path.join(dir, 'seed', '_tree.json')).size / 1024).toFixed(0)} KB`);
+  // Keys that hash into the same chunk must not stack into one oversized shard: 40 children
+  // of ~50 KB each start as 52 chunks by size alone, where several share a chunk.
+  {
+    const sh = await import(path.join(ROOT, 'tools', 'mcp_worker', 'shards.js'));
+    const sdir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-shard-'));
+    const blob = 'x'.repeat(50_000); const node = {}; for (let i = 0; i < 40; i++) node['k' + i] = blob;
+    const sr = bs.shard({ big: node }, sdir);
+    const sizes = execFileSync('find', [path.join(sdir, 'seed', 'big'), '-name', 'c*.json'], { encoding: 'utf8' }).trim().split('\n').map(f => fs.statSync(f).size);
+    const back = {}; for (const k of Object.keys(node)) Object.assign(back, JSON.parse(fs.readFileSync(path.join(sdir, 'seed', 'big', `c${sh.chunkIndex(sr.tree.big, k)}.json`), 'utf8')));
+    chk(Math.max(...sizes) <= bs.CHUNK_CAP + 1024 && sizes.length === sr.tree.big.c, `colliding keys: heaviest shard ${(Math.max(...sizes) / 1024).toFixed(0)} KB of ${sizes.length}, under the ${(bs.CHUNK_CAP / 1024).toFixed(0)} KB cap`);
+    chk(Object.keys(back).length === 40 && back.k17 === blob, 'and every key is still found where the tree map says it is');
+    fs.rmSync(sdir, { recursive: true, force: true });
+  }
   const rootLs = JSON.parse(fs.readFileSync(path.join(dir, 'seed', '_ls.json'), 'utf8'));
   chk(rootLs.keys.every(k => rootLs.doc[k]), 'every top-level section has a line in the data dictionary');
   const truth = bs.loadAll(path.join(ROOT, 'seeds'));

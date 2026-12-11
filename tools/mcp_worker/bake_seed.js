@@ -151,6 +151,7 @@ export function loadAll(seedDir) {
 
 const dump = (file, obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj)); };
 const size = v => Buffer.byteLength(JSON.stringify(v === undefined ? null : v));
+export const CHUNK_CAP = 2 * LIMIT;      // no shard heavier than this, however the keys hash
 
 // Cut the tree into directories + chunks (layout in shards.js). Returns the tree map.
 export function shard(root, outDir) {
@@ -163,6 +164,15 @@ export function shard(root, outDir) {
     const split = sized.filter(([, v, s]) => s > LIMIT && v && typeof v === "object").map(([k]) => k);
     const small = sized.reduce((a, [k, , s]) => a + (split.includes(k) ? 0 : s), 0);
     const rec = { t: isList ? "list" : "dict", n: keys.length, c: Math.max(1, Math.ceil(small / (LIMIT * 0.6))), split };
+    // A dict child lands in chunk hash(key) % c, so the chunks are only even ON AVERAGE: a
+    // few children near LIMIT that hash together stack into one shard several times the
+    // size (a seed refresh once grew one to 225 KB and failed the bake's own size check).
+    // Add chunks until the heaviest is under CHUNK_CAP. The Worker reads c from the tree
+    // map, so the count is free to move; every child here is <= LIMIT,
+    // so a count that separates them is never far off (the bound only stops a runaway).
+    const kept = sized.filter(([k]) => !split.includes(k));
+    const heaviest = () => { const w = new Array(rec.c).fill(0); for (const [k, , s] of kept) w[chunkIndex(rec, k)] += s; return Math.max(0, ...w); };
+    for (const most = rec.c * 4 + 16; rec.c < most && heaviest() > CHUNK_CAP;) rec.c++;
     tree[parts.join(SEP)] = rec;
     const chunks = Array.from({ length: rec.c }, () => ({}));
     for (const [k, v] of sized) {
