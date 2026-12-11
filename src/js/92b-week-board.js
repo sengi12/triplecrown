@@ -145,6 +145,10 @@ function tcBoardLanded(){
     if(sig!==_tcBoard.sig){
       const first=!_tcBoard.sig; _tcBoard.sig=sig;
       if(typeof renderSidebar==='function') tcRepaintWhenIdle('sidebar', renderSidebar);
+      // the Game Center, when it is up: it was drawn before this read landed (its own read of
+      // the same board may have failed), and with no game picked yet the live poll below has
+      // nothing to repaint it for — it used to wait out its one-minute timer on "loading games…"
+      try{ if(typeof gcPanelVisible==='function' && gcPanelVisible() && typeof renderRightSidebar==='function') tcRepaintWhenIdle('rsb', renderRightSidebar); }catch(e){}
       // a game kicked off or went final: the Live view's week sliders, "thru wk" chip and
       // games-played counts follow the games as they happen — redraw the page (idle-guarded)
       if(!first && typeof tcLiveViewOn==='function' && tcLiveViewOn() && typeof renderContent==='function') tcRepaintWhenIdle('content', renderContent);

@@ -2189,6 +2189,9 @@ body.gcm-open .gcm-scrim{background:rgba(0,0,0,.35);pointer-events:auto;}
 .rsb-hide,.rsb-show{width:24px;}
 .rsb-seg .rsb-btn.active .tc-ico,.rsb-seg .rsb-btn.active:hover .tc-ico{color:var(--on-accent,#fff);}
 .rsb-btn .tc-ico{color:currentColor;}
+/* The scoreboard could not be read: the message wraps in the phone's rail and carries a retry. */
+.gc-boarderr{white-space:normal;line-height:1.5;flex:1 1 auto;}
+.gc-retry{margin-left:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--border);background:transparent;color:var(--accent);font:inherit;font-weight:600;cursor:pointer;}
 /* ── Coaching Playbook Modal + Insights ───────────────────────────────────── */
 
 /* Click affordances for coaching-scheme entry points */
@@ -11677,16 +11680,60 @@ function gcOwnerOf(pid){
   return '';
 }
 // The board for any week (the current week reuses the live board).
+// A read that FAILS is remembered (_gc.fail) and says so: ESPN's edge answers some networks
+// (a VPN's exit, a content blocker) with a bare 403 that carries no CORS header, so the
+// browser rejects the fetch — and the list used to sit on "loading games…" for good, the
+// rejection swallowed and nothing left to ask again. Now the list names the failure, offers
+// a retry, and asks again on its own with a growing pause (5 s … 60 s) while it is on screen.
+// A week ESPN answers with no games at all reads as "no games this week", not as loading.
+const GC_BOARD_RETRY = [5, 15, 30, 60];        // seconds before the next automatic read
+const GC_BOARD_EMPTY_TTL = 5*60*1000;
+function gcBoardKey(wk){ return `${TC_SEASON.year}|${wk}`; }
+function gcBoardFail(wk){ return (_gc.fail && _gc.fail[gcBoardKey(wk)]) || null; }
+function gcBoardRepaint(){
+  try{ if(typeof tcRepaintWhenIdle==='function') tcRepaintWhenIdle('rsb', renderRightSidebar); else renderRightSidebar(); }catch(e){}
+}
+function gcBoardRetryIn(ms){
+  if(typeof setTimeout!=='function') return;
+  if(_gc.retryT) clearTimeout(_gc.retryT);
+  _gc.retryT=setTimeout(()=>{ _gc.retryT=null; if(typeof gcPanelVisible!=='function' || gcPanelVisible()) gcBoardRepaint(); }, ms);
+  if(_gc.retryT && typeof _gc.retryT.unref==='function') _gc.retryT.unref();
+}
+// The "Try again" button: forget the failure and read now (the live board too).
+function gcRetryBoard(ev){
+  if(ev && ev.stopPropagation) ev.stopPropagation();
+  const key=gcBoardKey(gcWeek());
+  if(_gc.fail && _gc.fail[key]) _gc.fail[key].at=0;
+  if(_gc.empty) delete _gc.empty[key];
+  if(typeof _tcBoard!=='undefined' && _tcBoard) _tcBoard.at=0;
+  renderRightSidebar();
+}
 function gcBoard(wk){
   // the live board is the TRACKER's week (the finished week holds through Tuesday); another
   // week — the coming one, asked for on a Tuesday — reads its own board, never that one
   const cur=(typeof tcBoardWeek==='function') ? tcBoardWeek() : Math.max(1, Number(TC_SEASON.week||1));
-  if(wk===cur && typeof tcWeekBoard==='function'){ const b=tcWeekBoard(); if(b && Object.keys(b).length) return b; }
-  const key=`${TC_SEASON.year}|${wk}`;
+  const key=gcBoardKey(wk);
+  if(!_gc.fail) _gc.fail={}; if(!_gc.empty) _gc.empty={};
+  if(wk===cur && typeof tcWeekBoard==='function'){ const b=tcWeekBoard(); if(b && Object.keys(b).length){ delete _gc.fail[key]; return b; } }
   if(_gc.boards[key]) return _gc.boards[key];
-  if(!_gc.busy[key] && typeof sleeperFetch==='function' && typeof TC_BOARD_URL==='function'){
+  if(_gc.empty[key] && Date.now()-_gc.empty[key]<GC_BOARD_EMPTY_TTL) return {};
+  const f=_gc.fail[key];
+  const wait=f ? GC_BOARD_RETRY[Math.min(GC_BOARD_RETRY.length, f.n)-1]*1000 : 0;
+  if(!_gc.busy[key] && !(f && Date.now()-f.at<wait) && typeof sleeperFetch==='function' && typeof TC_BOARD_URL==='function'){
     _gc.busy[key]=true;
-    sleeperFetch(TC_BOARD_URL(TC_SEASON.year, wk)).then(b=>{ const t=tcParseBoard(b); if(Object.keys(t).length){ _gc.boards[key]=t; renderRightSidebar(); } }).catch(()=>{}).finally(()=>{ _gc.busy[key]=false; });
+    sleeperFetch(TC_BOARD_URL(TC_SEASON.year, wk)).then(b=>({ t:tcParseBoard(b), ok:!!(b && Array.isArray(b.events)) })).then(r=>{
+      _gc.busy[key]=false;
+      if(Object.keys(r.t).length){ _gc.boards[key]=r.t; delete _gc.fail[key]; delete _gc.empty[key]; }
+      else if(r.ok){ _gc.empty[key]=Date.now(); delete _gc.fail[key]; }       // ESPN answered: the week has no games
+      else throw new Error('no scoreboard');
+      gcBoardRepaint();
+    }).catch(e=>{
+      _gc.busy[key]=false;
+      const n=((_gc.fail[key]&&_gc.fail[key].n)||0)+1;
+      _gc.fail[key]={ at:Date.now(), n, msg:String((e&&e.message)||e||'') };
+      gcBoardRepaint();
+      gcBoardRetryIn(GC_BOARD_RETRY[Math.min(GC_BOARD_RETRY.length, n)-1]*1000+250);
+    });
   }
   return null;
 }
@@ -11993,7 +12040,10 @@ function gcOddsHTML(game){
     <span class="gc-odds-imps" title="Implied team totals"><span class="gc-odds-tag">Implied</span>${imp(a,game.away)}${imp(h,game.home)}</span>
   </div>`;
 }
-function gcListHTML(games, picked){
+function gcListHTML(games, picked, fail){
+  // The scoreboard could not be read: say so, and offer the read again (it also retries on
+  // its own) — never an endless "loading games…".
+  if(!games && fail) return `<div class="ld-empty gc-boarderr" role="status">Couldn’t reach ESPN’s scoreboard${fail.n>1?` (${fail.n} tries)`:''}. A VPN or content blocker can block it. <button class="gc-retry" onclick="gcRetryBoard(event)">Try again</button></div>`;
   if(!games) return '<div class="ld-empty">loading games…</div>';
   // Pills: logo, score, the state in the middle (a red dot and the quarter while it is on,
   // FINAL, or the kickoff), score, logo — twice as many games in view as the old cards.
@@ -12048,7 +12098,7 @@ function gcHTML(phone){
     ${gcViewRowHTML()}
     ${weekNav}
     <div class="ld-fmt" title="Points under this scoring">${fmt}</div>
-    <div class="gc-body"><div class="gc-list">${gcListHTML(games, _gc.game)}</div><div class="gc-detail">${game ? gcGameHTML(game, rows, wk) : (games && !games.length ? '<div class="ld-empty">no games this week</div>' : '')}</div></div>
+    <div class="gc-body"><div class="gc-list">${gcListHTML(games, _gc.game, games?null:gcBoardFail(wk))}</div><div class="gc-detail">${game ? gcGameHTML(game, rows, wk) : (games && !games.length ? '<div class="ld-empty">no games this week</div>' : '')}</div></div>
   </div>`;
 }
 // The size buttons every state carries.
@@ -36796,6 +36846,10 @@ function tcBoardLanded(){
     if(sig!==_tcBoard.sig){
       const first=!_tcBoard.sig; _tcBoard.sig=sig;
       if(typeof renderSidebar==='function') tcRepaintWhenIdle('sidebar', renderSidebar);
+      // the Game Center, when it is up: it was drawn before this read landed (its own read of
+      // the same board may have failed), and with no game picked yet the live poll below has
+      // nothing to repaint it for — it used to wait out its one-minute timer on "loading games…"
+      try{ if(typeof gcPanelVisible==='function' && gcPanelVisible() && typeof renderRightSidebar==='function') tcRepaintWhenIdle('rsb', renderRightSidebar); }catch(e){}
       // a game kicked off or went final: the Live view's week sliders, "thru wk" chip and
       // games-played counts follow the games as they happen — redraw the page (idle-guarded)
       if(!first && typeof tcLiveViewOn==='function' && tcLiveViewOn() && typeof renderContent==='function') tcRepaintWhenIdle('content', renderContent);

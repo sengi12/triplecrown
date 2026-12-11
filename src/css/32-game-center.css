@@ -779,3 +779,6 @@ body.gcm-open .gcm-scrim{background:rgba(0,0,0,.35);pointer-events:auto;}
 .rsb-hide,.rsb-show{width:24px;}
 .rsb-seg .rsb-btn.active .tc-ico,.rsb-seg .rsb-btn.active:hover .tc-ico{color:var(--on-accent,#fff);}
 .rsb-btn .tc-ico{color:currentColor;}
+/* The scoreboard could not be read: the message wraps in the phone's rail and carries a retry. */
+.gc-boarderr{white-space:normal;line-height:1.5;flex:1 1 auto;}
+.gc-retry{margin-left:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--border);background:transparent;color:var(--accent);font:inherit;font-weight:600;cursor:pointer;}
