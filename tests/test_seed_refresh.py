@@ -526,5 +526,69 @@ chk("actions/cache/restore@v4" in wf and "actions/cache/save@v4" in wf
     and "if: always() && steps.probe.outputs.stale == 'true'" in wf.split("Save scrape cache")[1][:200],
     "the scrape cache is saved by an explicit step that runs even when the job is cancelled at its timeout — the pages a crawl did fetch are kept for the next run")
 
+print("=== the looks do not depend on GitHub delivering a cron ===")
+# GitHub delivered 3-6 scheduled runs a day of the ~26 asked for (December 2026), so nflverse's
+# Thursday-night play-by-play waited twelve hours for a look. In season the probe step now
+# watches, and each run hands over to the next.
+probe = wf.split("id: probe")[1].split("- name:")[0]
+chk("while :; do" in probe and "seed_refresh.py --check" in probe and "LOOK_EVERY_MINUTES: 10" in probe
+    and "sleep 60" in probe, "the probe step looks again every ten minutes instead of once")
+chk("01|02|09|10|11|12" in probe and '[ "$DRY_RUN" = "true" ] || [ -n "$FORCE" ]' in probe,
+    "it watches only in season, and a dry run or a forced refresh still gets one look and an answer")
+chk("yielding the watch" in probe and 'status == \\"pending\\"' in probe,
+    "a run queued behind the watch (a manual dispatch) is let through at once")
+hand = wf.split("Hand the watch to the next run")[1].split("- name:")[0]
+chk("if: success() && github.event.inputs.dry_run != 'true'" in hand and "gh workflow run refresh-seed.yml --ref main" in hand,
+    "a run that ended well dispatches its successor; a failed one does not (no rebuild-and-fail loop)")
+chk("it carries the watch on" in hand, "and never a second successor while one is already waiting")
+chk("github.event.schedule" not in wf.split("jobs:")[1], "no step is pinned to which cron line fired")
+chk("--carried-due" in probe and "--carried ${{ steps.probe.outputs.carried }}" in wf
+    and "steps.probe.outputs.mm == 'true'" in wf and "steps.probe.outputs.tv == 'true'" in wf,
+    "the trade-values and market-model refits are asked of the state file, and recorded there")
+
+print("=== the carried refits are due on elapsed time ===")
+_now = 2_000_000_000
+chk(SR.carried_due({}, _now) == ["trade_values", "market_model"], "never recorded: both are due")
+_st = {"carried": {"trade_values": {"last": _now - 3 * 3600}, "market_model": {"last": _now - 2 * SR.DAY}}}
+chk(SR.carried_due(_st, _now) == [], "trade values 3h ago, market model 2d ago: neither")
+_st["carried"]["trade_values"]["last"] = _now - 21 * 3600
+chk(SR.carried_due(_st, _now) == ["trade_values"], "trade values 21h ago: due, whichever run comes next")
+_st["carried"]["market_model"]["last"] = _now - 7 * SR.DAY
+chk(SR.carried_due(_st, _now) == ["trade_values", "market_model"], "market model a week ago: due on any day, not only a Monday slot")
+chk(SR.carried_due({"carried": {"trade_values": {"last": _now}, "market_model": {"last": _now}}}, _now, {"market_model"}) == ["market_model"],
+    "a forced one is due regardless")
+
+print("=== a rejected sidecar is not rebuilt on every look ===")
+# Its stamps stay unconsumed so it is retried — which, with a look every ten minutes and a
+# run always watching, would be a rebuild every quarter of an hour.
+import io, contextlib
+
+
+def _check(state):
+    was = (SR.load_state, SR.nflverse_stale, SR.pulse_lines, SR._SEED_STATE, sys.argv)
+    SR.load_state = lambda: state
+    SR.nflverse_stale = lambda st, tags=None, bucket="nflverse": (bucket == "upstream_inseason", {"pbp": "new"}, [])
+    SR.pulse_lines = lambda *a, **k: []
+    SR._SEED_STATE = {"season": 2026, "season_type": "regular", "week": 14}
+    sys.argv = ["seed_refresh.py", "--check"]
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            SR.main()
+    finally:
+        SR.load_state, SR.nflverse_stale, SR.pulse_lines, SR._SEED_STATE, sys.argv = was
+    return buf.getvalue()
+
+
+_t = time.time()
+_fresh = {n: {"last": _t} for n in SR.SOURCES}
+out = _check({"sources": dict(_fresh)})
+chk("[REFRESH] inseason" in out and "upstream release changed" in out, "upstream moved: the sidecar is rebuilt")
+out = _check({"sources": dict(_fresh, inseason={"last": _t, "attempt": _t - 10 * 60})})
+chk("[  skip ] inseason" in out and "rejected 10m ago" in out and "Nothing is stale" in out,
+    "rejected ten minutes ago: this look leaves it alone")
+out = _check({"sources": dict(_fresh, inseason={"last": _t, "attempt": _t - 45 * 60})})
+chk("[REFRESH] inseason" in out, "rejected 45 minutes ago: it is tried again")
+
 print(f"\nRESULT: {'PASS' if FAILED == 0 else 'MISS'} ({PASS}/{PASS + FAILED} checks)")
 sys.exit(0 if FAILED == 0 else 1)

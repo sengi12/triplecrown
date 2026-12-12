@@ -24,26 +24,25 @@ name: Refresh seed data
 
 on:
   schedule:
-    # Odd off-peak minutes: GitHub delays on-the-hour crons by hours under load
-    # (the old 09:00 slot fired ~13:25).
-    #   • Two daily slots, year round: the general sources (Sleeper, FantasyPros,
-    #     contracts, …) and the Monday market-model refit (13:17 slot only).
-    #   • In season (Sep–Feb), a LOOK every two hours. nflverse posts a game's
-    #     play-by-play at an irregular hour the morning after — its workflow fires
-    #     at 05:33 UTC after TNF/SNF/MNF, 09:03 daily, 22:03 and 00:07 UTC around
-    #     the Sunday windows, each pushed later by GitHub's own queue — so no fixed
-    #     slot can chase it. A look is cheap: the probe step below reads the release
-    #     timestamps (stdlib only, no cache, no pandas) and the heavy steps run only
-    #     when something the sidecar reads has actually moved.
-    - cron: '37 6 * * *'             # ~06:37 UTC nominal
-    - cron: '17 13 * * *'            # ~13:17 UTC — also the Monday market-model slot
-    # In season the looks follow the games. nflverse posts the early-window games around
-    # 22:03 UTC Sunday, the late window ~00:07 Monday, SNF ~05:33 Monday and a full pass
-    # ~09:03 — each delayed 0-4h by GitHub's queue (2026-09-13: 20:56, 04:48, 10:56 UTC).
-    # Sunday and Monday look every half hour; other days hourly. A look that finds nothing
-    # ends at the probe step in under a minute.
-    - cron: '11,41 * * 1,2,9-12 0,1'   # in-season Sun+Mon: every 30 minutes
-    - cron: '41 * * 1,2,9-12 2-6'      # in-season Tue–Sat: hourly
+    # THE CRON LINES ARE A SAFETY NET, NOT THE CLOCK. GitHub treats `schedule` as best effort:
+    # in December 2026 it delivered 3-6 runs a day of the ~26 these lines ask for (48 on a
+    # Sunday), at arbitrary minutes, with gaps of 12-18 hours — so Thursday night's
+    # play-by-play, posted by nflverse at 10:03 UTC, was first LOOKED for at 22:20. No cron
+    # spacing fixes that.
+    #
+    # What keeps the looks regular in season is the job itself: the probe step WATCHES —
+    # it looks every ten minutes for up to three hours, goes on to the heavy steps the moment
+    # something has moved, and the last step dispatches the next run (workflow_dispatch is
+    # not subject to the schedule queue). One run is always watching; a look is one small
+    # request per release. The cron lines below only restart that chain when it breaks (a
+    # failed or cancelled run does not hand over), and carry the offseason, when nothing
+    # watches and two looks a day are plenty.
+    #
+    # Odd minutes on purpose: on-the-hour crons are the most delayed of all.
+    - cron: '37 6 * * *'
+    - cron: '17 13 * * *'
+    - cron: '11,41 * * 1,2,9-12 0,1'   # in-season Sun+Mon: every 30 minutes (as delivered)
+    - cron: '41 * * 1,2,9-12 2-6'      # in-season Tue–Sat: hourly (as delivered)
   workflow_dispatch:
     inputs:
       force:
@@ -69,7 +68,9 @@ permissions:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # A watch of up to three hours, then the heavy steps (each with its own limit below — the
+    # old flat 90 minutes is now the refresh step's).
+    timeout-minutes: 350
 
     steps:
       - name: Checkout
@@ -80,52 +81,79 @@ jobs:
         with:
           python-version: '3.11'
 
-      # ── Look before you lift ────────────────────────────────────────────────
-      # The weekly market-model refit is pinned to ONE slot (Monday 13:17 UTC) so
-      # the two-hourly in-season looks do not each re-crawl ~1.5k draft pages.
-      - name: Is the weekly market-model refit due?
-        id: mm
-        run: |
-          if { [ "$(date -u +%u)" = "1" ] && [ "${{ github.event.schedule }}" = "17 13 * * *" ]; } \
-             || [ "${{ github.event.inputs.force }}" = "market_model" ]; then
-            echo "due=true"  >> "$GITHUB_OUTPUT"
-          else
-            echo "due=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # The trade calculator (tools/trade_corpus.py) re-crawls real Sleeper dynasty trades and
-      # re-fits the tradesourced blend DAILY — pinned to the single 06:37 slot so the in-season
-      # two-hourly looks don't each re-crawl. The crawl is incremental (completed-week legs cache
-      # forever), so day 2+ only pays for the current week's new trades and any new leagues.
-      - name: Is the daily trade-values refresh due?
-        id: tv
-        run: |
-          if [ "${{ github.event.schedule }}" = "37 6 * * *" ] \
-             || [ "${{ github.event.inputs.force }}" = "trade_values" ]; then
-            echo "due=true"  >> "$GITHUB_OUTPUT"
-          else
-            echo "due=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # The probe is tools/seed_refresh.py --check: it reads every upstream stamp,
-      # prints the nflverse pulse (which games the live sidecar holds vs. what
-      # nflverse has published since — also written to this run's summary), and
-      # says what is stale. Nothing stale and no refit due → the run ends here, in
-      # under a minute, with no cache restore and no pip install.
-      - name: Probe upstream
+      # ── Look before you lift — and keep looking ─────────────────────────────
+      # The probe is tools/seed_refresh.py --check: it reads every upstream stamp, prints the
+      # nflverse pulse (which games the live sidecar holds vs. what nflverse has published
+      # since — the last look is also written to this run's summary), and says what is stale.
+      # Stdlib only: no cache restore, no pip install.
+      #
+      # In season the step WATCHES instead of looking once: every ten minutes, for up to three
+      # hours, until something is stale — then the heavy steps run at once. A release nflverse
+      # posts is picked up within ten minutes of its timestamp moving, whatever GitHub's
+      # schedule queue is doing (see the note on the cron lines).
+      #
+      # The carried refits (trade values daily, market model weekly) are due on ELAPSED TIME
+      # read from seeds/refresh-state.json (seed_refresh.py CARRIED) — not on which cron line
+      # fired. They were pinned to "the 06:37 run" and "Monday's 13:17 run"; those runs arrive
+      # hours late or never, and a late run of another line does not carry the slot.
+      #
+      # While waiting, the step yields the moment another run of this workflow queues up
+      # behind it (a manual dispatch, a cron delivery): that run does the next look, so a
+      # forced refresh never sits behind a three-hour watch.
+      - name: Probe upstream (in season, watch until something moves)
         id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event.inputs.force }}
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+          WATCH_MINUTES: 180
+          LOOK_EVERY_MINUTES: 10
         run: |
           set -o pipefail
           ARGS=""
-          if [ -n "${{ github.event.inputs.force }}" ]; then
-            ARGS="--force ${{ github.event.inputs.force }}"
-          fi
-          python3 tools/seed_refresh.py --check $ARGS 2>&1 | tee probe.log
-          if grep -q '^Nothing is stale' probe.log && [ "${{ steps.mm.outputs.due }}" != "true" ] && [ "${{ steps.tv.outputs.due }}" != "true" ]; then
-            echo "stale=false" >> "$GITHUB_OUTPUT"
-            echo "nothing moved upstream — stopping before the heavy steps"
+          if [ -n "$FORCE" ]; then ARGS="--force $FORCE"; fi
+          # Watch only in season (the months the in-season cron lines cover), and never on a
+          # dry run or a forced refresh — those want one look and an answer.
+          WATCH=0
+          case "$(date -u +%m)" in 01|02|09|10|11|12) WATCH=$((WATCH_MINUTES * 60)) ;; esac
+          if [ "$DRY_RUN" = "true" ] || [ -n "$FORCE" ]; then WATCH=0; fi
+          waiting() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/refresh-seed.yml/runs?per_page=20" \
+              --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and (.status == \"pending\" or .status == \"queued\" or .status == \"requested\" or .status == \"waiting\"))] | length" 2>/dev/null || echo 0
+          }
+          SUMMARY="$GITHUB_STEP_SUMMARY"
+          START=$(date +%s)
+          STALE=false; CARRIED=""; LOOKS=0
+          while :; do
+            LOOKS=$((LOOKS + 1))
+            # The state file is the memory between looks, and another run (or a person) may
+            # have moved it since this one checked out.
+            if [ "$LOOKS" -gt 1 ]; then git pull -q --ff-only origin main || true; fi
+            echo "::group::look $LOOKS — $(date -u +%H:%M) UTC"
+            : > "$RUNNER_TEMP/pulse.md"
+            GITHUB_STEP_SUMMARY="$RUNNER_TEMP/pulse.md" python3 tools/seed_refresh.py --check $ARGS 2>&1 | tee probe.log
+            CARRIED=$(python3 tools/seed_refresh.py --carried-due $ARGS)
+            echo "carried refits due: ${CARRIED:-none}"
+            echo "::endgroup::"
+            if ! grep -q '^Nothing is stale' probe.log || [ -n "$CARRIED" ]; then STALE=true; break; fi
+            if [ $(( $(date +%s) - START )) -ge "$WATCH" ]; then break; fi
+            for _ in $(seq "$LOOK_EVERY_MINUTES"); do
+              sleep 60
+              if [ "$(waiting)" != "0" ]; then
+                echo "another run is queued behind this one — yielding the watch to it"
+                break 2
+              fi
+            done
+          done
+          cat "$RUNNER_TEMP/pulse.md" >> "$SUMMARY" || true
+          echo "stale=$STALE" >> "$GITHUB_OUTPUT"
+          case " $CARRIED " in *" market_model "*) echo "mm=true" >> "$GITHUB_OUTPUT" ;; *) echo "mm=false" >> "$GITHUB_OUTPUT" ;; esac
+          case " $CARRIED " in *" trade_values "*) echo "tv=true" >> "$GITHUB_OUTPUT" ;; *) echo "tv=false" >> "$GITHUB_OUTPUT" ;; esac
+          echo "carried=$(echo $CARRIED | tr ' ' ',')" >> "$GITHUB_OUTPUT"
+          if [ "$STALE" = "true" ]; then
+            echo "something moved after $LOOKS look(s) — on to the heavy steps"
           else
-            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "nothing moved in $LOOKS look(s) — stopping before the heavy steps"
           fi
 
       # nflverse metrics need pandas/pyarrow; the OL grades pipeline additionally needs
@@ -172,7 +200,7 @@ jobs:
             seed-cache-
 
       # ── Market-model self-training ──────────────────────────────────────────
-      # Once a week, re-crawl real completed drafts of the current season and
+      # Once a week (on elapsed time — see the probe step), re-crawl real completed drafts of the current season and
       # re-fit the advisory's survival calibration (eps/tau) from them, so the
       # model tracks THIS year's rooms instead of the year it was hand-fitted.
       # The blob is committed (seeds/market_model.json) and baked into the seed
@@ -180,16 +208,20 @@ jobs:
       # emit anything from a thin corpus — so the worst case is "keep last week's".
       # Weekly, not daily: parameters move slowly and the crawl is ~1.5k polite
       # requests cold (cheap warm — cache/corpus rides the scrape cache below).
-      - name: Refresh market model (Monday 13:17 slot)
-        if: steps.mm.outputs.due == 'true'
+      - name: Refresh market model (weekly)
+        if: steps.probe.outputs.mm == 'true' && github.event.inputs.dry_run != 'true'
+        timeout-minutes: 45
         run: python3 tools/draft_corpus.py refresh --out seeds/market_model.json 2>&1 | tail -5
 
-      # Re-crawl real Sleeper dynasty trades and re-fit the tradesourced blend the League
+      # Daily (on elapsed time — see the probe step; it used to be pinned to the 06:37 cron
+      # slot, which mostly never arrived): re-crawl real Sleeper dynasty trades and re-fit the
+      # tradesourced blend the League
       # Analyzer bakes into seeds/trade_values.json. Incremental against the restored scrape
       # cache; the fitter keeps the prior blob rather than publish a thin one, so a bad crawl
-      # day can't gut the calculator. --force-build below makes sure the new blob is baked.
-      - name: Refresh trade values (daily 06:37 slot)
-        if: steps.tv.outputs.due == 'true'
+      # day can't gut the calculator. --carried below makes sure the new blob is baked.
+      - name: Refresh trade values (daily)
+        if: steps.probe.outputs.tv == 'true' && github.event.inputs.dry_run != 'true'
+        timeout-minutes: 45
         run: |
           python3 tools/trade_corpus.py refresh \
             --league 1390789974332284928 --league 1392212815044939776 \
@@ -206,6 +238,7 @@ jobs:
       - name: Decide and refresh
         id: refresh
         if: steps.probe.outputs.stale == 'true'
+        timeout-minutes: 90
         run: |
           set -o pipefail
           ARGS=""
@@ -215,10 +248,11 @@ jobs:
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS="$ARGS --dry-run"
           fi
-          # A refit-only day (the weekly market model, or the daily trade values) can leave every
-          # upstream source unchanged; --force-build rebuilds anyway so the carried artifact lands.
-          if [ "${{ steps.mm.outputs.due }}" = "true" ] || [ "${{ steps.tv.outputs.due }}" = "true" ]; then
-            ARGS="$ARGS --force-build"
+          # A refit-only look (the weekly market model, or the daily trade values) can leave every
+          # upstream source unchanged; --carried rebuilds anyway so the refit artifact lands, and
+          # records the refit in the state file — that record is what makes it due again.
+          if [ -n "${{ steps.probe.outputs.carried }}" ] && [ "${{ github.event.inputs.dry_run }}" != "true" ]; then
+            ARGS="$ARGS --carried ${{ steps.probe.outputs.carried }}"
           fi
           python3 tools/seed_refresh.py $ARGS 2>&1 | tee refresh.log
 
@@ -263,6 +297,7 @@ jobs:
       # change upstream, a codec mismatch — which the refresher's count guards would miss.
       - name: Rebuild app and run tests
         if: steps.probe.outputs.stale == 'true' && github.event.inputs.dry_run != 'true'
+        timeout-minutes: 40
         run: |
           python3 build.py
           # The whole run goes to a file; the log shows the summary, and on red the failing
@@ -345,6 +380,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --ref main
+
+      # ── Hand the watch on ───────────────────────────────────────────────────
+      # In season, a run that ended well starts its successor, which goes straight back to
+      # watching — that chain, not the cron, is what makes the looks regular. Not when a run
+      # is already queued behind this one (it IS the successor; the concurrency group keeps
+      # one running and one waiting, so the chain can never fork). And not after a failure:
+      # a red suite would otherwise rebuild and fail again every quarter of an hour, all day.
+      # A failed or cancelled run leaves the restart to the next cron delivery, which is the
+      # same few-times-a-day retry a failure got before.
+      - name: Hand the watch to the next run (in season)
+        if: success() && github.event.inputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$(date -u +%m)" in 01|02|09|10|11|12) ;; *) echo "offseason — the two daily cron looks are enough"; exit 0 ;; esac
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/refresh-seed.yml/runs?per_page=20" \
+                --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and (.status == \"pending\" or .status == \"queued\" or .status == \"requested\" or .status == \"waiting\"))] | length" 2>/dev/null || echo 0)
+          if [ "$n" != "0" ]; then echo "a run is already queued behind this one — it carries the watch on"; exit 0; fi
+          gh workflow run refresh-seed.yml --ref main
+          echo "next watch dispatched"
 
       # A rejected build is the interesting failure: it means a source is blocked or has
       # changed shape. Keep the log so it can be read after the fact.

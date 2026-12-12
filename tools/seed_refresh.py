@@ -35,6 +35,7 @@ USAGE
     python tools/seed_refresh.py                    # refresh what's due, validate, write
     python tools/seed_refresh.py --force ecr,ktc    # refresh these regardless of schedule
     python tools/seed_refresh.py --dry-run          # decide + report, but don't build
+    python tools/seed_refresh.py --carried-due      # which carried refits (trade values, market model) are owed
 """
 import argparse
 import calendar
@@ -482,6 +483,15 @@ def upstream_damped(name, spec, state, now):
 # keeptradecut.com again. A held-back source now waits this long between attempts.
 RETRY_GAP = 1 * DAY
 
+# The same idea for the in-season sidecar, on a shorter leash. A rebuilt sidecar that fails
+# its guard (a companion file that would not download) is rolled back and its upstream
+# stamps are left unconsumed, so the very next look sees "moved" again and rebuilds again.
+# That was bounded by how rarely a look arrived; now that the workflow watches every ten
+# minutes and each run hands over to the next, it would be a rebuild every quarter of an
+# hour for as long as the file stayed broken. Half an hour between attempts still lands a
+# fixed upstream promptly.
+SIDECAR_RETRY_GAP = 30 * 60
+
 
 def due(name, spec, state, now):
     """Is this source due for a refresh?  → (bool, reason)"""
@@ -498,6 +508,31 @@ def due(name, spec, state, now):
     if spec["every"] is not None and age >= spec["every"]:
         return True, f"{age / DAY:.1f}d old (limit {spec['every'] / DAY:.0f}d)"
     return False, f"fresh ({age / DAY:.1f}d of {spec['every'] / DAY:.0f}d)" if spec["every"] else "manual-only"
+
+
+# ── Carried artifacts ─────────────────────────────────────────────────────────
+# seeds/trade_values.json and seeds/market_model.json are refit by their own crawlers
+# (tools/trade_corpus.py, tools/draft_corpus.py) and baked into the seed by the next build.
+# They used to be pinned to ONE cron slot each — "the 06:37 run", "Monday's 13:17 run" — read
+# off github.event.schedule. GitHub delivers a scheduled run hours late or not at all (in
+# December 2026: 3-6 of the ~26 looks asked for per day), and a late run of a different cron
+# line does not carry the pinned slot's schedule string, so the refits simply did not happen:
+# the market model missed three Mondays running. They are due on elapsed time instead, read
+# from the state file, so whichever run comes next picks them up.
+CARRIED = {
+    "trade_values": 20 * 3600,          # daily, with slack so it does not drift an hour a day
+    "market_model": int(6.5 * DAY),     # weekly
+}
+
+
+def carried_due(state, now, forced=()):
+    """Which carried artifacts are owed a refit → [names], in CARRIED order."""
+    out = []
+    for name, every in CARRIED.items():
+        last = (state.get("carried") or {}).get(name, {}).get("last", 0)
+        if name in forced or not last or now - last >= every:
+            out.append(name)
+    return out
 
 
 def invalidate(spec):
@@ -894,12 +929,23 @@ def main():
     ap.add_argument("--force-build", action="store_true",
                     help="rebuild even when nothing upstream is stale, to bake changed carried "
                          "artifacts (market_model / trade_values) into the seed")
+    ap.add_argument("--carried-due", action="store_true",
+                    help="print the carried artifacts owed a refit (space-separated) and exit")
+    ap.add_argument("--carried", default="",
+                    help="comma-separated carried artifacts that were just refit: rebuild to bake "
+                         "them in (as --force-build) and record the refit in the state file")
     ap.add_argument("--build-args", default="", help="extra args passed through to build_seed.py")
     args = ap.parse_args()
 
     state = load_state()
     now = time.time()
     forced = {s.strip() for s in args.force.split(",") if s.strip()}
+    if args.carried_due:
+        print(" ".join(carried_due(state, now, forced)))
+        return 0
+    carried = [c.strip() for c in args.carried.split(",") if c.strip() in CARRIED]
+    if carried:
+        args.force_build = True
     # market_model / trade_values are carried artifacts refreshed by their own workflow gates
     # (draft_corpus / trade_corpus), not build_seed sources — the seed just bakes whatever is
     # on disk. The workflow forwards the same --force string here, so accept and drop them.
@@ -939,6 +985,13 @@ def main():
                 if damped:
                     reasons[name] = dreason
                     upstream_latest.pop(bucket, None)   # keep the old stamps: still stale next run
+                    continue
+                tried = state.get("sources", {}).get(name, {}).get("attempt", 0)
+                if name == "inseason" and tried and 0 <= now - tried < SIDECAR_RETRY_GAP:
+                    reasons[name] = (f"upstream moved, but the rebuilt sidecar was rejected "
+                                     f"{(now - tried) / 60:.0f}m ago — next attempt "
+                                     f"{SIDECAR_RETRY_GAP / 60:.0f}m after that one")
+                    upstream_latest.pop(bucket, None)   # keep the old stamps: still stale next look
                     continue
                 stale.append(name)
                 reasons[name] = "upstream release changed"
@@ -1128,6 +1181,8 @@ def main():
         # The old sidecar stands, so its inputs were NOT consumed: leave the upstream
         # stamps and the anchor alone and the next look tries again.
         upstream_latest.pop("upstream_inseason", None)
+        if "inseason" in stale:
+            held.add("inseason")             # stamps an attempt below: see SIDECAR_RETRY_GAP
         stale = [n for n in stale if n != "inseason"]
     else:
         for _, dst_p in side_backups:
@@ -1169,9 +1224,11 @@ def main():
     for bucket, latest in upstream_latest.items():
         if latest:
             state[bucket] = latest
+    for name in carried:
+        state.setdefault("carried", {})[name] = {"last": int(now), "at": stamp}
     save_state(state)
 
-    log(f"\nRefreshed: {', '.join(stale)}")
+    log(f"\nRefreshed: {', '.join(stale + carried)}")
     log(f"State written to {os.path.relpath(STATE_PATH, ROOT)}")
     return 0
 
