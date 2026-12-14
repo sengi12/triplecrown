@@ -169,9 +169,45 @@ def test_consolidation_calibration():
         fv[f"pS{i}"], fv[f"pM{i}a"], fv[f"pM{i}b"] = (m1 + w2 * m2 + stud * m1) / (1 + stud), m1, m2
     check("two-piece sides alone are collinear → it says nothing rather than guess",
           tc.calibrate_consolidation(flat, lambda t: fv.get(t), half_life_days=None) is None)
+    # One trade holding an asset nobody can value (outside the chart, too rarely traded to be
+    # solved) used to crash the whole refresh: the None check came after a sort that cannot
+    # order None against a float. The blob sat unrefreshed for two months behind it.
+    mixed = trades + [{"A": ["pS0"], "B": ["pM0a", "pNobody", "pM0c"], "at": None},
+                      {"A": ["pNobody"], "B": ["pM1a", "pM1b"], "at": None}]
+    try:
+        cal2 = tc.calibrate_consolidation(mixed, lambda t: vals.get(t), half_life_days=None)
+    except TypeError as e:
+        cal2 = e
+    check("a trade with an unvalued asset is skipped, not a crash",
+          isinstance(cal2, dict) and cal2["n"] == cal["n"], cal2)
     check("a two-for-one where the one is NOT the best piece does not count",
           tc.calibrate_consolidation([{"A": ["pX"], "B": ["pY", "pZ"], "at": None}] * 40,
                                      lambda t: {"pX": 50.0, "pY": 70.0, "pZ": 10.0}[t], half_life_days=None) is None)
+
+
+def test_failed_fetch_is_not_cached():
+    # A failed request used to be written to the cache as `null`; league and manager files
+    # never expire, so one timeout removed that league from every later crawl.
+    import json, tempfile, urllib.request
+    was_dir, was_open, was_sleep = tc.CACHE_DIR, urllib.request.urlopen, tc.SLEEP
+    with tempfile.TemporaryDirectory() as td:
+        tc.CACHE_DIR, tc.SLEEP = td, 0
+
+        def boom(*a, **k):
+            raise OSError("timed out")
+        urllib.request.urlopen = boom
+        try:
+            got = tc.fetch("https://example.invalid/x", "league_1.json")
+            check("a failed fetch answers None", got is None)
+            check("and leaves nothing in the cache to be mistaken for an answer",
+                  not os.path.exists(os.path.join(td, "league_1.json")))
+            with open(os.path.join(td, "tx_1_1.json"), "w") as f:
+                json.dump([{"type": "trade"}], f)
+            os.utime(os.path.join(td, "tx_1_1.json"), (1, 1))          # long past its ttl
+            check("an expired copy stands in when the re-read fails",
+                  tc.fetch("https://example.invalid/y", "tx_1_1.json", ttl=3600) == [{"type": "trade"}])
+        finally:
+            tc.CACHE_DIR, urllib.request.urlopen, tc.SLEEP = was_dir, was_open, was_sleep
 
 
 def test_market_share_gate():
@@ -189,7 +225,7 @@ def main():
                test_relative_imbalance, test_solver_lets_trades_override_a_wrong_prior,
                test_solver_fixes_rare_assets_at_prior, test_slot_tiers_and_tokens,
                test_tiered_pick_priors, test_joint_tokens, test_consolidation_calibration,
-               test_market_share_gate):
+               test_failed_fetch_is_not_cached, test_market_share_gate):
         fn()
     n = sum(RESULTS)
     print(f"\nRESULT: {n}/{len(RESULTS)}", "ALL PASS" if n == len(RESULTS) else "SOME FAILED")

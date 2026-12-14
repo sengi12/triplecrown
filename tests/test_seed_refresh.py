@@ -129,9 +129,14 @@ st = {"sources": {"ecr": {"last": now - 8 * SR.DAY}}}
 isdue, _ = SR.due("ecr", SR.SOURCES["ecr"], st, now)
 chk(isdue, "ECR is due after 8 days")
 
-st = {"sources": {"dynasty": {"last": now - 20 * SR.DAY}}}
+# The chart is monthly but posted on no fixed day; a 30-day interval anchored to the last
+# refresh left the previous month's chart up for weeks after the new one went out.
+st = {"sources": {"dynasty": {"last": now - 3 * SR.DAY}}}
 isdue, _ = SR.due("dynasty", SR.SOURCES["dynasty"], st, now)
-chk(not isdue, "the monthly dynasty chart is not scraped at 20 days")
+chk(not isdue, "the dynasty chart is not scraped again three days on")
+st = {"sources": {"dynasty": {"last": now - 8 * SR.DAY}}}
+isdue, _ = SR.due("dynasty", SR.SOURCES["dynasty"], st, now)
+chk(isdue, "but it is looked for weekly, so a new month's chart lands within seven days of posting")
 
 print("\n=== TEST 8: roster movement is scheduled, now that Spotrac is gone ===")
 # Spotrac could never be scheduled (403 from datacenter IPs). nflverse can, which is the
@@ -542,9 +547,15 @@ chk("if: success() && github.event.inputs.dry_run != 'true'" in hand and "gh wor
     "a run that ended well dispatches its successor; a failed one does not (no rebuild-and-fail loop)")
 chk("it carries the watch on" in hand, "and never a second successor while one is already waiting")
 chk("github.event.schedule" not in wf.split("jobs:")[1], "no step is pinned to which cron line fired")
-chk("--carried-due" in probe and "--carried ${{ steps.probe.outputs.carried }}" in wf
+chk("--carried-due" in probe and '--carried ${DONE#,}' in wf
     and "steps.probe.outputs.mm == 'true'" in wf and "steps.probe.outputs.tv == 'true'" in wf,
     "the trade-values and market-model refits are asked of the state file, and recorded there")
+for _nm in ("Refresh market model (weekly)", "Refresh trade values (daily)"):
+    _st = wf.split("- name: " + _nm)[1].split("- name:")[0]
+    chk("set -o pipefail" in _st and "continue-on-error: true" in _st,
+        f"{_nm}: a crash shows as a failed step (no `| tail` hiding it) and does not stop the refresh")
+chk('steps.tv_run.outcome }}" = "success"' in wf and "--carried-failed" in wf and "refit is stale" in wf,
+    "only a refit that succeeded is recorded; a failed one is stamped, warned about and reaches the issue")
 
 print("=== the carried refits are due on elapsed time ===")
 _now = 2_000_000_000
@@ -557,6 +568,11 @@ _st["carried"]["market_model"]["last"] = _now - 7 * SR.DAY
 chk(SR.carried_due(_st, _now) == ["trade_values", "market_model"], "market model a week ago: due on any day, not only a Monday slot")
 chk(SR.carried_due({"carried": {"trade_values": {"last": _now}, "market_model": {"last": _now}}}, _now, {"market_model"}) == ["market_model"],
     "a forced one is due regardless")
+
+_st = {"carried": {"trade_values": {"last": _now - 3 * SR.DAY, "attempt": _now - 3600}, "market_model": {"last": _now}}}
+chk(SR.carried_due(_st, _now) == [], "a refit that failed an hour ago is not tried again on the next look")
+_st["carried"]["trade_values"]["attempt"] = _now - 7 * 3600
+chk(SR.carried_due(_st, _now) == ["trade_values"], "seven hours on, it is")
 
 print("=== a rejected sidecar is not rebuilt on every look ===")
 # Its stamps stay unconsumed so it is retried — which, with a look every ten minutes and a

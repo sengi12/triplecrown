@@ -98,10 +98,15 @@ SOURCES = {
         "every": 7 * DAY,
         "why": "FantasyPros ECR — experts re-rank weekly in season",
     },
+    # The chart is republished monthly, on no fixed day. A 30-day interval anchors to whenever
+    # the last refresh happened, not to the post: refreshed on 20 November, it would first see
+    # December's chart on 20 December, three weeks stale for most of every month. The look is
+    # two requests (the tag index, then the newest article), so look weekly and a new chart
+    # lands within seven days of going up. An unchanged month rebuilds to the same block.
     "dynasty": {
         "paths": ["dynasty"],
-        "every": 30 * DAY,
-        "why": "FantasyPros dynasty trade chart — republished monthly",
+        "every": 7 * DAY,
+        "why": "FantasyPros dynasty trade chart — republished monthly on no fixed day, so looked for weekly",
     },
     "ktc": {
         "paths": ["ktc"],
@@ -525,12 +530,23 @@ CARRIED = {
 }
 
 
+# A refit whose step FAILED stays due — but not on the very next look. With a run always
+# watching, "due again at once" would be the crawl, the install and the failure every few
+# minutes until someone fixed it; a failed refit waits this long before its next attempt.
+CARRIED_RETRY_GAP = 6 * 3600
+
+
 def carried_due(state, now, forced=()):
     """Which carried artifacts are owed a refit → [names], in CARRIED order."""
     out = []
     for name, every in CARRIED.items():
-        last = (state.get("carried") or {}).get(name, {}).get("last", 0)
-        if name in forced or not last or now - last >= every:
+        entry = (state.get("carried") or {}).get(name, {})
+        last, tried = entry.get("last", 0), entry.get("attempt", 0)
+        if name in forced:
+            out.append(name)
+        elif tried and 0 <= now - tried < CARRIED_RETRY_GAP:
+            continue
+        elif not last or now - last >= every:
             out.append(name)
     return out
 
@@ -934,6 +950,9 @@ def main():
     ap.add_argument("--carried", default="",
                     help="comma-separated carried artifacts that were just refit: rebuild to bake "
                          "them in (as --force-build) and record the refit in the state file")
+    ap.add_argument("--carried-failed", default="",
+                    help="comma-separated carried artifacts whose refit step failed: stamp the "
+                         "attempt so the retry waits CARRIED_RETRY_GAP instead of the next look")
     ap.add_argument("--build-args", default="", help="extra args passed through to build_seed.py")
     args = ap.parse_args()
 
@@ -946,6 +965,13 @@ def main():
     carried = [c.strip() for c in args.carried.split(",") if c.strip() in CARRIED]
     if carried:
         args.force_build = True
+    failed_refits = [c.strip() for c in args.carried_failed.split(",") if c.strip() in CARRIED]
+    if failed_refits and not args.check and not args.dry_run:
+        for name in failed_refits:
+            entry = state.setdefault("carried", {}).setdefault(name, {})
+            entry["attempt"] = int(now)
+            entry["attempt_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        save_state(state)
     # market_model / trade_values are carried artifacts refreshed by their own workflow gates
     # (draft_corpus / trade_corpus), not build_seed sources — the seed just bakes whatever is
     # on disk. The workflow forwards the same --force string here, so accept and drop them.

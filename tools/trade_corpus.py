@@ -67,7 +67,15 @@ def fetch(url, cache_name, ttl=None):
         with urllib.request.urlopen(url, timeout=20) as r:
             data = json.load(r)
     except Exception:
-        data = None
+        # A failed request is not an answer. Writing `null` here cached the failure — for a
+        # league or a manager's league list, which never expire, for good — so one timeout
+        # quietly removed that league and everything reachable only through it from every
+        # later crawl. Fall back to the copy on disk if there is one, and ask again next time.
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except Exception:
+            return None
     with open(path, "w") as f:
         json.dump(data, f)
     return data
@@ -615,8 +623,15 @@ def calibrate_consolidation(trades, value_of, now_ms=None, half_life_days=45):
         else:
             continue
         s = value_of(single)
-        ms = sorted((value_of(x) for x in multi), reverse=True)
-        if s is None or any(x is None for x in ms) or s <= 0 or ms[0] <= 0:
+        ms = [value_of(x) for x in multi]
+        # An asset with no value on either scale (a player outside the chart who has not
+        # traded often enough to be solved) — skip the trade. This check used to come AFTER
+        # the sort, which cannot order None against a float: one such trade in the corpus
+        # crashed every refresh, and the blob sat at 2026-10-07 for two months.
+        if s is None or any(x is None for x in ms):
+            continue
+        ms.sort(reverse=True)
+        if s <= 0 or ms[0] <= 0:
             continue
         if s <= ms[0]:
             continue                                   # the one is not the stud of the deal

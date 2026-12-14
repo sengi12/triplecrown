@@ -208,10 +208,20 @@ jobs:
       # emit anything from a thin corpus — so the worst case is "keep last week's".
       # Weekly, not daily: parameters move slowly and the crawl is ~1.5k polite
       # requests cold (cheap warm — cache/corpus rides the scrape cache below).
+      # Both refits: pipefail, because `… | tail` reports tail's exit status — the trade
+      # refit crashed on every run from October to December and this step stayed green, the
+      # blob two months old behind it. And continue-on-error, because a refit that fails
+      # must not take the nflverse refresh down with it: the step shows the failure, the
+      # refit is not recorded as done (so the next run tries again), and the "needs a hand"
+      # issue below names it.
       - name: Refresh market model (weekly)
+        id: mm_run
         if: steps.probe.outputs.mm == 'true' && github.event.inputs.dry_run != 'true'
         timeout-minutes: 45
-        run: python3 tools/draft_corpus.py refresh --out seeds/market_model.json 2>&1 | tail -5
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/draft_corpus.py refresh --out seeds/market_model.json 2>&1 | tail -25
 
       # Daily (on elapsed time — see the probe step; it used to be pinned to the 06:37 cron
       # slot, which mostly never arrived): re-crawl real Sleeper dynasty trades and re-fit the
@@ -220,13 +230,16 @@ jobs:
       # cache; the fitter keeps the prior blob rather than publish a thin one, so a bad crawl
       # day can't gut the calculator. --carried below makes sure the new blob is baked.
       - name: Refresh trade values (daily)
+        id: tv_run
         if: steps.probe.outputs.tv == 'true' && github.event.inputs.dry_run != 'true'
         timeout-minutes: 45
+        continue-on-error: true
         run: |
+          set -o pipefail
           python3 tools/trade_corpus.py refresh \
             --league 1390789974332284928 --league 1392212815044939776 \
             --league 1312146993191096320 \
-            --max-leagues 800 --max-share 0.7 2>&1 | tail -8
+            --max-leagues 800 --max-share 0.7 2>&1 | tail -25
 
       # A run can sit in the concurrency queue behind another refresh; its checkout is from
       # when it was CREATED, so it would decide on a stale state file, rebuild what the
@@ -251,10 +264,19 @@ jobs:
           # A refit-only look (the weekly market model, or the daily trade values) can leave every
           # upstream source unchanged; --carried rebuilds anyway so the refit artifact lands, and
           # records the refit in the state file — that record is what makes it due again.
-          if [ -n "${{ steps.probe.outputs.carried }}" ] && [ "${{ github.event.inputs.dry_run }}" != "true" ]; then
-            ARGS="$ARGS --carried ${{ steps.probe.outputs.carried }}"
-          fi
+          # Only a refit whose step actually succeeded is recorded; a failed one stays due.
+          DONE=""; FAILED=""
+          if [ "${{ steps.mm_run.outcome }}" = "success" ]; then DONE="$DONE,market_model"; fi
+          if [ "${{ steps.tv_run.outcome }}" = "success" ]; then DONE="$DONE,trade_values"; fi
+          if [ "${{ steps.mm_run.outcome }}" = "failure" ]; then FAILED="$FAILED market_model"; fi
+          if [ "${{ steps.tv_run.outcome }}" = "failure" ]; then FAILED="$FAILED trade_values"; fi
+          if [ -n "$DONE" ]; then ARGS="$ARGS --carried ${DONE#,}"; fi
+          if [ -n "$FAILED" ]; then ARGS="$ARGS --carried-failed $(echo $FAILED | tr ' ' ',')"; fi
           python3 tools/seed_refresh.py $ARGS 2>&1 | tee refresh.log
+          for f in $FAILED; do
+            echo "::warning::the $f refit failed — see its step; the previous blob stands"
+            echo "⚠ the $f refit is stale: its step failed (see the run's log); the previous blob stands" >> refresh.log
+          done
 
       # The build warns to stderr when a hand-maintained input has gone stale (the All-Pro
       # line, the ESPN win-rate anchor, the head-coach tables) or when a block had to fall
