@@ -57,17 +57,21 @@ async function ensureLeagueWindowPool(season, weeks){
   if(_lgWindowBusy[key]) return _lgWindowBusy[key];
   _lgWindowBusy[key]=(async()=>{
     try{
-      const perWeek=await Promise.all(weeks.map(w=>_lgWeekRows(season, w)));
+      // two weeks at a time (four position pulls each): a season-long window is 70-odd requests,
+      // and all at once is what Sleeper rate-limits and a phone stalls on. Finished weeks come
+      // back from Cache Storage without touching the network at all.
+      const perWeek=(typeof _tcPool==='function') ? await _tcPool(weeks.map(w=>()=>_lgWeekRows(season, w)), 2) : await Promise.all(weeks.map(w=>_lgWeekRows(season, w)));
       const acc={};
-      perWeek.forEach(rows=>rows.forEach(r=>{
+      perWeek.forEach(rows=>(rows||[]).forEach(r=>{
         if(!r || !r.player_id) return;
         const pos=r.position || (r.player&&r.player.position) || '';
         if(!/^(QB|RB|WR|TE)$/.test(pos)) return;
         const st=r.stats||{}; const k=String(r.player_id);
         const o=acc[k] || (acc[k]={player_id:k, name:(r.player?`${r.player.first_name||''} ${r.player.last_name||''}`.trim():'')||k, pos, team:r.team||null,
-          passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,rushing_yards:0,rushing_tds:0,rushing_attempts:0,receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0,games:0});
+          passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,rushing_yards:0,rushing_tds:0,rushing_attempts:0,receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0,two_point_conversions:0,games:0});
         if(r.team) o.team=r.team;   // the team he was on in the latest week of the window
         for(const sk in LG_WINDOW_FIELDS){ const v=Number(st[sk]); if(Number.isFinite(v)) o[LG_WINDOW_FIELDS[sk]]+=v; }
+        o.two_point_conversions+=(Number(st.pass_2pt)||0)+(Number(st.rush_2pt)||0)+(Number(st.rec_2pt)||0);
       }));
       const list=Object.keys(acc).map(k=>acc[k]);
       _lgWindowPools[key]=list; _lgDistCache={}; _lgDistSig=null;
@@ -205,6 +209,54 @@ function leagueRankChipFromArray(vals, value, dir, who, lessBetter){
   const sorted=vals.filter(v=>Number.isFinite(+v)).map(Number).sort((a,b)=>a-b);
   const rank=_lgRankIn(sorted, value, dir);
   return _lgRankChipHtml(rank, sorted.length, who||'players', !!lessBetter);
+}
+// ── Fantasy points per game, ranked at the position ────────────────────────────────
+// The pts/g beside a player on the Passing / Receiving / Rushing tabs, ranked against his
+// position over the same weeks: the season pool with no filter on, the window pool with one.
+// The pool's number is computed the way the row's is (sidebarFptsPerGame: catches, yards and
+// touchdowns; qbFptsPerGame: passing and rushing), so like ranks against like. A man who
+// barely played does not get to lead a per-game table: the pool is everyone with at least a
+// third of the most games anyone at the position played in the span.
+function _lgFpgOf(p, qb){
+  const sc=(typeof scoringSettings!=='undefined') ? scoringSettings : null;
+  const g=+p.games||0;
+  if(!sc || !(g>0)) return null;
+  let f=0;
+  if(qb){
+    f+=(+p.passing_yards||0)/(sc.passing_yards_yardage||25)*(sc.passing_yards_points!=null?sc.passing_yards_points:1);
+    f+=(+p.passing_tds||0)*(sc.passing_touchdowns||4);
+    f+=(+p.interceptions_thrown||0)*(sc.interceptions_thrown||-2);
+    f+=(+p.rushing_yards||0)/(sc.rushing_yards_yardage||10)*(sc.rushing_yards_points!=null?sc.rushing_yards_points:1);
+    f+=(+p.rushing_tds||0)*(sc.rushing_touchdowns||6);
+  }else{
+    f+=(+p.receptions||0)*(sc.receptions||0);
+    f+=(+p.receiving_yards||0)/(sc.receiving_yards_yardage||10);
+    f+=(+p.receiving_tds||0)*(sc.receiving_touchdowns||6);
+    f+=(+p.rushing_yards||0)/(sc.rushing_yards_yardage||10);
+    f+=(+p.rushing_tds||0)*(sc.rushing_touchdowns||6);
+  }
+  return f/g;
+}
+function _lgFpgDist(pos){
+  const sig=(typeof buildPlayerScoringSig==='function') ? buildPlayerScoringSig() : '';
+  return _lgCache('g|'+pos+'|'+sig, (list)=>{
+    const rows=[]; let most=0;
+    for(let i=0;i<list.length;i++){ const p=list[i]; if(p.pos!==pos) continue; const g=+p.games||0; if(g>0){ rows.push(p); if(g>most) most=g; } }
+    const min=Math.max(1, Math.ceil(most/3));
+    const vals=[];
+    for(let i=0;i<rows.length;i++){ if((+rows[i].games||0)<min) continue; const v=_lgFpgOf(rows[i], pos==='QB'); if(v!=null) vals.push(v); }
+    return {vals:vals.sort((a,b)=>a-b), min};
+  });
+}
+// The chip for one player's pts/g. `games` is his own count: under the floor he gets no chip
+// (he is not in the table he would be ranked in).
+function leagueFptsPgChip(pos, value, games){
+  pos=String(pos||'').toUpperCase();
+  if(!/^(QB|RB|WR|TE)$/.test(pos) || value==null || !Number.isFinite(+value)) return '';
+  const d=_lgFpgDist(pos);
+  if(!d || d.vals.length<2 || (games!=null && (+games||0)<d.min)) return '';
+  const rank=_lgRankIn(d.vals, +value, 'hi');
+  return _lgRankChipHtml(Math.min(rank, d.vals.length), d.vals.length, `${pos}s in pts/game (min ${d.min} game${d.min===1?'':'s'})`, false);
 }
 // Chips render on the live season, past seasons, AND the editable projection tab — anywhere
 // buildPlayerList has a pool to rank against.

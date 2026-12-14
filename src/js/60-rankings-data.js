@@ -559,7 +559,7 @@ function buildPlayerList(){
         passing_completions:qb.passing_completions,interceptions_thrown:qb.interceptions_thrown,
         rushing_yards:qb.qb_rush_yards,rushing_tds:qb.qb_rush_tds,rushing_attempts:qb.qb_rush_attempts,
         receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0,
-        proj_games:(qb.games!=null?Number(qb.games):null)});
+        proj_games:(qb.games!=null?Number(qb.games):null), games:Number(qb.games_played)||0});
     });
     // Roster fills (camp bodies merged in from the Sleeper DB so they're selectable) stay off
     // the board until they're given a share. Before this, whether a team's ~9 zero-point
@@ -577,11 +577,12 @@ function buildPlayerList(){
         const bp=teamBaseIndex(team).byName.get(p.name)||{};
         const ex=findPlayer(team,p.name);
         if(ex>=0){list[ex].receiving_yards=projYds;list[ex].receiving_tds=projTDs;list[ex].receptions=projRec;list[ex].receiving_targets=projTgts;
+          list[ex].games=Math.max(list[ex].games||0, Number(p.games_played)||0);
           if(p.player_id&&!list[ex].player_id)list[ex].player_id=p.player_id;}
         else pushPlayer({name:p.name,team,pos:p.pos,headshot:p.headshot,slug:p.slug,player_id:p.player_id||null,
           passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,
           rushing_yards:bp.rushing_yards||0,rushing_tds:bp.rushing_tds||bp.rushing_touchdowns||0,rushing_attempts:bp.rushing_attempts||0,
-          receiving_yards:projYds,receiving_tds:projTDs,receptions:projRec,receiving_targets:projTgts,fumbles_lost:0});
+          receiving_yards:projYds,receiving_tds:projTDs,receptions:projRec,receiving_targets:projTgts,fumbles_lost:0,games:Number(p.games_played)||0});
       });
     }
     if(state.rushing.shares){
@@ -594,12 +595,13 @@ function buildPlayerList(){
         const tds=parseFloat((p.td_share*totalRushTDs).toFixed(1));
         const ex=findPlayer(team,p.name);
         if(ex>=0){list[ex].rushing_yards=yds;list[ex].rushing_tds=tds;list[ex].rushing_attempts=att;
+          list[ex].games=Math.max(list[ex].games||0, Number(p.games_played)||0);
           if(p.player_id&&!list[ex].player_id)list[ex].player_id=p.player_id;}
         else{
           pushPlayer({name:p.name,team,pos:'RB',headshot:p.headshot,slug:p.slug,player_id:p.player_id||null,
             passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,
             rushing_yards:yds,rushing_tds:tds,rushing_attempts:att,
-            receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0});}
+            receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0,games:Number(p.games_played)||0});}
       });
     }
   });

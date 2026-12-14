@@ -237,6 +237,8 @@ function rankingsRenderCacheKey(teamScoped){
     String(typeof tcOwnerStamp==='function' ? tcOwnerStamp() : ''),   // owner column follows the synced league
     // Column customization (hide/reorder) changes the header AND every row.
     (typeof rankColPrefs!=='undefined' && rankColPrefs) ? JSON.stringify(rankColPrefs) : '',
+    // The week window on the board, and whether its numbers have landed (80b-rankings-weeks.js).
+    (typeof rankWeekSig==='function') ? rankWeekSig(teamScoped) : '',
   ].join('|');
 }
 
@@ -263,6 +265,7 @@ function renderRankings(){
   _rankingsScrollTargetY = null;       // stale deep-restore targets die with the old stream
   _rankingsScrollTargetWrapY = null;   // (handlers that want one set it AFTER their render)
   const teamScoped = (rankScope==='team' && currentTeam);
+  if(typeof rankWeekSortSync==='function') rankWeekSortSync(teamScoped);
   const cacheKey = rankingsRenderCacheKey(teamScoped);
   const cachedHtml = rankingsRenderCacheGet(cacheKey);
   if(cachedHtml){
@@ -321,6 +324,15 @@ function renderRankings(){
     </div>`;
   }
   if(teamScoped) all=all.filter(p=>p.team===currentTeam);
+  // A week window on the board: the rows become that stretch (totals, FPTS, VOR, pts/game and
+  // its rank at the position). While the window's numbers load the season board stands.
+  const weekWin = (typeof rankWeekWindow==='function') ? rankWeekWindow(teamScoped) : null;
+  const weekRows = weekWin ? rankApplyWeekWindow(all, weekWin) : null;
+  const weekActive = !!weekRows;
+  if(weekActive) all=weekRows;
+  const weekCard = (typeof rankWeekCardHTML==='function') ? rankWeekCardHTML(teamScoped) : '';
+  if(!all.length && weekActive){document.getElementById('content').innerHTML=
+    `${weekCard}<div class="empty"><div class="empty-title">No games in these weeks</div><div class="empty-body">Nobody on the board played in the weeks picked. Widen the filter or reset it.</div></div>`;return;}
   if(!all.length){document.getElementById('content').innerHTML=
     `${teamScoped?`${teamHeader}<div class="phase-tabs la-icon-tabs">${tabBar()}</div>`:''}<div class="empty"><div class="empty-icon">${TC_ICON("trophy","tc-ico-lg")}</div>
      <div class="empty-title">No projections yet</div><div class="empty-body">Set at least one team's stats to see rankings.</div></div>`;return;}
@@ -368,7 +380,7 @@ function renderRankings(){
   // Live view, Δ column opted in: annotate every row with its pace vs the kickoff baseline
   // BEFORE sorting so the column sorts through the generic numeric comparator.
   const liveView = (typeof currentProjViewMode==='function' && currentProjViewMode()==='live');
-  const paceActive = (liveView && typeof rankLiveDelta!=='undefined' && rankLiveDelta
+  const paceActive = (!weekActive && liveView && typeof rankLiveDelta!=='undefined' && rankLiveDelta
     && typeof buildPaceIndex==='function' && !!buildPaceIndex());
   if(paceActive){
     view.forEach(p=>{
@@ -570,7 +582,7 @@ function renderRankings(){
   // is its own opt-in column set and ignores group prefs.
   const statGroupsVisible = advActive ? [] : ['rush','rec','pass'].filter(g=>!hiddenCols.has('grp_'+g));
   const nStatColsVis = advActive ? nStatCols : statGroupsVisible.length*4;
-  const totalCols = metaOrder.length + (paceActive && metaOrder.includes('fpts') ? 1 : 0) + nStatColsVis;
+  const totalCols = metaOrder.length + (paceActive && metaOrder.includes('fpts') ? 1 : 0) + (weekActive ? 1 : 0) + nStatColsVis;
   const pickLineRow=(round)=>`<tr class="rank-pickline"><td colspan="${totalCols}">
     <span class="rank-pickline-lbl" data-pick="${round==1?'Your pick · next up':`Your pick #${round}`}">▸ Your pick ${round==1?'(next up)':`#${round}`} projected here</span></td></tr>`;
 
@@ -714,7 +726,7 @@ function renderRankings(){
     }
     const starCls=(typeof isDraftStar==='function' && isDraftStar(p)) ? ' rank-starred' : '';
     rowChunks.push(`<tr class="${p.drafted?'drafted':''}${fadeCls}${starCls}" data-star-row="${escAttr(String(p.player_id||p.name))}" data-rank-search="${pSearchAttr}" data-rank-pos="${p.pos}" data-rank-vor="${p.vor>0?'1':'0'}"${rankIsRookie(p)?' data-rank-rk="1"':''}${volAttrs}${rankNoteScopeAttrs(p)}>
-    ${metaOrder.map(k=>metaTd[k]).join('\n    ')}
+    ${metaOrder.map(k=>metaTd[k]).join('\n    ')}${weekActive?rankFpgCellHtml(p):''}
     ${statCells}
   </tr>`);
     if(!p.drafted) undraftedSeen++;
@@ -830,6 +842,7 @@ function renderRankings(){
         </div></div>`;
       })() : ''}
       ${(!following && leaguePickerState.open) ? renderLeaguePicker() : ''}
+      ${weekCard}
       <div class="rank-toolbar">
         <div class="rank-toolbar-row">
           <div class="pos-filter" onscroll="_rankPosFilterEdge(this)">${posBtns}</div>
@@ -881,7 +894,7 @@ function renderRankings(){
           age: ()=>th('age','AGE','','c-age',true,'age'),
           apy: ()=>th('apy','APY','','c-apy',false,'apy'),
           fa: ()=>th('fa','FA','','c-fa',false,'fa'),
-        })[k]()).join('')}
+        })[k]()).join('')}${weekActive?th('fpg','PTS/G',`WK ${weekWin.lo===weekWin.hi?weekWin.lo:weekWin.lo+'–'+weekWin.hi}`,'c-fpg'):''}
         ${advActive
           ? sumerView.cols.map((label,ci)=>{const key='sumer:'+label;const on=rankSortKey===key;
               const est=!!(sumerView.est && sumerView.est.has(label));
