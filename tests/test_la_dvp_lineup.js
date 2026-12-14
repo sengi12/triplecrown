@@ -9,6 +9,7 @@ global.Chart=function(){return{destroy(){}}};global.confirm=()=>true;global.btoa
 const fs=require('fs');
 const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
+  dvpWeeks:laDvpWeeks, dvpLast:laDvpLast, dvpLastOn:laDvpLastIsOn, dvpReset:laDvpWeekReset, dvpDrag:laDvpWeekDrag, dvpCommit:laDvpWeekCommit, dvpView:laDvpView, dvpCard:laDvpWeekCardHTML, dvpState:()=>laState,
   TC_SEASON, NFL_LOGO, laDvpTable, laDvpView, laDvpPoolView, laAdjWeekProj, laLineupView, laState,
   laWeekPickupsHTML, laBestAvailView, pcardAppendFutureWeeks,
   setBPL:(f)=>{buildPlayerList=f;}, setProjMap:(f)=>{laProjMap=f;},
@@ -274,6 +275,41 @@ console.log('=== the in-season blend ramps with games played ===');
   chk(Math.abs(b(20, 5, 8, 5)-(0.35*20+0.30*5+0.35*8))<1e-9 && Math.abs(b(20, 5, 8, 12)-(0.35*20+0.30*5+0.35*8))<1e-9, 'five games and beyond: the full 35/30/35 split');
   chk(b(0, 12, 14, 1)===12 && Math.abs(b(0, 12, 14, 2)-((0.30/0.65)*12+(0.35/0.65)*14))<1e-9, 'no preseason projection → the season\'s evidence alone');
   chk(b(20, null, null, 3)===20 && b(20, 9, null, 0)===20, 'no games yet → the projection');
+}
+
+console.log('=== the Defenses lens: a week window ===');
+{
+  const z=()=>new Array(COLS.length).fill(0);
+  const wk6={}; const wkA={}, wkB={};
+  for(let w=1;w<=6;w++){ wkA[w]=wr(10,5,50,0); wkB[w]=wr(10,5,w>=5?300:20,0); }
+  delete wkB[4];                                                    // BBB's bye is week 4
+  app.setInseason({v:1, season:2026, weeks:[1,2,3,4,5,6], asof:'y',
+    schedule:{AAA:{1:'X',2:'X',3:'X',4:'X',5:'X',6:'X'}, BBB:{1:'X',2:'X',3:'X',5:'X',6:'X'}},
+    def_vs_pos:{cols:COLS, teams:{AAA:{WR:wkA,QB:{},RB:{},TE:{}}, BBB:{WR:wkB,QB:{},RB:{},TE:{}}}}});
+  app.dvpReset();
+  chk(app.dvpWeeks()===null, 'no filter: the season');
+  const season=app.laDvpTable();
+  chk(season.ranks.BBB.WR===1 && season.teams.BBB.WR.games===5, 'the season table is what it was (bye not counted as a game)');
+  const early=app.laDvpTable([1,2,3]);
+  chk(early.ranks.AAA.WR===1 && early.ranks.BBB.WR===2 && early.teams.BBB.WR.games===3, 'weeks 1–3 only: the early-season order, over three games');
+  chk(app.laDvpTable().ranks.BBB.WR===1, 'a window does not disturb the season table the lineup engine reads');
+  const bye=app.laDvpTable([4]);
+  chk(bye.teams.BBB.WR.games===0 && bye.ranks.BBB.WR===null && bye.ranks.AAA.WR===1 && bye.ranked===1, 'a defense on its bye in the window has no number and no rank');
+  app.dvpLast(4);
+  chk(JSON.stringify(app.dvpWeeks())==='[3,4,5,6]' && app.dvpLastOn(4), 'Last 4: the four latest weeks the sidecar holds');
+  let h=app.dvpView({});
+  chk(/wks 3–6/.test(h) && /la-dvp-last active/.test(h) && /week-range-card/.test(h) && (h.match(/class="dual-range/g)||[]).length===2 && /Reset to full season/.test(h), 'the lens says which weeks, lights the button and shows the two-thumb card');
+  chk(/4 games is a small sample/.test(h), 'and warns that four games is not many');
+  app.dvpLast(4);
+  chk(app.dvpWeeks()===null && !/la-dvp-last active/.test(app.dvpView({})), 'a second tap gives the season back');
+  app.dvpDrag('lo','4'); app.dvpDrag('hi','4'); 
+  chk(app.dvpWeeks()===null, 'dragging does not move the window');
+  app.dvpCommit();
+  h=app.dvpView({});
+  chk(JSON.stringify(app.dvpWeeks())==='[4]' && /wk 4 only/.test(h) && /la-dvp-nogame/.test(h) && /no game/.test(h), 'letting go commits it; the bye team reads "no game", not zero');
+  app.dvpReset();
+  app.setInseason({v:1, season:2026, weeks:[1,2,3], asof:'z', schedule:{}, def_vs_pos:{cols:COLS, teams:{AAA:{WR:{1:wr(1,1,1,0)},QB:{},RB:{},TE:{}}}}});
+  chk(!/la-dvp-last/.test(app.dvpView({})), 'no Last 4 button until there are more than four weeks');
 }
 
 console.log(`\n${pass}/${total}`);

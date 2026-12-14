@@ -514,3 +514,8 @@
 .rankings-table td.c-fpg,.rankings-table th.c-fpg{white-space:nowrap;text-align:right;}
 .rankings-table td.c-fpg .pc-rank{margin-left:5px;}
 .rankings-table td.c-fpg .c-fpg-g{margin-left:5px;color:var(--muted);font-size:10px;}
+/* Defenses lens: the week filter, and a defense with no game inside it. */
+.la-dvp-weeks{margin:8px 0 10px;}
+.la-dvp-weeks .week-range-card{margin-bottom:0;}
+.la-dvp-last{margin-left:8px;}
+.la-dvp-cell.la-dvp-nogame{color:var(--muted);}
