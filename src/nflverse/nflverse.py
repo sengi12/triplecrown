@@ -5319,6 +5319,8 @@ def build_nflverse_season(season):
         # Play-calling tendencies under the situation (src/nflverse/tendencies.py): the
         # Playbook's Tendencies tab. Small (32 teams of rates), fail-soft.
         "tendencies": _tendencies_block(season),
+        # Per-week identity counts (pbp + FTN + snap counts): the Playbook's Identity wheel.
+        "identity": _identity_block(season),
         # Season-level team head coaches derived from nflverse pbp (REG games).
         # This is historical truth for that season and powers season-aware HC context in UI.
         "head_coaches": season_head_coaches(season),
@@ -5326,6 +5328,15 @@ def build_nflverse_season(season):
         # to ride inline rather than needing a lazy sidecar like the two blocks above.
         "rosters": team_rosters(season),
     }
+
+def _identity_block(season):
+    try:
+        from . import identity as _i
+        return _i.build_identity(season)
+    except Exception as e:
+        print(f"  (skipped identity: {type(e).__name__}: {str(e)[:80]})")
+        return {}
+
 
 def _tendencies_block(season):
     try:

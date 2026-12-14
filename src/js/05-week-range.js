@@ -237,6 +237,7 @@ function weekPickToggle(team, wk, ev, season){
     userProj[team].weekPick=weeks;
     applyWeekRange(team, weeks[0], weeks[weeks.length-1], set);
   } else if(typeof renderContent==='function') renderContent();
+  if(typeof _schemeIdentityRefresh==='function') _schemeIdentityRefresh();   // the Playbook's wheel shares these picks
 }
 function weekPickClear(team, season){
   team=String(team||'').toUpperCase();
@@ -249,6 +250,7 @@ function weekPickClear(team, season){
     setSharedWeekRange(team, s, 1, 18);
     if(typeof renderContent==='function') renderContent();
   }
+  if(typeof _schemeIdentityRefresh==='function') _schemeIdentityRefresh();
 }
 // The phone's card is compact — the slider and its rail — until a tap inside it opens the
 // row of game chips; a tap on a thumb, a chip, a game or the reset link is its own thing.

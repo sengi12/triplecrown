@@ -621,6 +621,7 @@ function weekPickToggle(team, wk, ev, season){
     userProj[team].weekPick=weeks;
     applyWeekRange(team, weeks[0], weeks[weeks.length-1], set);
   } else if(typeof renderContent==='function') renderContent();
+  if(typeof _schemeIdentityRefresh==='function') _schemeIdentityRefresh();   // the Playbook's wheel shares these picks
 }
 function weekPickClear(team, season){
   team=String(team||'').toUpperCase();
@@ -633,6 +634,7 @@ function weekPickClear(team, season){
     setSharedWeekRange(team, s, 1, 18);
     if(typeof renderContent==='function') renderContent();
   }
+  if(typeof _schemeIdentityRefresh==='function') _schemeIdentityRefresh();
 }
 // The phone's card is compact — the slider and its rail — until a tap inside it opens the
 // row of game chips; a tap on a thumb, a chip, a game or the reset link is its own thing.
@@ -21175,8 +21177,7 @@ function _schemeRenderTendencies(p){
 // window's values and the 32-team ranks are summed and ranked here, which is what makes the
 // week slider free.
 let _identSide = 'off';
-let _identMode = 'season';        // 'season' | 'last4' | 'game'
-let _identEnd = null;             // the window's last week (null = the latest)
+let _identDrag = null;            // [lo, hi] while a thumb of the week card is down
 let _identPick = null;            // the trait whose week-by-week line is open
 
 const _IDENT_FAMILY_COLOR = ['#3f76c4', '#c9552f', '#2f8f6b', '#8a5fb5'];
@@ -21207,14 +21208,18 @@ function _schemeIdentitySeason(team){
   return all.find(s=>_schemeHasIdentity(s, team)) || null;
 }
 
-// The weeks a window covers: every week to `end`, the last four to it, or that one game.
-function _identWeeks(blk, mode, end){
+// The weeks on the wheel. The window is the TEAM's shared week filter (05-week-range.js) — the
+// one its Passing / Receiving / Rushing tabs and its Adv Metrics card use — so a span set
+// here is the span there, and the card is the same card: two thumbs, the opponents on the
+// rail, a tap on a game to pick it. Picked games win over the span; either is cut to the
+// weeks the block has.
+function _identWeeks(blk, team, season){
   const all=blk.weeks.slice().sort((a,b)=>a-b);
-  const last=(end==null || !all.includes(+end)) ? all[all.length-1] : +end;
-  const upTo=all.filter(w=>w<=last);
-  if(mode==='game') return [last];
-  if(mode==='last4') return upTo.slice(-4);
-  return upTo;
+  const picks=(typeof weekPicks==='function') ? weekPicks(team, season) : new Set();
+  if(picks.size){ const w=all.filter(x=>picks.has(x)); if(w.length) return w; }
+  const r=(typeof getSharedWeekRange==='function') ? getSharedWeekRange(team, season) : [1,18];
+  const w=all.filter(x=>x>=r[0] && x<=r[1]);
+  return w.length ? w : all;
 }
 // {TEAM: [value per trait | null]} over the weeks: Σ numerator / Σ denominator.
 function _identValues(blk, side, weeks){
@@ -21351,9 +21356,9 @@ function _schemeIdentityBody(team, season){
   const blk=_schemeIdentityBlock(season);
   if(!blk) return '';
   const side=_identSide, meta=blk[side], traits=meta.traits;
-  const weeks=_identWeeks(blk, _identMode, _identEnd);
+  const weeks=_identWeeks(blk, team, season);
   const vals=_identValues(blk, side, weeks), pcts=_identPercentiles(vals, traits.length);
-  const seasonWeeks=_identWeeks(blk, 'season', null);
+  const seasonWeeks=blk.weeks.slice().sort((a,b)=>a-b);
   const whole=(weeks.length===seasonWeeks.length);
   const ghostP=whole ? null : _identPercentiles(_identValues(blk, side, seasonWeeks), traits.length);
   const families=[]; traits.forEach(t=>{ if(!families.includes(t[1])) families.push(t[1]); });
@@ -21398,36 +21403,109 @@ function _schemeIdentityBody(team, season){
   return `<div class="tn-grid id-grid">${wheelCard}${focusCard}${sigCard}${simCard}${listCard}</div>`;
 }
 
-function _schemeIdentityControls(blk){
-  const all=blk.weeks.slice().sort((a,b)=>a-b), end=_identWeeks(blk, 'game', _identEnd)[0];
-  const chip=(k, v, label)=>`<button type="button" class="id-chip${(k==='side'?_identSide:_identMode)===v?' on':''}" data-ident-${k}="${v}" onclick="_schemeIdentitySet('${k}','${v}')">${label}</button>`;
-  const endWord=_identMode==='game' ? 'Game' : 'Through';
+function _identPlayed(blk){ return Math.max(1, Math.max.apply(null, blk.weeks)); }
+function _schemeIdentityWeekCard(blk, team, season){
+  if(typeof weekRangeCardHTML!=='function' || typeof getSharedWeekRange!=='function') return '';
+  const [lo,hi]=_identDrag || getSharedWeekRange(team, season);
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(season) : 18;
+  const played=Math.min(maxWk, _identPlayed(blk));
+  const picks=(typeof weekPicks==='function') ? weekPicks(team, season) : new Set();
+  // the opponents load once per season; the card redraws itself when they land
+  if(typeof weekOpponentMap==='function' && !weekOpponentMap(team, season) && typeof ensureWeeklyOppSchedule==='function'){
+    try{ const pr=ensureWeeklyOppSchedule(season); if(pr && pr.then) pr.then(ok=>{ if(ok) _schemeIdentityRefresh(); }, ()=>{}); }catch(e){}
+  }
+  const rail=(typeof renderWeekOpponentRail==='function') ? renderWeekOpponentRail(team, season, 'wr-opp-adv') : '';
+  return weekRangeCardHTML({
+    team, season, lo, hi, maxWk, played,
+    active:(lo>1 || hi<maxWk && hi<played || picks.size>0),
+    idPrefix:'id-wr',
+    onDrag:(which)=>`_schemeIdentityWeekDrag('${which}',this.value)`,
+    onCommit:'_schemeIdentityWeekCommit()',
+    onReset:'_schemeIdentityWeekReset()',
+    rail: rail || ((typeof renderWeekNumberRail==='function') ? renderWeekNumberRail('wr-week-adv', {season}) : ''),
+  });
+}
+function _schemeIdentityControls(blk, team, season){
+  const chip=(v, label)=>`<button type="button" class="id-chip${_identSide===v?' on':''}" data-ident-side="${v}" onclick="_schemeIdentitySet('side','${v}')">${label}</button>`;
   return `<div class="id-controls">
-    <div class="id-seg" role="group" aria-label="Side of the ball">${chip('side','off','Offense')}${chip('side','def','Defense')}</div>
-    <div class="id-seg" role="group" aria-label="Weeks">${chip('mode','season','Season')}${chip('mode','last4','Last 4')}${chip('mode','game','One game')}</div>
-    <label class="id-weeks"><span id="schemeIdentEndLbl">${endWord} wk ${end}</span><input type="range" min="0" max="${all.length-1}" step="1" value="${all.indexOf(end)}" oninput="_schemeIdentitySet('endIdx', this.value)" aria-label="Last week on the wheel"></label>
-  </div>`;
+    <div class="id-seg" role="group" aria-label="Side of the ball">${chip('off','Offense')}${chip('def','Defense')}</div>
+    <button type="button" class="id-chip id-last4" onclick="_schemeIdentityLast(4)">Last 4 weeks</button>
+  </div>
+  <div id="schemeIdentWeeks">${_schemeIdentityWeekCard(blk, team, season)}</div>`;
+}
+function _identCtx(){
+  const season=(typeof schemeSeason!=='undefined' && schemeSeason!=null) ? String(schemeSeason) : '';
+  const team=String((typeof schemeTeam!=='undefined' && schemeTeam) || '').toUpperCase();
+  const blk=_schemeIdentityBlock(season);
+  return (blk && team) ? {blk, team, season} : null;
+}
+// Redraw the wheel's body and its week card for the state as it stands. Also what the shared
+// week card calls after a game is picked or cleared on its rail (05-week-range.js).
+function _schemeIdentityRefresh(){
+  if(typeof document==='undefined' || typeof schemeOverlayOpen==='undefined' || !schemeOverlayOpen || schemeViewTab!=='identity') return;
+  const c=_identCtx(); if(!c) return;
+  const body=document.getElementById('schemeIdentBody');
+  if(body) body.innerHTML=_schemeIdentityBody(c.team, c.season);
+  const wk=document.getElementById('schemeIdentWeeks');
+  if(wk) wk.innerHTML=_schemeIdentityWeekCard(c.blk, c.team, c.season);
+}
+// A thumb moving: only the card's own numbers and fill follow, as on every other week card.
+function _schemeIdentityWeekDrag(which, val){
+  const c=_identCtx(); if(!c) return;
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(c.season) : 18;
+  const played=Math.min(maxWk, _identPlayed(c.blk));
+  const cur=_identDrag || getSharedWeekRange(c.team, c.season);
+  let lo=Math.min(cur[0], played), hi=Math.min(cur[1], played);
+  const n=Math.max(1, Math.min(played, parseInt(val,10)||1));
+  if(which==='lo') lo=Math.min(n, hi); else hi=Math.max(n, lo);
+  _identDrag=[lo,hi];
+  if(typeof document==='undefined') return;
+  const loEl=document.getElementById(`id-wr-lo-${c.team}`); if(loEl) loEl.textContent=lo;
+  const hiEl=document.getElementById(`id-wr-hi-${c.team}`); if(hiEl) hiEl.textContent=hi;
+  const fill=document.getElementById(`id-wr-fill-${c.team}`), span=Math.max(1, maxWk-1);
+  if(fill){ fill.style.left=((lo-1)/span*100)+'%'; fill.style.right=((maxWk-hi)/span*100)+'%'; }
+}
+// Set the team's shared span. Where the team's own tabs are showing this season their
+// filtered data follows (applyWeekRange / resetWeekRange), exactly as from the Adv card.
+function _identSetRange(lo, hi){
+  const c=_identCtx(); if(!c) return;
+  _identDrag=null;
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(c.season) : 18;
+  const whole=(lo<=1 && hi>=Math.min(maxWk, _identPlayed(c.blk)));
+  setSharedWeekRange(c.team, c.season, whole?1:lo, whole?18:hi);
+  if(typeof setSharedWeekPicks==='function') setSharedWeekPicks(c.team, c.season, null);
+  const drives=(typeof _weekPickDrivesProj==='function') && _weekPickDrivesProj(c.team, c.season);
+  if(drives){
+    try{
+      userProj[c.team].weekPick=null;
+      if(whole){ if(typeof resetWeekRange==='function') resetWeekRange(c.team); }
+      else if(typeof applyWeekRange==='function') applyWeekRange(c.team, lo, hi);
+    }catch(e){}
+  }
+  _schemeIdentityRefresh();
+}
+function _schemeIdentityWeekCommit(){
+  const c=_identCtx(); if(!c) return;
+  const next=_identDrag || getSharedWeekRange(c.team, c.season);
+  _identSetRange(next[0], next[1]);
+}
+function _schemeIdentityWeekReset(){ _identSetRange(1, 18); }
+function _schemeIdentityLast(n){
+  const c=_identCtx(); if(!c) return;
+  const all=c.blk.weeks.slice().sort((a,b)=>a-b), last=all.slice(-n);
+  _identSetRange(last[0], last[last.length-1]);
 }
 
-// A control was touched: move the state, redraw the body, leave the slider under the thumb.
+// Offense / defense, or a wedge tapped.
 function _schemeIdentitySet(key, value){
-  const season=(typeof schemeSeason!=='undefined') ? schemeSeason : null;
-  const blk=_schemeIdentityBlock(season);
-  if(!blk) return;
   if(key==='side'){ if(value!==_identSide) _identPick=null; _identSide=(value==='def') ? 'def' : 'off'; }
-  else if(key==='mode') _identMode=(value==='last4' || value==='game') ? value : 'season';
-  else if(key==='endIdx'){ const all=blk.weeks.slice().sort((a,b)=>a-b); _identEnd=all[Math.max(0, Math.min(all.length-1, +value||0))]; }
   else if(key==='pick') _identPick=(_identPick===value) ? null : value;
   if(typeof document==='undefined') return;
+  const c=_identCtx(); if(!c) return;
   const body=document.getElementById('schemeIdentBody');
-  if(body) body.innerHTML=_schemeIdentityBody(String(schemeTeam||'').toUpperCase(), season);
+  if(body) body.innerHTML=_schemeIdentityBody(c.team, c.season);
   const wrap=body && body.parentNode;
-  if(wrap && wrap.querySelectorAll){
-    wrap.querySelectorAll('[data-ident-side]').forEach(b=>b.classList.toggle('on', b.getAttribute('data-ident-side')===_identSide));
-    wrap.querySelectorAll('[data-ident-mode]').forEach(b=>b.classList.toggle('on', b.getAttribute('data-ident-mode')===_identMode));
-    const lbl=document.getElementById('schemeIdentEndLbl');
-    if(lbl) lbl.textContent=`${_identMode==='game'?'Game':'Through'} wk ${_identWeeks(blk, 'game', _identEnd)[0]}`;
-  }
+  if(wrap && wrap.querySelectorAll) wrap.querySelectorAll('[data-ident-side]').forEach(b=>b.classList.toggle('on', b.getAttribute('data-ident-side')===_identSide));
 }
 
 // The Identity tab for the team in the modal's season (p.season).
@@ -21442,9 +21520,9 @@ function _schemeRenderIdentity(p){
     return `<div class="scheme-insights-wrap scheme-tend scheme-ident"><div class="scheme-insights-head"><span class="scheme-insights-pill">Identity${season?` · ${escHtml(season)}`:''}</span>${about}</div><div class="scheme-empty">${why}</div></div>`;
   }
   const pend=[blk.has_ftn===false ? 'FTN charting' : '', blk.has_snaps===false ? 'snap counts' : ''].filter(Boolean);
-  const warn=pend.length ? `<span class="scheme-insights-pill warn">${escHtml(pend.join(' + '))} pending</span>` : '';
+  const warn=pend.length ? `<span class="scheme-insights-pill warn">${escHtml(pend.join(' + '))} ${live ? 'pending' : 'not available for this season'}</span>` : '';
   const head=`<div class="scheme-insights-head"><span><span class="scheme-insights-pill${live?' neutral':''}">Identity · ${escHtml(season)}${live?' · live':''}</span>${about}${warn}</span><span class="scheme-insights-sample">${blk.weeks.length} weeks · ${Object.keys(blk.teams).length} teams ranked</span></div>`;
-  return `<div class="scheme-insights-wrap scheme-tend scheme-ident">${head}${_schemeIdentityControls(blk)}<div id="schemeIdentBody">${_schemeIdentityBody(team, season)}</div></div>`;
+  return `<div class="scheme-insights-wrap scheme-tend scheme-ident">${head}${_schemeIdentityControls(blk, team, season)}<div id="schemeIdentBody">${_schemeIdentityBody(team, season)}</div></div>`;
 }
 // nflverse season roster for a team, or null. Only for COMPLETED seasons — on the projection
 // season the roster is a moving target and Spotrac's offseason moves are the real story.

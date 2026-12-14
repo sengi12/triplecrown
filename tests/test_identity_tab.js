@@ -9,8 +9,10 @@ global.window={addEventListener(){},matchMedia:()=>({matches:false,addEventListe
 const fs=require('fs'), path=require('path');
 const code=fs.readFileSync(path.join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return { render:_schemeRenderIdentity, body:_schemeIdentityBody, has:_schemeHasIdentity, season:_schemeIdentitySeason, norm:_schemeNormTab, tabHas:_schemeTabHasSeason,
-  weeks:_identWeeks, values:_identValues, pcts:_identPercentiles, similar:_identSimilar, fmt:_identFmt, wheel:_identWheelSVG, set:_schemeIdentitySet,
-  state:()=>({side:_identSide, mode:_identMode, end:_identEnd, pick:_identPick}),
+  weeks:_identWeeks, card:_schemeIdentityWeekCard, drag:_schemeIdentityWeekDrag, commit:_schemeIdentityWeekCommit, reset:_schemeIdentityWeekReset, last:_schemeIdentityLast,
+  range:(t,s)=>getSharedWeekRange(t,s), setRange:(t,s,a,b)=>setSharedWeekRange(t,s,a,b), picks:(t,s,w)=>setSharedWeekPicks(t,s,w), open:(v)=>{ schemeOverlayOpen=v; },
+  values:_identValues, pcts:_identPercentiles, similar:_identSimilar, fmt:_identFmt, wheel:_identWheelSVG, set:_schemeIdentitySet,
+  state:()=>({side:_identSide, pick:_identPick}),
   setNflverse:(n)=>{NFLVERSE=n;}, setTeam:(t)=>{schemeTeam=t;}, setSeason:(s)=>{schemeSeason=s;}, setTab:(t)=>{schemeViewTab=t;}, setYear:(y)=>{TC_SEASON.year=y;},
   adopt:_adoptInseason, nv:()=>NFLVERSE, sections:()=>_INSEASON_NV_SECTIONS };`)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
@@ -28,15 +30,17 @@ app.setNflverse({'2025':{team:{}}, '2026':{identity:blk}});
 app.setTeam('AAA'); app.setSeason('2026'); app.setYear(2026);
 
 console.log('=== which season, which weeks ===');
-chk(app.has('2026','AAA') && !app.has('2025','AAA') && !app.has('2026','ZZZ') && app.season('AAA')==='2026', 'the tab opens on the season that carries the counts');
+chk(app.has('2026','AAA') && !app.has('2025','AAA') && !app.has('2026','ZZZ') && app.season('AAA')==='2026', 'the tab opens on the newest season that carries the counts');
 chk(app.norm('identity')==='identity' && app.norm('ident')==='identity', 'identity is a tab the modal knows');
 app.setTab('identity'); chk(app.tabHas('2026') && !app.tabHas('2025'), 'in the season row only the seasons with counts are live for this tab');
 chk(app.sections().includes('identity'), 'the in-season sidecar\'s identity block merges into NFLVERSE');
-chk(JSON.stringify(app.weeks(blk,'season',null))==='[1,2,4]' && JSON.stringify(app.weeks(blk,'season',2))==='[1,2]', 'season: every week through the last one picked');
-chk(JSON.stringify(app.weeks(blk,'game',null))==='[4]' && JSON.stringify(app.weeks(blk,'game',1))==='[1]', 'one game: that week alone');
-const many=Object.assign({}, blk, {weeks:[1,2,3,4,5,6,7]});
-chk(JSON.stringify(app.weeks(many,'last4',null))==='[4,5,6,7]' && JSON.stringify(app.weeks(many,'last4',5))==='[2,3,4,5]', 'last 4: the four weeks ending at the one picked');
-chk(JSON.stringify(app.weeks(blk,'season',3))==='[1,2,4]', 'a week that was never played falls back to the latest');
+chk(JSON.stringify(app.weeks(blk,'AAA','2026'))==='[1,2,4]', 'no filter: every week the block has');
+app.setRange('AAA','2026',2,4); chk(JSON.stringify(app.weeks(blk,'AAA','2026'))==='[2,4]', 'the team\'s shared span is the window');
+chk(JSON.stringify(app.weeks(blk,'BBB','2026'))==='[1,2,4]', 'another team keeps its own');
+app.picks('AAA','2026',[1,4]); chk(JSON.stringify(app.weeks(blk,'AAA','2026'))==='[1,4]', 'picked games win over the span');
+app.picks('AAA','2026',[9]); chk(JSON.stringify(app.weeks(blk,'AAA','2026'))==='[2,4]', 'a pick the block has no week for falls back to the span');
+app.picks('AAA','2026',null); app.setRange('AAA','2026',3,3); chk(JSON.stringify(app.weeks(blk,'AAA','2026'))==='[1,2,4]', 'a span with no games in it shows the season, not an empty wheel');
+app.setRange('AAA','2026',1,18);
 
 console.log('=== values and percentiles ===');
 const v=app.values(blk,'off',[1,2,4]);
@@ -61,25 +65,46 @@ chk(/scheme-ident/.test(h) && /Identity · 2026 · live/.test(h) && /3 weeks · 
 chk((h.match(/class="id-track"/g)||[]).length===8 && (h.match(/class="id-hit"/g)||[]).length===8, 'one wedge and one tap target a trait');
 chk(/PERSONNEL/.test(h) && /PLAY SELECTION/.test(h) && /PASSING/.test(h) && /RUSHING/.test(h), 'the four families are named on the wheel');
 chk(/aria-label="[^"]*offense identity, Weeks 1–4/.test(h) && /role="img"/.test(h), 'the wheel is labelled for a screen reader');
-chk(/data-ident-side="off"[^>]*>Offense/.test(h) && /data-ident-mode="last4"/.test(h) && /type="range" min="0" max="2"/.test(h), 'offense/defense, the window and the week slider');
+chk(/data-ident-side="off"[^>]*>Offense/.test(h) && /_schemeIdentityLast\(4\)/.test(h), 'offense/defense and the last-four shortcut');
+chk(/week-range-card/.test(h) && (h.match(/class="dual-range/g)||[]).length===2 && /_schemeIdentityWeekDrag\('lo',this.value\)/.test(h) && /_schemeIdentityWeekDrag\('hi',this.value\)/.test(h) && /onchange="_schemeIdentityWeekCommit\(\)"/.test(h), 'the week filter is the app\'s own two-thumb card');
+chk(/data-wr-team="AAA"/.test(h) && /data-wr-season="2026"/.test(h), 'on the team\'s shared week filter');
 chk(/Signature/.test(h) && /Leans on/.test(h) && /Stays away from/.test(h) && /Most similar offenses/.test(h) && /All sixteen/.test(h), 'signature, similar teams and the table sit under the wheel');
 chk(!/class="id-ghost"/.test(h), 'the whole season draws no season tick');
 chk(/5th of 5/.test(h) && /tn-rank lo/.test(h), 'ranks are stamped, the bottom quarter pink');
 chk(/id-trend/.test(h) && /Week 4: /.test(h), 'the trait in focus shows its line across the weeks');
 
-app.set('mode','game');                                   // week 4: AAA's trait 2 spikes to the top
+app.open(true);
+app.setRange('AAA','2026',4,4);                              // week 4: AAA's trait 2 spikes to the top
 let b=app.body('AAA','2026');
 chk(/Week 4 ·/.test(b) && /class="id-ghost"/.test(b) && /season to date/.test(b), 'a narrower window marks the season on each wedge');
 chk(/Trait 2<\/span><b>100\.0%<\/b><span class="tn-rank hi">1st of 5/.test(b), 'the window\'s own ranks: the spike week puts the trait first');
-app.set('endIdx','1');
-chk(app.state().end===2 && /Week 2 ·/.test(app.body('AAA','2026')), 'the slider moves the window\'s last week');
+app.drag('lo','2'); app.drag('hi','2');
+chk(app.range('AAA','2026').join()==='4,4', 'dragging a thumb does not move the window');
+app.commit();
+chk(app.range('AAA','2026').join()==='2,2' && /Week 2 ·/.test(app.body('AAA','2026')), 'letting go commits the span');
+app.setTeam('EEE'); app.setRange('EEE','2026',2,2);
 chk(/did not play in week 2/.test(app.body('EEE','2026')), 'a bye week says so instead of drawing an empty wheel');
-app.set('mode','season'); app.set('endIdx','2'); app.set('side','def');
+app.setTeam('AAA');
+app.last(4); chk(app.range('AAA','2026').join()==='1,18', 'last four of a three-week season is the season');
+app.setRange('AAA','2026',2,4); app.reset(); chk(app.range('AAA','2026').join()==='1,18' && !/class="id-ghost"/.test(app.body('AAA','2026')), 'reset is the whole season again');
+const long=Object.assign({}, blk, {weeks:[1,2,3,4,5,6,7]});
+app.setNflverse({'2025':{team:{}}, '2026':{identity:long}}); app.last(4);
+chk(app.range('AAA','2026').join()==='4,7', 'last four: the four latest weeks');
+app.setNflverse({'2025':{team:{}}, '2026':{identity:blk}}); app.reset();
+app.set('side','def');
 b=app.body('AAA','2026');
 chk(/Most similar defenses/.test(b) && /PASS RUSH/.test(b) && /RUN DEFENSE/.test(b) && /1st of 5/.test(b), 'the defense has its own families and ranks');
 app.set('pick','t5'); chk(app.state().pick==='t5' && /class="id-on"/.test(app.body('AAA','2026')) && /class="id-row on"/.test(app.body('AAA','2026')), 'tapping a wedge puts that trait in focus');
 app.set('pick','t5'); chk(app.state().pick===null, 'tapping it again lets go');
 app.set('pick','t5'); app.set('side','off'); chk(app.state().pick===null, 'changing sides drops the pick (the traits differ)');
+
+console.log('=== past seasons ===');
+app.setNflverse({'2025':{identity:Object.assign({}, blk, {has_ftn:true})}, '2026':{identity:blk}});
+app.setTab('identity'); chk(app.tabHas('2025') && app.tabHas('2026'), 'a past season with counts is live in the season row');
+app.setSeason('2025'); app.setYear(2026);
+h=app.render({team:'AAA', season:'2025'});
+chk(/Identity · 2025</.test(h) && !/· live/.test(h) && /data-wr-season="2025"/.test(h) && /id-wheel/.test(h), 'and draws its own wheel, on its own weeks');
+app.setSeason('2026'); app.setNflverse({'2025':{team:{}}, '2026':{identity:blk}});
 
 console.log('=== honest empties ===');
 chk(/No identity counts for AAA in 2025/.test(app.render({team:'AAA', season:'2025'})), 'a season without counts says so');

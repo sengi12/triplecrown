@@ -203,9 +203,9 @@ html.scheme-locked, html.scheme-locked body{overflow:hidden;overscroll-behavior:
 .scheme-ident .id-chip{border:0;border-right:1.5px solid #000;background:#ece5d3;color:#3d3320;font:900 10px "Courier New",monospace;letter-spacing:.06em;text-transform:uppercase;padding:7px 10px;cursor:pointer;}
 .scheme-ident .id-chip:last-child{border-right:0;}
 .scheme-ident .id-chip.on{background:#f5e04b;color:#1a1a17;}
-.scheme-ident .id-weeks{display:flex;align-items:center;gap:8px;flex:1 1 180px;min-width:0;font-size:10px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:#1a1a17;}
-.scheme-ident .id-weeks span{white-space:nowrap;min-width:104px;}
-.scheme-ident .id-weeks input{flex:1;min-width:0;accent-color:#1a1a17;height:28px;}
+.scheme-ident .id-last4{border:1.5px solid #000;border-radius:2px;}
+.scheme-ident #schemeIdentWeeks{margin-bottom:9px;}
+.scheme-ident #schemeIdentWeeks .week-range-card{font-family:var(--font);color:var(--text);margin-bottom:0;}
 .scheme-ident .id-grid{grid-template-columns:repeat(auto-fit,minmax(320px,1fr));}
 .scheme-ident .id-wheel{display:block;width:100%;max-width:470px;margin:0 auto;height:auto;overflow:visible;}
 .scheme-ident .id-track{fill:#ddd6c4;stroke:#f4efe2;stroke-width:1;}
