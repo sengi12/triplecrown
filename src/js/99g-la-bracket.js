@@ -34,57 +34,20 @@ function laBracketFormat(s){
   }
   return { spots, size, byes:size-spots, rounds, reseed:Number(p.seedType)===1, weekStart:start, roundType };
 }
-// Standard bracket order for a field of `size`: [1,8,4,5,2,7,3,6] — pairs meet left to right.
-function _laBracketOrder(size){
-  let o=[1,2];
-  while(o.length<size){ const n=o.length*2; o=o.flatMap(s=>[s, n+1-s]); }
-  return o;
+// The projected bracket: the standings' seeds in the league's format, handed to the shared
+// bracket engine (76c) — which advances the better seed by default and redraws on a pick.
+function laBracketCfg(s, fmt){
+  const ref=(typeof laSnapshotRef==='function') ? laSnapshotRef(s) : String(s.leagueId||'');
+  const wk=(ws)=> ws.length>1 ? `wks ${ws[0]}–${ws[ws.length-1]}` : `wk ${ws[0]}`;
+  return { id:`la-${ref}`, n:fmt.spots, byes:fmt.byes, reseed:fmt.reseed, rounds:fmt.rounds.map(r=>({label:r.label, sub:wk(r.weeks)})) };
 }
-// The projected bracket: rounds of games, each side a seeded row or a description of who
-// arrives there.
 function laBracketProjected(s){
   const fmt=laBracketFormat(s);
   const pic=laPlayoffPicture(s);
   const seeds=pic.rows.slice(0, fmt.spots);
-  const by=(k)=>seeds[k-1]||null;
-  const rounds=[];
-  if(fmt.reseed){
-    // Re-seeded: only the first round is knowable. After it, the top seed left hosts the
-    // lowest seed left, the next best the next lowest, and so on.
-    const playing=[]; for(let k=fmt.byes+1;k<=fmt.spots;k++) playing.push(k);
-    const g1=[];
-    for(let i=0;i<playing.length/2;i++) g1.push({a:{row:by(playing[i])}, b:{row:by(playing[playing.length-1-i])}});
-    rounds.push({ ...fmt.rounds[0], games:g1, byes:Array.from({length:fmt.byes},(_,i)=>by(i+1)) });
-    let alive=fmt.spots-g1.length;
-    for(let r=1;r<fmt.rounds.length;r++){
-      const games=[], m=alive/2;
-      for(let i=0;i<m;i++){
-        const hi = (r===1 && i<fmt.byes) ? {row:by(i+1), note:'bye'} : {label: m===1 ? 'top seed left' : (i===0?'top seed left':`${_laOrd(i+1)}-best seed left`)};
-        const lo = {label: m===1 ? 'other seed left' : (i===0?'lowest seed left':`${_laOrd(i+1)}-lowest seed left`)};
-        games.push({a:hi, b:lo});
-      }
-      rounds.push({ ...fmt.rounds[r], games, byes:[] });
-      alive=m;
-    }
-  } else {
-    // Fixed: the standard tree. A seed past the field is a bye for the club across from it.
-    const order=_laBracketOrder(fmt.size);
-    let sides=order.map(k=> k<=fmt.spots ? {row:by(k), seedNo:k} : {bye:true});
-    for(let r=0;r<fmt.rounds.length;r++){
-      const games=[], next=[], byes=[];
-      for(let i=0;i<sides.length;i+=2){
-        const a=sides[i], b=sides[i+1];
-        if(a.bye || b.bye){ const t=a.bye?b:a; byes.push(t.row); next.push({...t, note:'bye'}); continue; }
-        games.push({a, b});
-        const nm=(x)=> x.row ? `${x.row.seed}` : (x.short||'?');
-        next.push({label:`winner of ${nm(a)} v ${nm(b)}`, short:`${nm(a)}/${nm(b)}`});
-      }
-      rounds.push({ ...fmt.rounds[r], games, byes });
-      sides=next;
-    }
-  }
+  const cfg=laBracketCfg(s, fmt);
   const sniff=pic.rows.slice(fmt.spots).filter(r=>r.status==='bubble');
-  return { fmt, pic, seeds, rounds, sniff, actual:false };
+  return { fmt, pic, seeds, cfg, model:bkCompute(cfg), sniff, actual:false };
 }
 function _laOrd(n){ return (typeof ordinal==='function') ? ordinal(n) : String(n); }
 
@@ -167,7 +130,7 @@ function _laBracketSideHTML(x, s, br){
     ? (x.pts!=null ? `<span class="po-pts">${x.pts.toFixed(2)}</span>` : '')
     : (label ? `<span class="po-pill ${r.status==='clinched'?'po-clinch':r.status==='in'?'po-in':'po-hunt'}">${r.status==='clinched'?'✓ clinched':escHtml(label.toLowerCase())}</span>` : '');
   return `<div class="po-team${mine?' po-mine':''}${x.won?' po-won':''}${x.lost?' po-lost':''}" title="${escAttr(`${t.teamName||t.owner||''} · ${rec} · ${r.pf.toFixed(1)} PF`)}">
-    <span class="po-seed">${r.seed}</span>${av}<span class="po-name"><b>${escHtml(t.teamName||t.owner||'')}</b><span class="po-rec">${x.note==='bye'?'bye · ':''}${rec}</span></span>${right}</div>`;
+    <span class="po-seed">${r.seed}</span>${av}<span class="po-name"><b>${escHtml(t.teamName||t.owner||'')}</b><span class="po-rec">${rec}</span></span>${right}</div>`;
 }
 function laBracketCardHTML(s){
   if(!s || !Array.isArray(s.teamList) || s.teamList.length<2) return '';
@@ -176,11 +139,20 @@ function laBracketCardHTML(s){
   const br=laBracketActual(s) || laBracketProjected(s);
   const fmt=br.fmt;
   const wkTxt=(ws)=> ws.length>1 ? `wks ${ws[0]}–${ws[ws.length-1]}` : `wk ${ws[0]}`;
-  const cols=br.rounds.map(rd=>{
-    const byes=(rd.byes||[]).filter(Boolean).map(row=>`<div class="po-game po-bye">${_laBracketSideHTML({row}, s, {actual:false})}<div class="po-at">first-round bye</div></div>`).join('');
-    const games=rd.games.map(g=>`<div class="po-game${g.done?' po-done':''}">${_laBracketSideHTML(g.a, s, br)}<div class="po-at">vs</div>${_laBracketSideHTML(g.b, s, br)}</div>`).join('');
-    return `<div class="po-round"><div class="po-round-h">${escHtml(rd.label)} <span>${wkTxt(rd.weeks)}${rd.live?' · live':''}</span></div>${byes}${games}</div>`;
-  }).join('');
+  const by=(k)=>br.seeds[k-1]||null;
+  const nameOf=(k)=>by(k) ? String(by(k).t.teamName||by(k).t.owner||`#${k}`) : `#${k}`;
+  let cols, scen='';
+  if(br.actual){
+    // Being played: Sleeper's games as they are, nothing to pick.
+    const side=(x)=>`<div class="bk-side ${x.won?'bk-win':x.lost?'bk-lose':''}">${_laBracketSideHTML(x, s, br)}</div>`;
+    cols=bkDraw(br.rounds.map(rd=>({ label:rd.label, sub:wkTxt(rd.weeks)+(rd.live?' · live':''),
+      items:(rd.byes||[]).filter(Boolean).map(row=>({bye:true, sides:[side({row})]}))
+        .concat(rd.games.map(g=>({sides:[side(g.a), side(g.b)]}))) })),
+      {reseed:fmt.reseed, champion: br.champ ? side({row:br.champ, won:true}) : ''});
+  } else {
+    cols=bkPickedHTML(br.cfg, (k, ctx)=>_laBracketSideHTML({row:by(k)}, s, {actual:ctx.round>0}));
+    scen=bkScenariosHTML(br.cfg, nameOf, fmt.rounds[1] ? fmt.rounds[1].label : 'next round');
+  }
   const rule = fmt.reseed
     ? 're-seeded every round: the top seed left plays the lowest seed left'
     : 'fixed bracket: winners follow the lines, no re-seeding';
@@ -194,7 +166,8 @@ function laBracketCardHTML(s){
     <div class="po-hunt-list">${br.sniff.map(r=>`<div class="po-hunt-row">${_laBracketSideHTML({row:r}, s, {actual:true})}<span class="po-gb">${fmtGb(r.gb)}</span><span class="po-left">${r.remaining} left</span><span class="po-note">${r.pf.toFixed(1)} points for${r.gb<=0?' — behind on points':''}</span></div>`).join('')}</div>` : '';
   return `<div class="card po-conf la-bracket">
     <div class="po-conf-h">PLAYOFF BRACKET<span>${sub}</span></div>
-    <div class="po-bracket po-bracket-n" style="--po-rounds:${br.rounds.length}">${cols}</div>
+    ${cols}
+    ${scen}
     ${sniff}
     <div class="la-std-note">${fmt.spots} of ${s.teamList.length} make it${fmt.byes?` · top ${fmt.byes} seed${fmt.byes>1?'s':''} get a bye`:''} · ${rule}${twoWk}. ${br.actual?'Who advanced and who meets whom comes from Sleeper.':'Seeds follow the standings above — wins, then points for' + (br.pic.byDivision?', division leaders first':'') + '.'}</div>
   </div>`;

@@ -8,6 +8,7 @@ global.window={addEventListener(){},matchMedia:()=>({matches:false,addEventListe
 const fs=require('fs'), path=require('path');
 const code=fs.readFileSync(path.join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
+  pick:(id,k,sd)=>{ (_bkPicks[id]=_bkPicks[id]||{})[k]=sd; }, clearPicks:()=>{ _bkPicks={}; },
   picture:nflPlayoffPicture, render:renderNflPlayoffPicture, seeds:nflpoSeedCount,
   load:(season, csv)=>{ _weeklyOppBySeason[String(season)]=_parseWeeklySchedule(csv, String(season)); _nflpoMemo={}; },
   clear:(season)=>{ delete _weeklyOppBySeason[String(season)]; _nflpoMemo={}; },
@@ -72,8 +73,15 @@ chk(pic.done && row(pic,'BUF').status==='division' && row(pic,'KC').status==='di
 console.log('=== the view ===');
 pic=season(2026, [['BAL','PIT'],['DEN','KC'],['PIT','DAL'],['PIT','NYG'],['KC','DAL'],['KC','CLE'],['BUF','WAS',null]]);
 let h=app.render(2026);
-chk(/2026 NFL playoff picture/.test(h) && /AFC/.test(h) && /NFC/.test(h) && /first-round bye/.test(h) && /Wild card/.test(h) && /Divisional/.test(h), 'both conferences, the bye and the rounds');
-chk(/hosts the lowest seed left/.test(h), 'later rounds reseed: the top seed hosts the lowest seed left');
+chk(/2026 NFL playoff picture/.test(h) && /AFC/.test(h) && /NFC/.test(h) && /bk-bye/.test(h) && /Wild card/.test(h) && /Divisional/.test(h) && /AFC Championship/.test(h) && /AFC champion/.test(h), 'both conferences drawn through to a champion, the bye included');
+chk(/class="bk bk-reseed"/.test(h) && /onclick="bkPick\('nfl-2026-AFC','0:2-7',7\)"/.test(h) && /Who lands where/.test(h), 're-seeded: every side is a tap, and the who-lands-where lines sit under it');
+const afc=()=>app.render(2026).split('NFC<span>')[0];
+const seedAt=(k)=>app.picture(2026).conferences[0].seeds[k-1].code;
+chk(new RegExp(`hosts <b>#7 ${seedAt(7)}</b> <i>if ${seedAt(7)} wins`).test(afc()), 'the 1 seed hosts the 7 if the 7 wins');
+app.pick('nfl-2026-AFC','0:2-7',7);
+chk(/your picks/.test(afc()) && /bk-upset/.test(afc()) && new RegExp(`bkPick\\('nfl-2026-AFC','1:1-7',7\\)`).test(afc()), 'advance the 7 seed: the divisional round redraws with 1 v 7');
+app.clearPicks();
+chk(!/bk-upset/.test(afc()) && /chalk/.test(afc()), 'back to chalk');
 chk(/Sniffin' it/.test(h), 'and the clubs just outside the field are listed');
 chk(/on conference record/.test(h), 'a seed decided by a tiebreak names the step');
 pic=season(2026, [['BUF','NE'],['KC','BUF'],['NE','KC'],['BUF','WAS',null]]);

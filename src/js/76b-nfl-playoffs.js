@@ -250,21 +250,21 @@ function _nflpoTeamHTML(r, opts){
   const [label, cls]=NFLPO_STATUS[r.status]||['',''];
   const why=_nflpoWhy(r);
   const tip=[`${name} · ${_nflpoRecTxt(r)}`, `division ${_nflpoRecTxt(r.divRec)} · conference ${_nflpoRecTxt(r.confRec)}`, r.divWinner?`${r.div} leader`:`${r.div}, ${typeof ordinal==='function'?ordinal(r.divPos):r.divPos}`, why].filter(Boolean).join('\n');
-  const jump=(typeof tcGotoTeamProjections==='function') ? ` onclick="tcGotoTeamProjections('${r.code}')"` : '';
+  const jump=(!o.nojump && typeof tcGotoTeamProjections==='function') ? ` onclick="tcGotoTeamProjections('${r.code}')"` : '';
   return `<div class="po-team ${cls}${o.home?' po-home':''}" title="${escAttr(tip)}"${jump}>
     <span class="po-seed">${r.seed||''}</span>${logo}<span class="po-name"><b>${escHtml(r.code)}</b><span class="po-rec">${_nflpoRecTxt(r)}</span></span>
     ${o.pill===false?'':`<span class="po-pill ${cls}">${escHtml(o.short ? label.replace('Clinched ','✓ ').replace('In, not clinched','in') : label)}</span>`}</div>`;
 }
 function _nflpoConfHTML(cf, pic){
   const S=cf.seeds, by=(n)=>S[n-1];
-  const game=(hi, lo)=> (by(hi)&&by(lo)) ? `<div class="po-game">${_nflpoTeamHTML(by(lo), {short:true})}<div class="po-at">at</div>${_nflpoTeamHTML(by(hi), {short:true, home:true})}</div>` : '';
   const n=pic.nSeeds;
-  // Seven seeds: one bye, 2v7 · 3v6 · 4v5. Six (2019 and before): two byes, 3v6 · 4v5.
-  const byes=(n===7?[1]:[1,2]).map(k=>by(k) ? `<div class="po-game po-bye">${_nflpoTeamHTML(by(k), {short:true, home:true})}<div class="po-at">first-round bye</div></div>` : '').join('');
-  const wc=(n===7 ? [[2,7],[3,6],[4,5]] : [[3,6],[4,5]]).map(([a,b])=>game(a,b)).join('');
-  const next = n===7
-    ? `<div class="po-slot"><b>#1 ${escHtml(by(1)?by(1).code:'')}</b> hosts the lowest seed left</div><div class="po-slot">the other two winners · higher seed hosts</div>`
-    : `<div class="po-slot"><b>#1 ${escHtml(by(1)?by(1).code:'')}</b> hosts the lower seed left</div><div class="po-slot"><b>#2 ${escHtml(by(2)?by(2).code:'')}</b> hosts the other</div>`;
+  // Seven seeds: one bye, 2v7 · 3v6 · 4v5. Six (2019 and before): two byes, 3v6 · 4v5. The NFL
+  // re-seeds, so everything past the wild-card round is drawn from the reader's picks (76c).
+  const cfg={ id:`nfl-${pic.season}-${cf.conf}`, n, byes:n===7?1:2, reseed:true,
+    rounds:[{label:'Wild card'},{label:'Divisional'},{label:`${cf.conf} Championship`}] };
+  const nameOf=(k)=>by(k) ? by(k).code : `#${k}`;
+  const bracket=bkPickedHTML(cfg, (k, ctx)=> by(k) ? _nflpoTeamHTML(by(k), {short:true, pill:ctx.round===0, nojump:true}) : '', {championLabel:`${cf.conf} champion`});
+  const scen=bkScenariosHTML(cfg, nameOf, 'Divisional round');
   const whys=cf.seeds.map(r=>{ const w=_nflpoWhy(r); return w ? `<li><b>${r.seed}. ${escHtml(r.code)}</b> ${escHtml(w)}</li>` : ''; }).join('');
   const lastIn=S[S.length-1];
   // Close enough to matter (two games or fewer) get a row; the rest are alive only on paper.
@@ -277,11 +277,8 @@ function _nflpoConfHTML(cf, pic){
   const outs=cf.out.map(r=>`<span class="po-out-chip" title="${escAttr(_nflpoRecTxt(r))}">${escHtml(r.code)} <small>${_nflpoRecTxt(r)}</small></span>`).join('');
   return `<div class="card po-conf">
     <div class="po-conf-h">${cf.conf}<span>${pic.done?'final seeding':'if the season ended today'}</span></div>
-    <div class="po-bracket">
-      <div class="po-round"><div class="po-round-h">Wild card</div>${byes}${wc}</div>
-      <div class="po-round po-round-next"><div class="po-round-h">Divisional</div>${next}
-        <div class="po-round-h po-round-h2">${cf.conf} Championship</div><div class="po-slot">the two divisional winners</div></div>
-    </div>
+    ${bracket}
+    ${scen}
     ${whys?`<ul class="po-whys">${whys}</ul>`:''}
     ${hunt?`<div class="po-sub-h">Sniffin' it <span>outside the field, within two games of ${lastIn?`the #${lastIn.seed} seed`:'the line'}</span></div><div class="po-hunt-list">${hunt}</div>`:(pic.done?'':`<div class="po-sub-h">Sniffin' it <span>nobody is within two games of the field</span></div>`)}
     ${longs.length?`<div class="po-sub-h">Long shots <span>not eliminated yet, more than two games back</span></div><div class="po-outs">${longs.map(r=>`<span class="po-out-chip po-long-chip" title="${escAttr(`${Number.isInteger(r.gb)?r.gb:r.gb.toFixed(1)} back · ${r.left} left`)}">${escHtml(r.code)} <small>${_nflpoRecTxt(r)}</small></span>`).join('')}</div>`:''}
@@ -300,6 +297,6 @@ function renderNflPlayoffPicture(season){
   }
   if(!pic.played) return `<div class="card po-empty">The ${escHtml(s)} playoff picture starts once games are in the books.</div>`;
   const head=`<div class="po-head"><b>${escHtml(s)} NFL playoff picture</b><span>${pic.done?`final regular-season standings · ${pic.nSeeds} seeds a conference`:`through week ${pic.week} · seeded by the NFL's tiebreakers · ${pic.nSeeds} seeds a conference`}</span></div>`;
-  const note=`<div class="la-note la-note-min">Seeds: the four division winners by record, then the best ${pic.nSeeds-4} of the rest. Ties are broken in the league's order — head-to-head, division or conference record, common games, strength of victory, strength of schedule, points ranks, net points. Hover a team for its records and the step that placed it. Clinched and Eliminated are called on records alone, so a club can be mathematically in or out slightly before it says so here. In each later round the top seed left hosts the lowest seed left.</div>`;
+  const note=`<div class="la-note la-note-min">Seeds: the four division winners by record, then the best ${pic.nSeeds-4} of the rest. Ties are broken in the league's order — head-to-head, division or conference record, common games, strength of victory, strength of schedule, points ranks, net points. Hover a team for its records and the step that placed it. Clinched and Eliminated are called on records alone, so a club can be mathematically in or out slightly before it says so here. The bracket starts on chalk — every better seed advancing — and the NFL re-seeds each round: tap any team to advance it and the next round redraws.</div>`;
   return `${head}<div class="po-grid">${pic.conferences.map(cf=>_nflpoConfHTML(cf, pic)).join('')}</div>${note}`;
 }

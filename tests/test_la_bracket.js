@@ -9,7 +9,7 @@ global.Chart=function(){return{destroy(){}}};global.confirm=()=>true;global.btoa
 global.localStorage={_s:{},getItem(k){return this._s[k]||null;},setItem(k,v){this._s[k]=String(v);},removeItem(k){delete this._s[k];}};
 const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return { TC_SEASON, format:laBracketFormat, projected:laBracketProjected, actual:laBracketActual, card:laBracketCardHTML,
-  order:_laBracketOrder, standings:laStandingsView, fmt:_laPlayoffFormat,
+  order:_bkOrder, pick:(id,k,sd)=>{ (_bkPicks[id]=_bkPicks[id]||{})[k]=sd; }, clearPicks:()=>{ _bkPicks={}; }, scen:bkScenarios, compute:bkCompute, standings:laStandingsView, fmt:_laPlayoffFormat,
   setBracket:(ref, rows)=>{ _laBr={ref, rows, fetching:false, at:Date.now()}; }, ref:(s)=>laSnapshotRef(s), getBr:()=>_laBr,
   setMu:(wk, rows)=>{ _laMu.byWeek[wk]={rows, fetchedAt:Date.now(), sig:''}; },
   setFetch:(f)=>{ sleeperFetch=f; }, setSnapshot:(s)=>{leagueSnapshot=s;}, setPhaseVar:(p)=>{currentPhase=p;} };`)();
@@ -33,22 +33,44 @@ chk(app.format(snap({seedType:1})).reseed, 'the league\'s re-seed setting is rea
 chk(app.fmt({settings:{playoff_teams:6, playoff_round_type:2, playoff_seed_type:1}}).roundType===2, 'the snapshot carries the round type');
 chk(app.order(8).join()==='1,8,4,5,2,7,3,6', 'the standard bracket order');
 
-console.log('=== projected: a fixed bracket ===');
+// A game as "hi v lo → winner"; a bye as "bye N".
+const G=(g)=> g.bye!=null ? `bye ${g.bye}` : `${g.hi}v${g.lo}>${g.win}`;
+const R=(m, r)=>m.rounds[r].games.map(G).join(' ');
+
+console.log('=== projected: a fixed bracket, on chalk ===');
+app.clearPicks();
 let br=app.projected(snap());
-chk(br.rounds[0].byes.map(r=>r.seed).join()==='1,2', 'the top two seeds sit out the first round');
-chk(br.rounds[0].games.map(g=>seedsOf(g).join('v')).join()==='4v5,3v6', 'first round: 4 v 5 and 3 v 6');
-chk(seedsOf(br.rounds[1].games[0]).join('|')==='1|winner of 4 v 5' && seedsOf(br.rounds[1].games[1]).join('|')==='2|winner of 3 v 6', 'fixed: the 1 seed is drawn against the 4/5 winner, the 2 seed against the 3/6 winner');
-chk(br.rounds[2].games.length===1, 'one final');
+chk(R(br.model,0)==='bye 1 4v5>4 bye 2 3v6>3', 'first round: the top two seeds sit out, 4 v 5 and 3 v 6 — the better seed advances by default');
+chk(R(br.model,1)==='1v4>1 2v3>2' && R(br.model,2)==='1v2>1' && br.model.champion===1, 'fixed: 1 meets the 4/5 winner, 2 the 3/6 winner, down to a champion');
+app.pick(br.cfg.id, '0:4-5', 5); app.pick(br.cfg.id, '0:3-6', 6);
+br=app.projected(snap());
+chk(R(br.model,1)==='1v5>1 2v6>2', 'pick the upsets: a fixed bracket keeps its lines — 1 gets 5, 2 gets 6');
+app.clearPicks();
 br=app.projected(snap({teams:4}));
-chk(br.rounds[0].games.map(g=>seedsOf(g).join('v')).join()==='1v4,2v3' && br.rounds.length===2, 'four teams: 1 v 4, 2 v 3, then the final');
+chk(R(br.model,0)==='1v4>1 2v3>2' && br.model.rounds.length===2, 'four teams: 1 v 4, 2 v 3, then the final');
 
 console.log('=== projected: re-seeded, the way the NFL does it ===');
 br=app.projected(snap({seedType:1}));
-chk(br.rounds[0].games.map(g=>seedsOf(g).join('v')).join()==='3v6,4v5', 'first round: best against worst — 3 v 6, 4 v 5');
-chk(seedsOf(br.rounds[1].games[0]).join('|')==='1|lowest seed left', 'then the 1 seed plays the LOWEST seed left, whoever that is');
-chk(seedsOf(br.rounds[1].games[1])[0]===2 && /lowest seed left/.test(seedsOf(br.rounds[1].games[1])[1]), 'and the 2 seed the next lowest');
+chk(br.model.rounds[0].byes.join()==='1,2' && R(br.model,0)==='3v6>3 4v5>4', 'first round: best against worst — 3 v 6, 4 v 5');
+chk(R(br.model,1)==='1v4>1 2v3>2', 'on chalk the 1 seed draws the 4, the lowest seed left');
+app.pick(br.cfg.id, '0:3-6', 6);
+br=app.projected(snap({seedType:1}));
+chk(R(br.model,1)==='1v6>1 2v4>2', 'the 6 seed wins: now the 1 seed plays the 6 and the 2 seed drops to the 4 — re-seeded');
+app.pick(br.cfg.id, '1:1-6', 6);
+br=app.projected(snap({seedType:1}));
+chk(R(br.model,2)==='2v6>2' && br.model.champion===2, 'and a pick in the next round carries on to the final');
+app.clearPicks();
 br=app.projected(snap({seedType:1, teams:8}));
-chk(br.rounds[0].games.map(g=>seedsOf(g).join('v')).join()==='1v8,2v7,3v6,4v5' && seedsOf(br.rounds[1].games[0]).join('|')==='top seed left|lowest seed left', 'eight teams re-seeded: nothing past round one is fixed');
+chk(R(br.model,0)==='1v8>1 2v7>2 3v6>3 4v5>4' && R(br.model,1)==='1v4>1 2v3>2', 'eight teams, no byes');
+
+console.log('=== who lands where ===');
+const nm=(k)=>'T'+k;
+let sc=app.scen(app.projected(snap({seedType:1})).cfg, nm);
+const line=(x)=>`${x.seed}${x.needsWin?'*':''}: `+x.cases.map(c=>`${c.hosts?'hosts':'at'} ${c.opp} ${c.when}`).join(' | ');
+chk(line(sc[0])==='1: hosts 6 if T6 wins | hosts 5 if T5 wins and so does T3 | hosts 4 if T4 wins and so does T3', 'the 1 seed: the 6 if it wins, else the 4/5 winner — every case spelled out');
+chk(line(sc[1])==='2: hosts 5 if T5 wins and so does T6 | hosts 4 if T4 wins and so does T6 | hosts 3 if T3 wins', 'the 2 seed gets the other one');
+chk(sc[2].seed===3 && sc[2].needsWin && sc[2].cases.every(c=>!c.hosts) , 'a first-round club is listed "with a win", and the 3 seed travels');
+chk(app.scen(app.projected(snap()).cfg, nm).length===0, 'a fixed bracket needs no scenarios: the lines say it');
 
 console.log('=== sniffin\' it ===');
 br=app.projected(snap());
@@ -57,9 +79,11 @@ chk(br.sniff[0].gb===1 && br.sniff[0].remaining===2, 'with their games behind an
 
 console.log('=== the card ===');
 let h=app.card(snap());
-chk(/PLAYOFF BRACKET/.test(h) && /if the regular season ended today/.test(h) && /first-round bye/.test(h) && /Quarterfinals/.test(h) && /wk 15/.test(h) && /Championship/.test(h), 'rounds with their weeks, the byes, and that it is a projection');
+chk(/PLAYOFF BRACKET/.test(h) && /if the regular season ended today/.test(h) && /bk-bye/.test(h) && /Quarterfinals/.test(h) && /wk 15/.test(h) && /Championship/.test(h) && /bk-champ/.test(h), 'rounds with their weeks, the byes, a champion, and that it is a projection');
+chk(/class="bk bk-fixed"/.test(h) && /bk-pair/.test(h) && /onclick="bkPick\('la-L9','0:4-5',5\)"/.test(h) && /chalk/.test(h), 'drawn as a bracket: paired games, and every side a tap to advance');
 chk(/fixed bracket/.test(h) && /6 of 12 make it/.test(h) && /top 2 seeds get a bye/.test(h), 'the league\'s format in words');
-chk(/re-seeded every round: the top seed left plays the lowest seed left/.test(app.card(snap({seedType:1}))), 're-seeding is spelled out');
+const hr=app.card(snap({seedType:1}));
+chk(/re-seeded every round: the top seed left plays the lowest seed left/.test(hr) && /class="bk bk-reseed"/.test(hr) && /Who lands where/.test(hr) && /if Team 6 wins/.test(hr), 're-seeding is spelled out, drawn on a rail, with the who-lands-where lines');
 chk(/Sniffin' it/.test(h) && /1 back/.test(h), 'the hunters and how far back');
 chk(/po-mine/.test(h), 'my own team is marked');
 chk(/PLAYOFF BRACKET/.test(app.standings(snap())) && app.standings(snap()).indexOf('PLAYOFF BRACKET') < app.standings(snap()).indexOf('la-std-table'), 'it sits on the Standings pane, above the table');
@@ -77,12 +101,13 @@ app.setMu(15, [{roster_id:4, points:101.5},{roster_id:5, points:120.25},{roster_
 app.setMu(16, []);
 br=app.actual(S);
 chk(br && br.actual && br.rounds.length===3 && br.rounds.map(r=>r.games.length).join()==='2,2,1', 'the title path only: place games fed by losers are left out');
+br=app.actual(S);
 chk(br.rounds[0].games[0].b.won && br.rounds[0].games[0].a.lost && br.rounds[0].games[0].b.pts===120.25, 'who advanced is Sleeper\'s call; the points come from the matchup cache');
 chk(br.rounds[0].byes.map(r=>r.seed).join()==='1,2', 'the clubs that enter in round two had the bye');
 chk(br.rounds[1].games[0].a.row.seed===1 && br.rounds[1].games[0].b.row.seed===5 && br.rounds[1].live, 'round two as Sleeper drew it, marked live in its week');
 chk(br.rounds[2].games[0].a.label==='winner to come', 'the final waits for its winners');
 h=app.card(S);
-chk(/under way/.test(h) && /120\.25/.test(h) && /po-won/.test(h) && /po-lost/.test(h) && !/Sniffin' it/.test(h), 'the card switches to the real bracket, scores and all');
+chk(/under way/.test(h) && /120\.25/.test(h) && /po-won/.test(h) && /po-lost/.test(h) && !/Sniffin' it/.test(h) && !/bkPick/.test(h), 'the card switches to the real bracket, scores and all, and nothing in it is a pick');
 app.setBracket(app.ref(S), [{r:1, m:1, t1:1, t2:2, w:2, l:1, p:1}]);
 chk(/champion: <b>Team 2<\/b>/.test(app.card(snap({teams:2}))), 'and names the champion when it is over');
 app.setBracket('someone-else', [{r:1, m:1, t1:1, t2:2, w:2, l:1, p:1}]);

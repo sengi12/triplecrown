@@ -5769,7 +5769,7 @@ button.la-cliff:hover{filter:brightness(1.25);}
 .po-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin:2px 2px 10px;}
 .po-head b{font-size:15px;color:var(--text);}
 .po-head span{font-size:11.5px;color:var(--muted);}
-.po-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;}
+.po-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(560px,1fr));gap:12px;}
 .po-conf{padding:12px 14px 14px;}
 .po-conf-h{font-size:13px;font-weight:900;letter-spacing:.08em;color:var(--text);display:flex;align-items:baseline;gap:10px;margin-bottom:10px;}
 .po-conf-h span{font-size:10.5px;font-weight:600;letter-spacing:0;color:var(--muted);}
@@ -5835,6 +5835,53 @@ button.la-cliff:hover{filter:brightness(1.25);}
 @media (max-width:640px){
   .po-bracket-n{grid-template-columns:1fr;}
 }
+/* ── The drawn bracket (76c): columns, games, and the lines between them ── */
+.bk-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:10.5px;color:var(--muted);margin:0 0 8px;}
+.bk-reset{border:1px solid var(--border);background:transparent;color:var(--accent);font-size:10.5px;font-weight:800;border-radius:8px;padding:2px 8px;cursor:pointer;}
+.bk{--bk-gap:26px;--bk-line:rgba(148,163,184,.45);display:flex;gap:var(--bk-gap);align-items:stretch;overflow-x:auto;padding:2px 2px 8px;}
+.bk-round{flex:1 1 0;min-width:168px;display:flex;flex-direction:column;}
+.bk-h{font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px;white-space:nowrap;}
+.bk-h span{font-weight:600;letter-spacing:0;text-transform:none;margin-left:4px;}
+.bk-games{flex:1 1 auto;display:flex;flex-direction:column;}
+.bk-pair,.bk-rail{flex:1 1 auto;display:flex;flex-direction:column;justify-content:space-around;position:relative;}
+.bk-game{position:relative;margin:5px 0;border:1px solid var(--border);border-radius:10px;background:var(--surface2);}
+.bk-side{border-radius:9px;overflow:hidden;}
+.bk-side+.bk-side{border-top:1px solid var(--border);border-radius:0 0 9px 9px;}
+.bk-side .po-team{padding:5px 8px;gap:6px;cursor:inherit;}
+.bk-pickable{cursor:pointer;}
+.bk-pickable:hover{background:rgba(255,255,255,.05);}
+.bk-lose{opacity:.5;}
+.bk-win .po-name b{color:var(--text);}
+.bk-win{box-shadow:inset 0 0 0 0 transparent;}
+.bk-game:not(.bk-bye) .bk-win .po-seed{color:#00d4aa;}
+.bk-upset{border-color:rgba(251,191,36,.55);}
+.bk-byelbl{font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding:0 8px 4px 30px;}
+.bk-champ-card{border-color:rgba(0,212,170,.5);background:rgba(0,212,170,.07);}
+/* stubs: out of every game that feeds something, into every game that is fed */
+.bk-round:not(.bk-last) .bk-game::after,.bk-round:not(:first-child) .bk-game::before{content:"";position:absolute;top:50%;width:calc(var(--bk-gap) / 2);border-top:2px solid var(--bk-line);}
+.bk-round:not(.bk-last) .bk-game::after{left:100%;}
+.bk-round:not(:first-child) .bk-game::before{right:100%;}
+/* fixed: an elbow joins each pair, a quarter and three quarters down its box */
+.bk-round:not(.bk-last) .bk-pair::after{content:"";position:absolute;left:calc(100% + var(--bk-gap) / 2);top:25%;bottom:25%;border-left:2px solid var(--bk-line);}
+/* re-seeded: one rail from the first game's middle to the last's */
+.bk-round:not(.bk-last) .bk-rail-on::after{content:"";position:absolute;left:calc(100% + var(--bk-gap) / 2);top:calc(50% / var(--bk-n));bottom:calc(50% / var(--bk-n));border-left:2px solid var(--bk-line);}
+.bk-reseed .bk-round:not(.bk-last) .bk-rail-on::after{border-left-style:dashed;}
+.bk-sc{display:flex;flex-direction:column;gap:5px;font-size:11.5px;color:var(--muted);}
+.bk-sc-row{display:flex;flex-wrap:wrap;gap:3px 10px;align-items:baseline;border-top:1px solid var(--border);padding-top:5px;}
+.bk-sc-row:first-child{border-top:0;padding-top:0;}
+.bk-sc-who{flex:0 0 auto;min-width:150px;color:var(--text);}
+.bk-sc-who i{font-style:normal;color:var(--muted);font-size:10.5px;}
+.bk-sc-cases{display:flex;flex-wrap:wrap;gap:3px 14px;flex:1 1 260px;}
+.bk-case b{color:var(--text);}
+.bk-case i{font-style:normal;}
+@media (max-width:640px){ .bk-round{min-width:150px;} .bk .po-pill{display:none;} }
+.bk-more{border-top:1px solid var(--border);padding-top:5px;}
+.bk-more summary{cursor:pointer;font-size:11px;font-weight:700;color:var(--accent);list-style:none;}
+.bk-more summary::-webkit-details-marker{display:none;}
+.bk-more summary::after{content:" ▾";}
+.bk-more[open] summary::after{content:" ▴";}
+.bk-more[open] summary{margin-bottom:5px;}
+.bk-champ{flex:0.8 1 0;}
 /* ─────────────────────────────────────────────────────────────────────────────
    Supabase Auth + Projections Manager styles
    ───────────────────────────────────────────────────────────────────────────── */
@@ -30456,21 +30503,21 @@ function _nflpoTeamHTML(r, opts){
   const [label, cls]=NFLPO_STATUS[r.status]||['',''];
   const why=_nflpoWhy(r);
   const tip=[`${name} · ${_nflpoRecTxt(r)}`, `division ${_nflpoRecTxt(r.divRec)} · conference ${_nflpoRecTxt(r.confRec)}`, r.divWinner?`${r.div} leader`:`${r.div}, ${typeof ordinal==='function'?ordinal(r.divPos):r.divPos}`, why].filter(Boolean).join('\n');
-  const jump=(typeof tcGotoTeamProjections==='function') ? ` onclick="tcGotoTeamProjections('${r.code}')"` : '';
+  const jump=(!o.nojump && typeof tcGotoTeamProjections==='function') ? ` onclick="tcGotoTeamProjections('${r.code}')"` : '';
   return `<div class="po-team ${cls}${o.home?' po-home':''}" title="${escAttr(tip)}"${jump}>
     <span class="po-seed">${r.seed||''}</span>${logo}<span class="po-name"><b>${escHtml(r.code)}</b><span class="po-rec">${_nflpoRecTxt(r)}</span></span>
     ${o.pill===false?'':`<span class="po-pill ${cls}">${escHtml(o.short ? label.replace('Clinched ','✓ ').replace('In, not clinched','in') : label)}</span>`}</div>`;
 }
 function _nflpoConfHTML(cf, pic){
   const S=cf.seeds, by=(n)=>S[n-1];
-  const game=(hi, lo)=> (by(hi)&&by(lo)) ? `<div class="po-game">${_nflpoTeamHTML(by(lo), {short:true})}<div class="po-at">at</div>${_nflpoTeamHTML(by(hi), {short:true, home:true})}</div>` : '';
   const n=pic.nSeeds;
-  // Seven seeds: one bye, 2v7 · 3v6 · 4v5. Six (2019 and before): two byes, 3v6 · 4v5.
-  const byes=(n===7?[1]:[1,2]).map(k=>by(k) ? `<div class="po-game po-bye">${_nflpoTeamHTML(by(k), {short:true, home:true})}<div class="po-at">first-round bye</div></div>` : '').join('');
-  const wc=(n===7 ? [[2,7],[3,6],[4,5]] : [[3,6],[4,5]]).map(([a,b])=>game(a,b)).join('');
-  const next = n===7
-    ? `<div class="po-slot"><b>#1 ${escHtml(by(1)?by(1).code:'')}</b> hosts the lowest seed left</div><div class="po-slot">the other two winners · higher seed hosts</div>`
-    : `<div class="po-slot"><b>#1 ${escHtml(by(1)?by(1).code:'')}</b> hosts the lower seed left</div><div class="po-slot"><b>#2 ${escHtml(by(2)?by(2).code:'')}</b> hosts the other</div>`;
+  // Seven seeds: one bye, 2v7 · 3v6 · 4v5. Six (2019 and before): two byes, 3v6 · 4v5. The NFL
+  // re-seeds, so everything past the wild-card round is drawn from the reader's picks (76c).
+  const cfg={ id:`nfl-${pic.season}-${cf.conf}`, n, byes:n===7?1:2, reseed:true,
+    rounds:[{label:'Wild card'},{label:'Divisional'},{label:`${cf.conf} Championship`}] };
+  const nameOf=(k)=>by(k) ? by(k).code : `#${k}`;
+  const bracket=bkPickedHTML(cfg, (k, ctx)=> by(k) ? _nflpoTeamHTML(by(k), {short:true, pill:ctx.round===0, nojump:true}) : '', {championLabel:`${cf.conf} champion`});
+  const scen=bkScenariosHTML(cfg, nameOf, 'Divisional round');
   const whys=cf.seeds.map(r=>{ const w=_nflpoWhy(r); return w ? `<li><b>${r.seed}. ${escHtml(r.code)}</b> ${escHtml(w)}</li>` : ''; }).join('');
   const lastIn=S[S.length-1];
   // Close enough to matter (two games or fewer) get a row; the rest are alive only on paper.
@@ -30483,11 +30530,8 @@ function _nflpoConfHTML(cf, pic){
   const outs=cf.out.map(r=>`<span class="po-out-chip" title="${escAttr(_nflpoRecTxt(r))}">${escHtml(r.code)} <small>${_nflpoRecTxt(r)}</small></span>`).join('');
   return `<div class="card po-conf">
     <div class="po-conf-h">${cf.conf}<span>${pic.done?'final seeding':'if the season ended today'}</span></div>
-    <div class="po-bracket">
-      <div class="po-round"><div class="po-round-h">Wild card</div>${byes}${wc}</div>
-      <div class="po-round po-round-next"><div class="po-round-h">Divisional</div>${next}
-        <div class="po-round-h po-round-h2">${cf.conf} Championship</div><div class="po-slot">the two divisional winners</div></div>
-    </div>
+    ${bracket}
+    ${scen}
     ${whys?`<ul class="po-whys">${whys}</ul>`:''}
     ${hunt?`<div class="po-sub-h">Sniffin' it <span>outside the field, within two games of ${lastIn?`the #${lastIn.seed} seed`:'the line'}</span></div><div class="po-hunt-list">${hunt}</div>`:(pic.done?'':`<div class="po-sub-h">Sniffin' it <span>nobody is within two games of the field</span></div>`)}
     ${longs.length?`<div class="po-sub-h">Long shots <span>not eliminated yet, more than two games back</span></div><div class="po-outs">${longs.map(r=>`<span class="po-out-chip po-long-chip" title="${escAttr(`${Number.isInteger(r.gb)?r.gb:r.gb.toFixed(1)} back · ${r.left} left`)}">${escHtml(r.code)} <small>${_nflpoRecTxt(r)}</small></span>`).join('')}</div>`:''}
@@ -30506,8 +30550,177 @@ function renderNflPlayoffPicture(season){
   }
   if(!pic.played) return `<div class="card po-empty">The ${escHtml(s)} playoff picture starts once games are in the books.</div>`;
   const head=`<div class="po-head"><b>${escHtml(s)} NFL playoff picture</b><span>${pic.done?`final regular-season standings · ${pic.nSeeds} seeds a conference`:`through week ${pic.week} · seeded by the NFL's tiebreakers · ${pic.nSeeds} seeds a conference`}</span></div>`;
-  const note=`<div class="la-note la-note-min">Seeds: the four division winners by record, then the best ${pic.nSeeds-4} of the rest. Ties are broken in the league's order — head-to-head, division or conference record, common games, strength of victory, strength of schedule, points ranks, net points. Hover a team for its records and the step that placed it. Clinched and Eliminated are called on records alone, so a club can be mathematically in or out slightly before it says so here. In each later round the top seed left hosts the lowest seed left.</div>`;
+  const note=`<div class="la-note la-note-min">Seeds: the four division winners by record, then the best ${pic.nSeeds-4} of the rest. Ties are broken in the league's order — head-to-head, division or conference record, common games, strength of victory, strength of schedule, points ranks, net points. Hover a team for its records and the step that placed it. Clinched and Eliminated are called on records alone, so a club can be mathematically in or out slightly before it says so here. The bracket starts on chalk — every better seed advancing — and the NFL re-seeds each round: tap any team to advance it and the next round redraws.</div>`;
   return `${head}<div class="po-grid">${pic.conferences.map(cf=>_nflpoConfHTML(cf, pic)).join('')}</div>${note}`;
+}
+// ═════════════════════════════════════════════════════════════════════════════
+// A drawn playoff bracket — shared by the NFL picture (76b) and a fantasy league's (99g)
+// ═════════════════════════════════════════════════════════════════════════════
+// One engine, two ways a bracket can run:
+//   re-seeded   after every round the best seed left meets the worst seed left (the NFL, and a
+//               fantasy league that sets it). Who meets whom past the first round depends on
+//               who wins, so the later rounds are drawn from PICKS.
+//   fixed       the standard tree: winners follow the lines.
+// A pick is the reader's: every game starts on the better seed ("chalk") and a tap on the other
+// side advances it instead, and everything after redraws — which is how the bracket answers
+// "who would they play if…". Picks are kept per bracket for the session, never stored.
+//
+// bkCompute(cfg) → rounds of games    cfg: {id, n, byes, reseed, rounds:[{label, sub}]}
+// bkScenarios(cfg) → for a re-seeded bracket, who each top club would meet next and what has
+//                    to happen for it (every first-round outcome is walked; ≤ 5 games)
+// bkDraw(rounds, opts) → the columns and connector lines (also used for a bracket that is
+//                    already being played, where nothing is a pick)
+
+var _bkPicks = {};
+function bkPick(id, key, seed){
+  const p=(_bkPicks[id]=_bkPicks[id]||{});
+  p[key]=Number(seed);
+  bkRerender();
+}
+function bkReset(id){ delete _bkPicks[id]; bkRerender(); }
+function bkHasPicks(id){ return !!(_bkPicks[id] && Object.keys(_bkPicks[id]).length); }
+// Whichever surface the bracket is on redraws itself.
+function bkRerender(){
+  if(typeof currentPhase!=='undefined' && currentPhase==='League'){
+    if(typeof laRerenderKeepScroll==='function') return laRerenderKeepScroll();
+    if(typeof renderLeagueAnalyzer==='function') return renderLeagueAnalyzer();
+  }
+  if(typeof tcPreserveViewScroll==='function' && typeof renderSharpLeague==='function') return tcPreserveViewScroll(()=>renderSharpLeague(), ['.bk']);
+  if(typeof renderSharpLeague==='function') return renderSharpLeague();
+}
+function _bkOrder(size){            // [1,8,4,5,2,7,3,6]: neighbours meet
+  let o=[1,2];
+  while(o.length<size){ const n=o.length*2; o=o.flatMap(s=>[s, n+1-s]); }
+  return o;
+}
+function bkCompute(cfg, picksOverride){
+  const picks=picksOverride || _bkPicks[cfg.id] || {};
+  const n=cfg.n, nR=cfg.rounds.length;
+  const winner=(r, hi, lo)=>{
+    const key=`${r}:${hi}-${lo}`, p=picks[key];
+    const win=(p===hi || p===lo) ? p : hi;
+    return {key, hi, lo, win, lose:win===hi?lo:hi, upset:win!==hi};
+  };
+  const rounds=[];
+  if(cfg.reseed){
+    let alive=Array.from({length:n},(_,i)=>i+1);
+    for(let r=0;r<nR;r++){
+      const sitting = r===0 ? alive.slice(0, cfg.byes||0) : [];
+      const playing=alive.filter(s=>!sitting.includes(s));
+      const games=[];
+      for(let i=0;i<Math.floor(playing.length/2);i++) games.push(winner(r, playing[i], playing[playing.length-1-i]));
+      rounds.push({ ...cfg.rounds[r], games, byes:sitting });
+      alive=sitting.concat(games.map(g=>g.win)).sort((a,b)=>a-b);
+    }
+    return { rounds, champion:alive[0]||null, reseed:true };
+  }
+  let slots=_bkOrder(Math.pow(2, nR)).map(k=>k<=n ? k : null);
+  for(let r=0;r<nR;r++){
+    const games=[], next=[];
+    for(let i=0;i<slots.length;i+=2){
+      const a=slots[i], b=slots[i+1];
+      if(a==null || b==null){ const s=(a==null)?b:a; games.push({bye:s, win:s}); next.push(s); continue; }
+      const g=winner(r, Math.min(a,b), Math.max(a,b)); games.push(g); next.push(g.win);
+    }
+    rounds.push({ ...cfg.rounds[r], games, byes:[] });
+    slots=next;
+  }
+  return { rounds, champion:slots[0]||null, reseed:false };
+}
+// Re-seeded only: walk every first-round outcome and say whom each top club would meet next.
+function bkScenarios(cfg, nameOf){
+  if(!cfg.reseed || cfg.rounds.length<2) return [];
+  const base=bkCompute(cfg, {});
+  const g0=base.rounds[0].games;
+  if(!g0.length || g0.length>5) return [];
+  const combos=[];
+  for(let m=0;m<(1<<g0.length);m++){
+    const picks={}, wins=[];
+    g0.forEach((g,i)=>{ const w=(m>>i)&1 ? g.lo : g.hi; picks[g.key]=w; wins.push(w); });
+    const next=bkCompute(cfg, picks).rounds[1].games;
+    combos.push({wins, next});
+  }
+  // The clubs worth a line: the byes, then the better seed of each first-round game.
+  const subjects=(base.rounds[0].byes||[]).concat(g0.map(g=>g.hi)).slice(0, 4);
+  return subjects.map(seed=>{
+    const own=g0.findIndex(g=>g.hi===seed || g.lo===seed);
+    const live=combos.filter(c=> own<0 || c.wins[own]===seed);
+    const byOpp={};
+    live.forEach(c=>{
+      const g=c.next.find(x=>x.hi===seed || x.lo===seed); if(!g) return;
+      const opp=g.hi===seed ? g.lo : g.hi;
+      (byOpp[opp]=byOpp[opp]||[]).push(c);
+    });
+    const cases=Object.keys(byOpp).map(Number).sort((a,b)=>b-a).map(opp=>{
+      const set=byOpp[opp];
+      // Results every one of these outcomes shares (the club's own game aside).
+      const need=[];
+      g0.forEach((g,i)=>{ if(i===own) return; const w=set[0].wins[i]; if(set.every(c=>c.wins[i]===w)) need.push({i, w}); });
+      const exact=live.filter(c=>need.every(q=>c.wins[q.i]===q.w)).length===set.length;
+      // The opponent's own win goes without saying; name the others.
+      const say=need.filter(q=>q.w!==opp).map(q=>nameOf(q.w));
+      const oppPlays=g0.some(g=>g.hi===opp || g.lo===opp);
+      const when = !exact ? `in ${set.length} of ${live.length} outcomes`
+        : (oppPlays ? (say.length ? `if ${nameOf(opp)} wins and so ${say.length>1?'do':'does'} ${_bkList(say)}` : `if ${nameOf(opp)} wins`)
+                    : (say.length ? `if ${_bkList(say)} win${say.length>1?'':'s'}` : 'whatever happens'));
+      return {opp, hosts:seed<opp, when};
+    });
+    return {seed, needsWin:own>=0, cases};
+  }).filter(x=>x.cases.length);
+}
+function _bkList(a){ return a.length<=1 ? (a[0]||'') : `${a.slice(0,-1).join(', ')} and ${a[a.length-1]}`; }
+
+// ── Drawing ──────────────────────────────────────────────────────────────────
+// rounds: [{label, sub, items:[{sides:[html, …], bye:bool, cls}]}]; opts: {reseed, champion:html}
+function bkDraw(rounds, opts){
+  const o=opts||{};
+  const cols=rounds.map((rd, ri)=>{
+    const items=rd.items.map(it=>`<div class="bk-game${it.bye?' bk-bye':''}${it.cls?' '+it.cls:''}">${it.sides.join('')}${it.bye?'<div class="bk-byelbl">bye</div>':''}</div>`);
+    let body;
+    if(!o.reseed && items.length>1 && items.length%2===0){
+      // Fixed: neighbours share an elbow into the game they feed.
+      const pairs=[]; for(let i=0;i<items.length;i+=2) pairs.push(`<div class="bk-pair">${items[i]}${items[i+1]}</div>`);
+      body=pairs.join('');
+    } else {
+      // Re-seeded: every game drops into one rail — where a winner lands depends on the rest.
+      body=`<div class="bk-rail${items.length>1?' bk-rail-on':''}" style="--bk-n:${Math.max(1, items.length)}">${items.join('')}</div>`;
+    }
+    return `<div class="bk-round${ri===rounds.length-1 && !o.champion?' bk-last':''}"><div class="bk-h">${escHtml(rd.label)}${rd.sub?` <span>${escHtml(rd.sub)}</span>`:''}</div><div class="bk-games">${body}</div></div>`;
+  }).join('');
+  const champ=o.champion ? `<div class="bk-round bk-champ bk-last"><div class="bk-h">${escHtml(o.championLabel||'Champion')}</div><div class="bk-games"><div class="bk-rail" style="--bk-n:1"><div class="bk-game bk-champ-card">${o.champion}</div></div></div></div>` : '';
+  return `<div class="bk ${o.reseed?'bk-reseed':'bk-fixed'}">${cols}${champ}</div>`;
+}
+// A picked bracket: engine output → drawable rounds. sideHTML(seed, ctx) draws one club.
+function bkPickedHTML(cfg, sideHTML, opts){
+  const o=opts||{};
+  const res=bkCompute(cfg);
+  const rounds=res.rounds.map((rd, ri)=>{
+    const items=[];
+    (rd.byes||[]).forEach(s=>items.push({bye:true, sides:[`<div class="bk-side bk-win">${sideHTML(s, {round:ri, bye:true})}</div>`]}));
+    rd.games.forEach(g=>{
+      if(g.bye!=null){ items.push({bye:true, sides:[`<div class="bk-side bk-win">${sideHTML(g.bye, {round:ri, bye:true})}</div>`]}); return; }
+      const side=(s)=>`<div class="bk-side bk-pickable ${g.win===s?'bk-win':'bk-lose'}" onclick="bkPick('${escAttr(cfg.id)}','${g.key}',${s})" title="Tap to advance">${sideHTML(s, {round:ri, win:g.win===s})}</div>`;
+      items.push({cls:g.upset?'bk-upset':'', sides:[side(g.hi), side(g.lo)]});
+    });
+    return {label:rd.label, sub:rd.sub, items};
+  });
+  const picked=bkHasPicks(cfg.id);
+  const bar=`<div class="bk-bar"><span>${picked?'your picks':'chalk: every better seed advances'} · tap a team to advance it${res.reseed?' and watch the next round re-seed':''}</span>${picked?`<button class="bk-reset" onclick="bkReset('${escAttr(cfg.id)}')">↺ back to chalk</button>`:''}</div>`;
+  return bar + bkDraw(rounds, {reseed:res.reseed, champion: res.champion!=null ? `<div class="bk-side bk-win">${sideHTML(res.champion, {round:rounds.length, champion:true})}</div>` : '', championLabel:o.championLabel});
+}
+// "Who would they meet": the scenario lines under a re-seeded bracket.
+function bkScenariosHTML(cfg, nameOf, nextLabel){
+  const sc=bkScenarios(cfg, nameOf);
+  if(!sc.length) return '';
+  const line=(x)=>{
+    const cases=x.cases.map(c=>`<span class="bk-case">${c.hosts?'hosts':'goes to'} <b>#${c.opp} ${escHtml(nameOf(c.opp))}</b> <i>${escHtml(c.when)}</i></span>`).join('');
+    return `<div class="bk-sc-row"><span class="bk-sc-who"><b>#${x.seed} ${escHtml(nameOf(x.seed))}</b>${x.needsWin?' <i>with a win</i>':''}</span><span class="bk-sc-cases">${cases}</span></div>`;
+  };
+  // Kept small: the clubs already through (the byes) are shown; the rest open on request.
+  const first=sc.filter(x=>!x.needsWin), rest=sc.filter(x=>x.needsWin);
+  const shown=first.length ? first : sc.slice(0,1), more=first.length ? rest : sc.slice(1);
+  const lines=shown.map(line).join('') + (more.length ? `<details class="bk-more"><summary>and the clubs that have to win first</summary>${more.map(line).join('')}</details>` : '');
+  return `<div class="po-sub-h">Who lands where <span>${escHtml(nextLabel||'next round')} · the best seed left hosts the lowest seed left</span></div><div class="bk-sc">${lines}</div>`;
 }
 // TC Rating cache, keyed on the board array's IDENTITY: a rebuilt board is a new
 // array, so invalidation is automatic and computing the key costs nothing. The
@@ -50978,57 +51191,20 @@ function laBracketFormat(s){
   }
   return { spots, size, byes:size-spots, rounds, reseed:Number(p.seedType)===1, weekStart:start, roundType };
 }
-// Standard bracket order for a field of `size`: [1,8,4,5,2,7,3,6] — pairs meet left to right.
-function _laBracketOrder(size){
-  let o=[1,2];
-  while(o.length<size){ const n=o.length*2; o=o.flatMap(s=>[s, n+1-s]); }
-  return o;
+// The projected bracket: the standings' seeds in the league's format, handed to the shared
+// bracket engine (76c) — which advances the better seed by default and redraws on a pick.
+function laBracketCfg(s, fmt){
+  const ref=(typeof laSnapshotRef==='function') ? laSnapshotRef(s) : String(s.leagueId||'');
+  const wk=(ws)=> ws.length>1 ? `wks ${ws[0]}–${ws[ws.length-1]}` : `wk ${ws[0]}`;
+  return { id:`la-${ref}`, n:fmt.spots, byes:fmt.byes, reseed:fmt.reseed, rounds:fmt.rounds.map(r=>({label:r.label, sub:wk(r.weeks)})) };
 }
-// The projected bracket: rounds of games, each side a seeded row or a description of who
-// arrives there.
 function laBracketProjected(s){
   const fmt=laBracketFormat(s);
   const pic=laPlayoffPicture(s);
   const seeds=pic.rows.slice(0, fmt.spots);
-  const by=(k)=>seeds[k-1]||null;
-  const rounds=[];
-  if(fmt.reseed){
-    // Re-seeded: only the first round is knowable. After it, the top seed left hosts the
-    // lowest seed left, the next best the next lowest, and so on.
-    const playing=[]; for(let k=fmt.byes+1;k<=fmt.spots;k++) playing.push(k);
-    const g1=[];
-    for(let i=0;i<playing.length/2;i++) g1.push({a:{row:by(playing[i])}, b:{row:by(playing[playing.length-1-i])}});
-    rounds.push({ ...fmt.rounds[0], games:g1, byes:Array.from({length:fmt.byes},(_,i)=>by(i+1)) });
-    let alive=fmt.spots-g1.length;
-    for(let r=1;r<fmt.rounds.length;r++){
-      const games=[], m=alive/2;
-      for(let i=0;i<m;i++){
-        const hi = (r===1 && i<fmt.byes) ? {row:by(i+1), note:'bye'} : {label: m===1 ? 'top seed left' : (i===0?'top seed left':`${_laOrd(i+1)}-best seed left`)};
-        const lo = {label: m===1 ? 'other seed left' : (i===0?'lowest seed left':`${_laOrd(i+1)}-lowest seed left`)};
-        games.push({a:hi, b:lo});
-      }
-      rounds.push({ ...fmt.rounds[r], games, byes:[] });
-      alive=m;
-    }
-  } else {
-    // Fixed: the standard tree. A seed past the field is a bye for the club across from it.
-    const order=_laBracketOrder(fmt.size);
-    let sides=order.map(k=> k<=fmt.spots ? {row:by(k), seedNo:k} : {bye:true});
-    for(let r=0;r<fmt.rounds.length;r++){
-      const games=[], next=[], byes=[];
-      for(let i=0;i<sides.length;i+=2){
-        const a=sides[i], b=sides[i+1];
-        if(a.bye || b.bye){ const t=a.bye?b:a; byes.push(t.row); next.push({...t, note:'bye'}); continue; }
-        games.push({a, b});
-        const nm=(x)=> x.row ? `${x.row.seed}` : (x.short||'?');
-        next.push({label:`winner of ${nm(a)} v ${nm(b)}`, short:`${nm(a)}/${nm(b)}`});
-      }
-      rounds.push({ ...fmt.rounds[r], games, byes });
-      sides=next;
-    }
-  }
+  const cfg=laBracketCfg(s, fmt);
   const sniff=pic.rows.slice(fmt.spots).filter(r=>r.status==='bubble');
-  return { fmt, pic, seeds, rounds, sniff, actual:false };
+  return { fmt, pic, seeds, cfg, model:bkCompute(cfg), sniff, actual:false };
 }
 function _laOrd(n){ return (typeof ordinal==='function') ? ordinal(n) : String(n); }
 
@@ -51111,7 +51287,7 @@ function _laBracketSideHTML(x, s, br){
     ? (x.pts!=null ? `<span class="po-pts">${x.pts.toFixed(2)}</span>` : '')
     : (label ? `<span class="po-pill ${r.status==='clinched'?'po-clinch':r.status==='in'?'po-in':'po-hunt'}">${r.status==='clinched'?'✓ clinched':escHtml(label.toLowerCase())}</span>` : '');
   return `<div class="po-team${mine?' po-mine':''}${x.won?' po-won':''}${x.lost?' po-lost':''}" title="${escAttr(`${t.teamName||t.owner||''} · ${rec} · ${r.pf.toFixed(1)} PF`)}">
-    <span class="po-seed">${r.seed}</span>${av}<span class="po-name"><b>${escHtml(t.teamName||t.owner||'')}</b><span class="po-rec">${x.note==='bye'?'bye · ':''}${rec}</span></span>${right}</div>`;
+    <span class="po-seed">${r.seed}</span>${av}<span class="po-name"><b>${escHtml(t.teamName||t.owner||'')}</b><span class="po-rec">${rec}</span></span>${right}</div>`;
 }
 function laBracketCardHTML(s){
   if(!s || !Array.isArray(s.teamList) || s.teamList.length<2) return '';
@@ -51120,11 +51296,20 @@ function laBracketCardHTML(s){
   const br=laBracketActual(s) || laBracketProjected(s);
   const fmt=br.fmt;
   const wkTxt=(ws)=> ws.length>1 ? `wks ${ws[0]}–${ws[ws.length-1]}` : `wk ${ws[0]}`;
-  const cols=br.rounds.map(rd=>{
-    const byes=(rd.byes||[]).filter(Boolean).map(row=>`<div class="po-game po-bye">${_laBracketSideHTML({row}, s, {actual:false})}<div class="po-at">first-round bye</div></div>`).join('');
-    const games=rd.games.map(g=>`<div class="po-game${g.done?' po-done':''}">${_laBracketSideHTML(g.a, s, br)}<div class="po-at">vs</div>${_laBracketSideHTML(g.b, s, br)}</div>`).join('');
-    return `<div class="po-round"><div class="po-round-h">${escHtml(rd.label)} <span>${wkTxt(rd.weeks)}${rd.live?' · live':''}</span></div>${byes}${games}</div>`;
-  }).join('');
+  const by=(k)=>br.seeds[k-1]||null;
+  const nameOf=(k)=>by(k) ? String(by(k).t.teamName||by(k).t.owner||`#${k}`) : `#${k}`;
+  let cols, scen='';
+  if(br.actual){
+    // Being played: Sleeper's games as they are, nothing to pick.
+    const side=(x)=>`<div class="bk-side ${x.won?'bk-win':x.lost?'bk-lose':''}">${_laBracketSideHTML(x, s, br)}</div>`;
+    cols=bkDraw(br.rounds.map(rd=>({ label:rd.label, sub:wkTxt(rd.weeks)+(rd.live?' · live':''),
+      items:(rd.byes||[]).filter(Boolean).map(row=>({bye:true, sides:[side({row})]}))
+        .concat(rd.games.map(g=>({sides:[side(g.a), side(g.b)]}))) })),
+      {reseed:fmt.reseed, champion: br.champ ? side({row:br.champ, won:true}) : ''});
+  } else {
+    cols=bkPickedHTML(br.cfg, (k, ctx)=>_laBracketSideHTML({row:by(k)}, s, {actual:ctx.round>0}));
+    scen=bkScenariosHTML(br.cfg, nameOf, fmt.rounds[1] ? fmt.rounds[1].label : 'next round');
+  }
   const rule = fmt.reseed
     ? 're-seeded every round: the top seed left plays the lowest seed left'
     : 'fixed bracket: winners follow the lines, no re-seeding';
@@ -51138,7 +51323,8 @@ function laBracketCardHTML(s){
     <div class="po-hunt-list">${br.sniff.map(r=>`<div class="po-hunt-row">${_laBracketSideHTML({row:r}, s, {actual:true})}<span class="po-gb">${fmtGb(r.gb)}</span><span class="po-left">${r.remaining} left</span><span class="po-note">${r.pf.toFixed(1)} points for${r.gb<=0?' — behind on points':''}</span></div>`).join('')}</div>` : '';
   return `<div class="card po-conf la-bracket">
     <div class="po-conf-h">PLAYOFF BRACKET<span>${sub}</span></div>
-    <div class="po-bracket po-bracket-n" style="--po-rounds:${br.rounds.length}">${cols}</div>
+    ${cols}
+    ${scen}
     ${sniff}
     <div class="la-std-note">${fmt.spots} of ${s.teamList.length} make it${fmt.byes?` · top ${fmt.byes} seed${fmt.byes>1?'s':''} get a bye`:''} · ${rule}${twoWk}. ${br.actual?'Who advanced and who meets whom comes from Sleeper.':'Seeds follow the standings above — wins, then points for' + (br.pic.byDivision?', division leaders first':'') + '.'}</div>
   </div>`;

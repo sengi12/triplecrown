@@ -2,7 +2,7 @@
 .po-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin:2px 2px 10px;}
 .po-head b{font-size:15px;color:var(--text);}
 .po-head span{font-size:11.5px;color:var(--muted);}
-.po-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;}
+.po-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(560px,1fr));gap:12px;}
 .po-conf{padding:12px 14px 14px;}
 .po-conf-h{font-size:13px;font-weight:900;letter-spacing:.08em;color:var(--text);display:flex;align-items:baseline;gap:10px;margin-bottom:10px;}
 .po-conf-h span{font-size:10.5px;font-weight:600;letter-spacing:0;color:var(--muted);}
@@ -68,3 +68,50 @@
 @media (max-width:640px){
   .po-bracket-n{grid-template-columns:1fr;}
 }
+/* ── The drawn bracket (76c): columns, games, and the lines between them ── */
+.bk-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:10.5px;color:var(--muted);margin:0 0 8px;}
+.bk-reset{border:1px solid var(--border);background:transparent;color:var(--accent);font-size:10.5px;font-weight:800;border-radius:8px;padding:2px 8px;cursor:pointer;}
+.bk{--bk-gap:26px;--bk-line:rgba(148,163,184,.45);display:flex;gap:var(--bk-gap);align-items:stretch;overflow-x:auto;padding:2px 2px 8px;}
+.bk-round{flex:1 1 0;min-width:168px;display:flex;flex-direction:column;}
+.bk-h{font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px;white-space:nowrap;}
+.bk-h span{font-weight:600;letter-spacing:0;text-transform:none;margin-left:4px;}
+.bk-games{flex:1 1 auto;display:flex;flex-direction:column;}
+.bk-pair,.bk-rail{flex:1 1 auto;display:flex;flex-direction:column;justify-content:space-around;position:relative;}
+.bk-game{position:relative;margin:5px 0;border:1px solid var(--border);border-radius:10px;background:var(--surface2);}
+.bk-side{border-radius:9px;overflow:hidden;}
+.bk-side+.bk-side{border-top:1px solid var(--border);border-radius:0 0 9px 9px;}
+.bk-side .po-team{padding:5px 8px;gap:6px;cursor:inherit;}
+.bk-pickable{cursor:pointer;}
+.bk-pickable:hover{background:rgba(255,255,255,.05);}
+.bk-lose{opacity:.5;}
+.bk-win .po-name b{color:var(--text);}
+.bk-win{box-shadow:inset 0 0 0 0 transparent;}
+.bk-game:not(.bk-bye) .bk-win .po-seed{color:#00d4aa;}
+.bk-upset{border-color:rgba(251,191,36,.55);}
+.bk-byelbl{font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding:0 8px 4px 30px;}
+.bk-champ-card{border-color:rgba(0,212,170,.5);background:rgba(0,212,170,.07);}
+/* stubs: out of every game that feeds something, into every game that is fed */
+.bk-round:not(.bk-last) .bk-game::after,.bk-round:not(:first-child) .bk-game::before{content:"";position:absolute;top:50%;width:calc(var(--bk-gap) / 2);border-top:2px solid var(--bk-line);}
+.bk-round:not(.bk-last) .bk-game::after{left:100%;}
+.bk-round:not(:first-child) .bk-game::before{right:100%;}
+/* fixed: an elbow joins each pair, a quarter and three quarters down its box */
+.bk-round:not(.bk-last) .bk-pair::after{content:"";position:absolute;left:calc(100% + var(--bk-gap) / 2);top:25%;bottom:25%;border-left:2px solid var(--bk-line);}
+/* re-seeded: one rail from the first game's middle to the last's */
+.bk-round:not(.bk-last) .bk-rail-on::after{content:"";position:absolute;left:calc(100% + var(--bk-gap) / 2);top:calc(50% / var(--bk-n));bottom:calc(50% / var(--bk-n));border-left:2px solid var(--bk-line);}
+.bk-reseed .bk-round:not(.bk-last) .bk-rail-on::after{border-left-style:dashed;}
+.bk-sc{display:flex;flex-direction:column;gap:5px;font-size:11.5px;color:var(--muted);}
+.bk-sc-row{display:flex;flex-wrap:wrap;gap:3px 10px;align-items:baseline;border-top:1px solid var(--border);padding-top:5px;}
+.bk-sc-row:first-child{border-top:0;padding-top:0;}
+.bk-sc-who{flex:0 0 auto;min-width:150px;color:var(--text);}
+.bk-sc-who i{font-style:normal;color:var(--muted);font-size:10.5px;}
+.bk-sc-cases{display:flex;flex-wrap:wrap;gap:3px 14px;flex:1 1 260px;}
+.bk-case b{color:var(--text);}
+.bk-case i{font-style:normal;}
+@media (max-width:640px){ .bk-round{min-width:150px;} .bk .po-pill{display:none;} }
+.bk-more{border-top:1px solid var(--border);padding-top:5px;}
+.bk-more summary{cursor:pointer;font-size:11px;font-weight:700;color:var(--accent);list-style:none;}
+.bk-more summary::-webkit-details-marker{display:none;}
+.bk-more summary::after{content:" ▾";}
+.bk-more[open] summary::after{content:" ▴";}
+.bk-more[open] summary{margin-bottom:5px;}
+.bk-champ{flex:0.8 1 0;}
