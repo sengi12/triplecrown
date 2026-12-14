@@ -9,7 +9,7 @@ global.Chart=function(){return{destroy(){}}};global.confirm=()=>true;global.btoa
 global.localStorage={_s:{},getItem(k){return this._s[k]||null;},setItem(k,v){this._s[k]=String(v);},removeItem(k){delete this._s[k];}};
 const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return { TC_SEASON, format:laBracketFormat, projected:laBracketProjected, actual:laBracketActual, card:laBracketCardHTML,
-  order:_bkOrder, pick:(id,k,sd)=>{ (_bkPicks[id]=_bkPicks[id]||{})[k]=sd; }, clearPicks:()=>{ _bkPicks={}; }, scen:bkScenarios, compute:bkCompute, standings:laStandingsView, fmt:_laPlayoffFormat,
+  order:_bkOrder, pick:(id,k,sd)=>{ (_bkPicks[id]=_bkPicks[id]||{})[k]=sd; }, clearPicks:()=>{ _bkPicks={}; }, scen:bkScenarios, compute:bkCompute, open:bkOpen, standings:laStandingsView, fmt:_laPlayoffFormat,
   setBracket:(ref, rows)=>{ _laBr={ref, rows, fetching:false, at:Date.now()}; }, ref:(s)=>laSnapshotRef(s), getBr:()=>_laBr,
   setMu:(wk, rows)=>{ _laMu.byWeek[wk]={rows, fetchedAt:Date.now(), sig:''}; },
   setFetch:(f)=>{ sleeperFetch=f; }, setSnapshot:(s)=>{leagueSnapshot=s;}, setPhaseVar:(p)=>{currentPhase=p;} };`)();
@@ -80,7 +80,35 @@ chk(br.sniff[0].gb===1 && br.sniff[0].remaining===2, 'with their games behind an
 console.log('=== the card ===');
 let h=app.card(snap());
 chk(/PLAYOFF BRACKET/.test(h) && /if the regular season ended today/.test(h) && /bk-bye/.test(h) && /Quarterfinals/.test(h) && /wk 15/.test(h) && /Championship/.test(h) && /bk-champ/.test(h), 'rounds with their weeks, the byes, a champion, and that it is a projection');
-chk(/class="bk bk-fixed"/.test(h) && /bk-pair/.test(h) && /onclick="bkPick\('la-L9','0:4-5',5\)"/.test(h) && /chalk/.test(h), 'drawn as a bracket: paired games, and every side a tap to advance');
+chk(/class="bk bk-fixed"/.test(h) && /bk-pair/.test(h) && /onclick="bkPick\('la-L9','0:4-5',5\)"/.test(h) && /faint slots/.test(h), 'drawn as a bracket: paired games, and every side a tap to advance');
+console.log('=== the open bracket: nobody is named a winner ===');
+{
+  app.clearPicks();
+  const fx={id:'t-fixed', n:8, byes:0, reseed:false, rounds:[{label:'Quarterfinals'},{label:'Semifinals'},{label:'Championship'}]};
+  let o=app.open(fx);
+  chk(o.rounds[0].games.every(g=>g.key && g.win===null), 'round one: every game is real, none decided');
+  chk(o.rounds[1].games[0].top.join()==='1,8' && o.rounds[1].games[0].bot.join()==='4,5' && o.rounds[1].games[0].key===null, 'fixed: a semifinal slot holds exactly the two clubs that feed it');
+  chk(o.rounds[2].games[0].top.join()==='1,4,5,8' && o.champion.length===8, 'the final and the champion are wide open');
+  app.pick('t-fixed','0:4-5',5); app.pick('t-fixed','0:1-8',1);
+  o=app.open(fx);
+  chk(o.rounds[1].games[0].key==='1:1-5' && o.rounds[1].games[0].win===null && o.rounds[0].games[1].win===5 && o.rounds[0].games[1].upset, 'pick both feeders and the semifinal becomes a real, pickable game');
+  chk(o.rounds[1].games[1].key===null && o.champion.length===6, 'the other half stays open');
+  const rs={id:'t-re', n:7, byes:1, reseed:true, rounds:[{label:'Wild card'},{label:'Divisional'},{label:'Conference'}]};
+  o=app.open(rs);
+  chk(o.rounds[1].games[0].top.join()==='1' && o.rounds[1].games[0].bot.join()==='4,5,6,7', 're-seeded: the bye club is known, its opponent is the lowest seed left — any of four');
+  chk(o.rounds[1].games[1].top.join()==='2,3,4,5' && o.rounds[1].games[1].bot.join()==='3,4,5,6', 'the other divisional game depends on all three results');
+  app.pick('t-re','0:2-7',7);
+  o=app.open(rs);
+  chk(o.rounds[1].games[0].key==='1:1-7', 'the 7 seed winning settles the 1 seed\'s game on its own');
+  chk(o.rounds[1].games[1].top.join()==='3,4,5' && o.rounds[1].games[1].key===null, 'while the other game still waits on two results');
+  app.pick('t-re','0:3-6',3); app.pick('t-re','0:4-5',4);
+  o=app.open(rs);
+  chk(o.rounds[1].games[1].key==='1:3-4' && o.champion.join()==='1,3,4,7', 'all three picked: the divisional round is set, four clubs can still win it');
+  app.clearPicks();
+  const hh=app.card(snap());
+  chk(/bk-maybe/.test(hh) && /Winner of 4 v 5/.test(hh) && /Championship winner/.test(hh), 'the card draws open slots in words');
+  chk(!/onclick="bkPick\('la-L9','1:/.test(hh), 'and offers no tap on a game whose clubs are not known');
+}
 chk(/fixed bracket/.test(h) && /6 of 12 make it/.test(h) && /top 2 seeds get a bye/.test(h), 'the league\'s format in words');
 const hr=app.card(snap({seedType:1}));
 chk(/re-seeded every round: the top seed left plays the lowest seed left/.test(hr) && /class="bk bk-reseed"/.test(hr) && /Who lands where/.test(hr) && /if Team 6 wins/.test(hr), 're-seeding is spelled out, drawn on a rail, with the who-lands-where lines');

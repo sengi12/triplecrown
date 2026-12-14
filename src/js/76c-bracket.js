@@ -65,7 +65,7 @@ function bkCompute(cfg, picksOverride){
     for(let i=0;i<slots.length;i+=2){
       const a=slots[i], b=slots[i+1];
       if(a==null || b==null){ const s=(a==null)?b:a; games.push({bye:s, win:s}); next.push(s); continue; }
-      const g=winner(r, Math.min(a,b), Math.max(a,b)); games.push(g); next.push(g.win);
+      const g=winner(r, Math.min(a,b), Math.max(a,b)); g.a=a; g.b=b; games.push(g); next.push(g.win);
     }
     rounds.push({ ...cfg.rounds[r], games, byes:[] });
     slots=next;
@@ -132,26 +132,100 @@ function bkDraw(rounds, opts){
     }
     return `<div class="bk-round${ri===rounds.length-1 && !o.champion?' bk-last':''}"><div class="bk-h">${escHtml(rd.label)}${rd.sub?` <span>${escHtml(rd.sub)}</span>`:''}</div><div class="bk-games">${body}</div></div>`;
   }).join('');
-  const champ=o.champion ? `<div class="bk-round bk-champ bk-last"><div class="bk-h">${escHtml(o.championLabel||'Champion')}</div><div class="bk-games"><div class="bk-rail" style="--bk-n:1"><div class="bk-game bk-champ-card">${o.champion}</div></div></div></div>` : '';
+  const champ=o.champion ? `<div class="bk-round bk-champ bk-last"><div class="bk-h">${escHtml(o.championLabel||'Champion')}</div><div class="bk-games"><div class="bk-rail" style="--bk-n:1"><div class="bk-game ${o.championOpen?'bk-open':'bk-champ-card'}">${o.champion}</div></div></div></div>` : '';
   return `<div class="bk-wrap"><div class="bk ${o.reseed?'bk-reseed':'bk-fixed'}">${cols}${champ}</div></div>`;
 }
-// A picked bracket: engine output → drawable rounds. sideHTML(seed, ctx) draws one club.
+// ── The open bracket ─────────────────────────────────────────────────────────
+// What is actually known. bkCompute answers "what if every unpicked game went to the better
+// seed"; drawn as-is that reads like a prediction. bkOpen walks EVERY way the unpicked games
+// could go and reports, for each slot of each game, the seeds that could end up in it. One seed
+// means the slot is settled (a bye club, or the reader's picks decide it); several mean it is
+// still open, and the drawing says who could land there instead of naming a winner.
+//   → {rounds:[{label, sub, byes:[seed], games:[{top:[seeds], bot:[seeds], key, win}|{bye}]}], champion:[seeds], reseed}
+// `top`/`bot` are the better/worse seed in a re-seeded bracket and the upper/lower feeder in a
+// fixed one. key and win are set only when both clubs are known.
+const BK_OPEN_CAP = 4096;
+function bkOpen(cfg){
+  const picks=_bkPicks[cfg.id] || {};
+  const base=bkCompute(cfg, picks);
+  const fixed=!base.reseed;
+  const acc=base.rounds.map(rd=>rd.games.map(g=>g.bye!=null ? null : {top:new Set(), bot:new Set()}));
+  const champ=new Set();
+  let leaves=0;
+  const sides=(g)=> fixed ? [g.a, g.b] : [g.hi, g.lo];
+  const walk=(extra)=>{
+    const all=Object.assign({}, picks, extra);
+    const res=bkCompute(cfg, all);
+    // The first game nobody has called: branch on it. Everything before it is settled, so
+    // the two clubs in it are real.
+    for(let r=0;r<res.rounds.length;r++) for(const g of res.rounds[r].games){
+      if(g.bye!=null || all[g.key]===g.hi || all[g.key]===g.lo) continue;
+      if(leaves>=BK_OPEN_CAP) return;
+      walk(Object.assign({}, extra, {[g.key]:g.hi}));
+      walk(Object.assign({}, extra, {[g.key]:g.lo}));
+      return;
+    }
+    leaves++;
+    res.rounds.forEach((rd, r)=>rd.games.forEach((g, i)=>{ if(g.bye!=null || !acc[r][i]) return; const [t, b]=sides(g); acc[r][i].top.add(t); acc[r][i].bot.add(b); }));
+    if(res.champion!=null) champ.add(res.champion);
+  };
+  walk({});
+  const srt=(set)=>[...set].sort((a,b)=>a-b);
+  const rounds=base.rounds.map((rd, r)=>({label:rd.label, sub:rd.sub, byes:rd.byes||[], games:rd.games.map((g, i)=>{
+    if(g.bye!=null) return {bye:g.bye};
+    const top=srt(acc[r][i].top), bot=srt(acc[r][i].bot);
+    if(top.length!==1 || bot.length!==1) return {top, bot, key:null, win:null};
+    const hi=Math.min(top[0], bot[0]), lo=Math.max(top[0], bot[0]), key=`${r}:${hi}-${lo}`;
+    const w=picks[key];
+    return {top, bot, key, win:(w===hi || w===lo) ? w : null, upset:w===lo};
+  })}));
+  return {rounds, champion:srt(champ), reseed:base.reseed};
+}
+// The faint words in an open slot. Re-seeded: what the slot IS (the rule decides who fills it).
+// Fixed: which game feeds it.
+function _bkOpenLabel(open, r, i, which, cfg){
+  if(open.reseed) return which==='top' ? (i===0 ? 'Best seed left' : 'Next-best seed left') : (i===0 ? 'Lowest seed left' : 'Next-lowest seed left');
+  const prev=open.rounds[r-1], f=prev && prev.games[i*2+(which==='top'?0:1)];
+  if(f && f.key) return `Winner of ${f.top[0]} v ${f.bot[0]}`;
+  return prev ? `${prev.label} winner` : 'To be decided';
+}
+// A picked bracket: what is known → drawable rounds. sideHTML(seed, ctx) draws one club;
+// opts.nameOf(seed) is the short name used in an open slot's "could be" line.
 function bkPickedHTML(cfg, sideHTML, opts){
   const o=opts||{};
-  const res=bkCompute(cfg);
-  const rounds=res.rounds.map((rd, ri)=>{
+  const open=bkOpen(cfg);
+  const nameOf=o.nameOf || ((s)=>`#${s}`);
+  const maybe=(seeds, label)=>{
+    const names=seeds.map(s=>`${s} ${nameOf(s)}`);
+    // Named when the names fit on one line; counted when they would not.
+    const joined=names.join(' · ');
+    const who=(seeds.length<=2 || joined.length<=30) ? joined : `one of ${seeds.length} teams`;
+    return `<div class="bk-side bk-maybe" title="${escAttr(`${label}: ${names.join(', ')}`)}"><div class="bk-maybe-l">${escHtml(label)}</div><div class="bk-maybe-w">${escHtml(who)}</div></div>`;
+  };
+  const rounds=open.rounds.map((rd, ri)=>{
     const items=[];
-    (rd.byes||[]).forEach(s=>items.push({bye:true, sides:[`<div class="bk-side bk-win">${sideHTML(s, {round:ri, bye:true})}</div>`]}));
-    rd.games.forEach(g=>{
+    rd.byes.forEach(s=>items.push({bye:true, sides:[`<div class="bk-side bk-win">${sideHTML(s, {round:ri, bye:true})}</div>`]}));
+    rd.games.forEach((g, gi)=>{
       if(g.bye!=null){ items.push({bye:true, sides:[`<div class="bk-side bk-win">${sideHTML(g.bye, {round:ri, bye:true})}</div>`]}); return; }
-      const side=(s)=>`<div class="bk-side bk-pickable ${g.win===s?'bk-win':'bk-lose'}" onclick="bkPick('${escAttr(cfg.id)}','${g.key}',${s})" title="Tap to advance">${sideHTML(s, {round:ri, win:g.win===s})}</div>`;
-      items.push({cls:g.upset?'bk-upset':'', sides:[side(g.hi), side(g.lo)]});
+      const side=(seeds, which)=>{
+        if(seeds.length!==1) return maybe((open.reseed && which==='bot') ? [...seeds].reverse() : seeds, _bkOpenLabel(open, ri, gi, which, cfg));
+        const s=seeds[0];
+        const state=g.win==null ? 'bk-tbd' : (g.win===s ? 'bk-win' : 'bk-lose');
+        return g.key
+          ? `<div class="bk-side bk-pickable ${state}" onclick="bkPick('${escAttr(cfg.id)}','${g.key}',${s})" title="Tap to advance">${sideHTML(s, {round:ri, win:g.win===s})}</div>`
+          : `<div class="bk-side bk-tbd" title="Waiting on an opponent">${sideHTML(s, {round:ri, win:false})}</div>`;
+      };
+      items.push({cls:(g.upset?'bk-upset':'')+(g.key?'':' bk-open'), sides:[side(g.top,'top'), side(g.bot,'bot')]});
     });
     return {label:rd.label, sub:rd.sub, items};
   });
   const picked=bkHasPicks(cfg.id);
-  const bar=`<div class="bk-bar"><span>${picked?'your picks':'chalk: every better seed advances'} · tap a team to advance it${res.reseed?' and watch the next round re-seed':''}</span>${picked?`<button class="bk-reset" onclick="bkReset('${escAttr(cfg.id)}')">↺ back to chalk</button>`:''}</div>`;
-  return bar + bkDraw(rounds, {reseed:res.reseed, champion: res.champion!=null ? `<div class="bk-side bk-win">${sideHTML(res.champion, {round:rounds.length, champion:true})}</div>` : '', championLabel:o.championLabel});
+  const bar=`<div class="bk-bar"><span>${picked?'your picks · ':''}tap a team to advance it · faint slots show who could still land there${open.reseed?' (the bracket re-seeds every round)':''}</span>${picked?`<button class="bk-reset" onclick="bkReset('${escAttr(cfg.id)}')">↺ clear picks</button>`:''}</div>`;
+  const last=open.rounds[open.rounds.length-1];
+  const champ=open.champion.length===1
+    ? `<div class="bk-side bk-win">${sideHTML(open.champion[0], {round:rounds.length, champion:true})}</div>`
+    : maybe(open.champion, `${last?last.label:'Final'} winner`);
+  return bar + bkDraw(rounds, {reseed:open.reseed, champion:champ, championOpen:open.champion.length!==1, championLabel:o.championLabel});
 }
 // "Who would they meet": the scenario lines under a re-seeded bracket.
 function bkScenariosHTML(cfg, nameOf, nextLabel){

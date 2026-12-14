@@ -150,7 +150,7 @@ function laBracketCardHTML(s){
         .concat(rd.games.map(g=>({sides:[side(g.a), side(g.b)]}))) })),
       {reseed:fmt.reseed, champion: br.champ ? side({row:br.champ, won:true}) : ''});
   } else {
-    cols=bkPickedHTML(br.cfg, (k, ctx)=>_laBracketSideHTML({row:by(k)}, s, {actual:ctx.round>0}));
+    cols=bkPickedHTML(br.cfg, (k, ctx)=>_laBracketSideHTML({row:by(k)}, s, {actual:ctx.round>0}), {nameOf});
     scen=bkScenariosHTML(br.cfg, nameOf, fmt.rounds[1] ? fmt.rounds[1].label : 'next round');
   }
   const rule = fmt.reseed

@@ -81,7 +81,8 @@ chk(new RegExp(`hosts <b>#7 ${seedAt(7)}</b> <i>if ${seedAt(7)} wins`).test(afc(
 app.pick('nfl-2026-AFC','0:2-7',7);
 chk(/your picks/.test(afc()) && /bk-upset/.test(afc()) && new RegExp(`bkPick\\('nfl-2026-AFC','1:1-7',7\\)`).test(afc()), 'advance the 7 seed: the divisional round redraws with 1 v 7');
 app.clearPicks();
-chk(!/bk-upset/.test(afc()) && /chalk/.test(afc()), 'back to chalk');
+chk(/bk-open/.test(afc()) && /Lowest seed left/.test(afc()) && !new RegExp(`bkPick\\('nfl-2026-AFC','1:`).test(afc()), 'the 7 seed advanced, the 1 v 7 game is real — and after clearing, nothing past the wild-card round names a matchup');
+chk(!/bk-upset/.test(afc()) && !/your picks/.test(afc()) && /AFC Championship winner/.test(afc()), 'cleared: no picks, and the champion slot is open');
 chk(/Sniffin' it/.test(h), 'and the clubs just outside the field are listed');
 chk(/on conference record/.test(h), 'a seed decided by a tiebreak names the step');
 pic=season(2026, [['BUF','NE'],['KC','BUF'],['NE','KC'],['BUF','WAS',null]]);

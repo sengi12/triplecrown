@@ -263,7 +263,7 @@ function _nflpoConfHTML(cf, pic){
   const cfg={ id:`nfl-${pic.season}-${cf.conf}`, n, byes:n===7?1:2, reseed:true,
     rounds:[{label:'Wild card'},{label:'Divisional'},{label:`${cf.conf} Championship`}] };
   const nameOf=(k)=>by(k) ? by(k).code : `#${k}`;
-  const bracket=bkPickedHTML(cfg, (k, ctx)=> by(k) ? _nflpoTeamHTML(by(k), {short:true, pill:ctx.round===0, nojump:true}) : '', {championLabel:`${cf.conf} champion`});
+  const bracket=bkPickedHTML(cfg, (k, ctx)=> by(k) ? _nflpoTeamHTML(by(k), {short:true, pill:ctx.round===0, nojump:true}) : '', {championLabel:`${cf.conf} champion`, nameOf:(k)=> by(k) ? by(k).code : ''});
   const scen=bkScenariosHTML(cfg, nameOf, 'Divisional round');
   const whys=cf.seeds.map(r=>{ const w=_nflpoWhy(r); return w ? `<li><b>${r.seed}. ${escHtml(r.code)}</b> ${escHtml(w)}</li>` : ''; }).join('');
   const lastIn=S[S.length-1];
@@ -297,6 +297,6 @@ function renderNflPlayoffPicture(season){
   }
   if(!pic.played) return `<div class="card po-empty">The ${escHtml(s)} playoff picture starts once games are in the books.</div>`;
   const head=`<div class="po-head"><b>${escHtml(s)} NFL playoff picture</b><span>${pic.done?`final regular-season standings · ${pic.nSeeds} seeds a conference`:`through week ${pic.week} · seeded by the NFL's tiebreakers · ${pic.nSeeds} seeds a conference`}</span></div>`;
-  const note=`<div class="la-note la-note-min">Seeds: the four division winners by record, then the best ${pic.nSeeds-4} of the rest. Ties are broken in the league's order — head-to-head, division or conference record, common games, strength of victory, strength of schedule, points ranks, net points. Hover a team for its records and the step that placed it. Clinched and Eliminated are called on records alone, so a club can be mathematically in or out slightly before it says so here. The bracket starts on chalk — every better seed advancing — and the NFL re-seeds each round: tap any team to advance it and the next round redraws.</div>`;
+  const note=`<div class="la-note la-note-min">Seeds: the four division winners by record, then the best ${pic.nSeeds-4} of the rest. Ties are broken in the league's order — head-to-head, division or conference record, common games, strength of victory, strength of schedule, points ranks, net points. Hover a team for its records and the step that placed it. Clinched and Eliminated are called on records alone, so a club can be mathematically in or out slightly before it says so here. The bracket names nobody a winner: a faint slot lists who could still land there, and because the NFL re-seeds each round that depends on every game. Tap a team to advance it and the later rounds fill in.</div>`;
   return `${head}<div class="po-grid">${pic.conferences.map(cf=>_nflpoConfHTML(cf, pic)).join('')}</div>${note}`;
 }
