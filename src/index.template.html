@@ -27,6 +27,7 @@
 </head>
 <body>
 <div class="header">
+  <button class="tc-back tc-back-hdr" id="tcBackBtn" onclick="tcNavBack()" title="Back" aria-label="Back" hidden>@@ICON_back@@</button>
   <div class="logo"><img src="images/app-icon.png" class="logo-icon" alt="">Triple<span>Crown</span></div>
   <div class="scenario-bar">
     <span class="scenario-label">Scenario:</span>
@@ -53,6 +54,8 @@
         <button class="hdr-menu-item" id="menuProjView" onclick="closeAppMenu();showProjectionsView()">@@ICON_chart@@ Projections</button>
         <button class="hdr-menu-item" id="menuRankView" onclick="closeAppMenu();showFullRankings()">@@ICON_trophy@@ Rankings</button>
         <button class="hdr-menu-item" id="menuLeagueView" onclick="closeAppMenu();openLeagueAnalyzer()">@@ICON_stadium@@ Leagues</button>
+        <button class="hdr-menu-item" id="menuGamesView" onclick="closeAppMenu();showGamesView()">@@ICON_scoreboard@@ Games</button>
+        <button class="hdr-menu-item" id="menuAdvView" onclick="closeAppMenu();showAdvancedView()" title="League-wide team stats, strength of schedule, power score and the playoff picture">@@ICON_trend@@ Advanced</button>
 
         <div class="app-menu-sec" id="menuViewSpecificSec">Projections</div>
         <button class="hdr-menu-item menu-view-proj" id="menuImport" hidden onclick="closeAppMenu();triggerImport()">@@ICON_export@@ Import</button>
@@ -107,8 +110,12 @@
   <button class="tc-tab" id="tabRank" onclick="showFullRankings()" title="Rankings" aria-label="Rankings">@@ICON_trophy@@<span class="tc-tab-lbl">Rankings</span></button>
   <button class="tc-tab" id="tabLeague" onclick="openLeagueAnalyzer()" title="Leagues" aria-label="Leagues">@@ICON_stadium@@<span class="tc-tab-lbl">Leagues</span></button>
   <button class="tc-tab" id="tabGames" onclick="showGamesView()" title="Games" aria-label="Games">@@ICON_scoreboard@@<span class="tc-tab-lbl">Games</span><span class="tc-tab-dot" aria-hidden="true"></span></button>
+  <button class="tc-tab" id="tabAdv" onclick="showAdvancedView()" title="Advanced" aria-label="Advanced">@@ICON_trend@@<span class="tc-tab-lbl">Advanced</span></button>
   <button class="tc-tab" id="tabMore" onclick="toggleAppMenu(event)" title="More" aria-label="More">@@ICON_menu@@<span class="tc-tab-lbl">More</span></button>
 </nav>
+<!-- Back, for the installed app on a phone: there is no browser button there, and the header that
+     carries the other one is hidden in the full-screen views. Shown only when there is a page to go back to. -->
+<button class="tc-back tc-back-fab" id="tcBackFab" onclick="tcNavBack()" title="Back" aria-label="Back" hidden>@@ICON_back@@</button>
 <div id="toast"></div>
 <input type="file" id="importFile" accept=".json" style="display:none" onchange="handleImport(event)">
 <!--@@SEED_UI@@-->

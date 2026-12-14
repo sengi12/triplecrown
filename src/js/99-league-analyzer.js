@@ -1469,6 +1469,7 @@ function laMaybeAutoRefreshSnapshot(reason){
 function renderLeagueAnalyzer(){
   const host=document.getElementById('content'); if(!host) return;
   if(currentPhase!=='League') return;
+  if(typeof tcNavNote==='function') tcNavNote();
   // laVorMap/laProjMap are memoized on _laDerivedSig(): projection edits bump the build
   // epoch and rebuild them; plain tab/chip re-renders reuse the maps.
   if(laIsRedraft()) laEnsureKdef();   // heal pre-kdef snapshots (see laEnsureKdef)

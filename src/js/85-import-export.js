@@ -626,10 +626,13 @@ function syncAppChrome(){
   };
   const phase = String((typeof currentPhase!=='undefined' && currentPhase) || '');
   const inGames = phase==='Games';
-  const inLeague = (phase==='League' || phase==='AdvancedLeague');
+  // The Advanced view is full-screen like the analyzer (no team sidebar, no season bar), so it
+  // shares `inLeague` for the chrome below — but it is its own destination in the nav.
+  const inAdvanced = phase==='AdvancedLeague';
+  const inLeague = (phase==='League' || inAdvanced);
   const inRankings = phase==='Rankings';
   const inProjections = !inLeague && !inRankings && !inGames;
-  const viewLabel = inProjections ? 'Projections' : (inRankings ? 'Rankings' : (inGames ? 'Games' : 'Leagues'));
+  const viewLabel = inProjections ? 'Projections' : (inRankings ? 'Rankings' : (inGames ? 'Games' : (inAdvanced ? 'Advanced' : 'Leagues')));
   // Season tabs AND the NFL team sidebar are both projection-builder chrome: a snapshot
   // isn't a season, and picking the Lions does nothing to your dynasty league. Hiding both
   // in the analyzer removes two dead controls and ~75px of vertical space on a phone.
@@ -658,12 +661,15 @@ function syncAppChrome(){
   const ml=document.getElementById('menuLeagueView');
   setCls(mp, 'active', inProjections);
   setCls(mr, 'active', inRankings);
-  setCls(ml, 'active', inLeague);
+  setCls(ml, 'active', inLeague && !inAdvanced);
+  setCls(document.getElementById('menuGamesView'), 'active', inGames);
+  setCls(document.getElementById('menuAdvView'), 'active', inAdvanced);
 
   // Mobile bottom tab bar mirrors the same views (More carries no active state).
   setCls(document.getElementById('tabProj'), 'active', inProjections);
   setCls(document.getElementById('tabRank'), 'active', inRankings);
-  setCls(document.getElementById('tabLeague'), 'active', inLeague);
+  setCls(document.getElementById('tabLeague'), 'active', inLeague && !inAdvanced);
+  setCls(document.getElementById('tabAdv'), 'active', inAdvanced);
   setCls(document.getElementById('tabGames'), 'active', inGames);
 
   document.querySelectorAll('.menu-view-proj').forEach(el=>{
@@ -673,11 +679,13 @@ function syncAppChrome(){
     setHidden(el, !inRankings);
   });
   document.querySelectorAll('.menu-view-league').forEach(el=>{
-    setHidden(el, !inLeague);
+    setHidden(el, !inLeague || inAdvanced);
   });
 
   const viewSpecificSec = document.getElementById('menuViewSpecificSec');
   if(viewSpecificSec) viewSpecificSec.textContent = viewLabel;
+  // The Advanced view has no actions of its own: no heading over an empty section.
+  setHidden(viewSpecificSec, inAdvanced);
 
   // "Switch Analyst" appears in any view when imported projections have multiple analysts.
   const menuSA = document.getElementById('menuSwitchAnalyst');

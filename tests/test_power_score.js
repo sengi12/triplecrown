@@ -76,7 +76,7 @@ chk(/sortSOSBy\('power'\)/.test(html) && /Power Score: average league rank/.test
 
 console.log('=== the bump chart, as a tab beside the SOS arc ===');
 let g=app.sos();
-chk(/pw-tabs/.test(g) && /sosChartTab\('sos'\)/.test(g) && /sosChartTab\('power'\)/.test(g) && /sos-chart"/.test(g) && !/pw-chart/.test(g), 'two tabs; the SOS arc shows by default');
+chk(!/pw-tabs/.test(g) && /sos-chart"/.test(g) && !/pw-chart/.test(g), 'the SOS arc shows by default; the page tabs live in the Advanced view\'s own row now');
 app.setTab('power'); g=app.sos();
 chk(/Power Score through the season/.test(g) && /pw-chart/.test(g) && !/class="sos-chart"/.test(g), 'the Power tab swaps in the bump chart and keeps the table');
 chk((g.match(/class="pw-team/g)||[]).length===3 && (g.match(/class="pw-node"/g)||[]).length===6 && (g.match(/class="pw-num"[^>]*>(1st|2nd|3rd)</g)||[]).length===6, 'one coloured line per team, an ordinal pill (1st, 2nd, 3rd) at every week');

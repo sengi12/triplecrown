@@ -839,6 +839,7 @@ function renderGamesView(){
   try{ document.documentElement.classList.remove('gcm-locked'); }catch(e){}
   if(document.body && document.body.classList) document.body.classList.remove('gcm-open');
   tcSyncGamesTab();
+  if(typeof tcNavNote==='function') tcNavNote();
   const body0=host.querySelector?host.querySelector('.gc-body'):null, rail0=host.querySelector?host.querySelector('.gc-list'):null;
   const keep={ body:body0?body0.scrollTop:0, rail:rail0?rail0.scrollLeft:0 };
   const tab=_gcm.tab||'games';

@@ -196,6 +196,7 @@ function sortSharpBy(col){
 }
 function renderSharpLeague(){
   const host=document.getElementById('content'); if(!host) return;
+  if(typeof tcNavNote==='function') tcNavNote();
   const SRC=activeSharp();
   const hasSharp=sharpHasData(), hasSOS=SOS&&Object.keys(SOS).length>0;
   if(!hasSharp && !hasSOS){
@@ -207,12 +208,12 @@ function renderSharpLeague(){
   const leagueWeekRange = (typeof renderAdvLeagueWeekRange==='function') ? renderAdvLeagueWeekRange() : '';
   const headerBar=`
     <div class="team-header sr-league-header">
-      <div><div class="team-abbr">${TC_ICON("chart")} Advanced Stats — League-Wide</div>
+      <div><div class="team-abbr">${TC_ICON("trend")} Advanced — League-Wide</div>
         <div class="team-qb-name"><b>${(typeof tcSeasonLabel==='function')?tcSeasonLabel(advTeamSeason()):advTeamSeason()} season</b> ${(typeof tcInfoBtn==='function')?tcInfoBtn('advleague','About these tables'):''}</div>
         <div class="rt-seasons sr-league-seasons">${advSeasonsAvailable().map(y=>`<button class="rt-season-btn ${String(y)===String(advTeamSeason())?'active':''}" onclick="setSharpSeason('${y}')">${(typeof tcSeasonLabel==='function')?tcSeasonLabel(y):y}</button>`).join('')}</div></div>
       <div class="team-nav">
         ${currentTeam?`<button class="btn btn-ghost" onclick="showCurrentTeamAdvanced()">← ${teamDisplayName(currentTeam)} card</button>`:''}
-        <button class="btn btn-ghost" onclick="setPhase('Rankings')">Rankings</button></div>
+        ${advTeamJumpHTML()}</div>
     </div>`;
 
   // The SOS view is its own "table" selection.
@@ -352,19 +353,52 @@ function renderSharpLeague(){
 }
 
 // Offense / Defense / SOS category selector row for the league-wide view.
+// The Advanced view's pages, as one flat row: the two families of team-stat tables, then the
+// three league pictures. (Schedule, Power Score and Playoffs used to be a chart toggle inside a
+// "Strength of Schedule" category — three taps down from a page that was itself hard to find.)
+function advTabNow(){
+  if(sharpTable!=='__sos__') return sharpCategory==='defense' ? 'defense' : 'offense';
+  return (_sosChartTab==='power' || _sosChartTab==='playoffs') ? _sosChartTab : 'sos';
+}
+function advTab(k){
+  if(k==='offense' || k==='defense'){ setSharpCategory(k); return; }
+  sharpTable='__sos__'; sharpSortCol=null; sharpSortDir=1;
+  _sosChartTab = (k==='power' || k==='playoffs') ? k : 'sos';
+  renderSharpLeague();
+}
 function renderCategoryTabs(){
   const SRC=activeSharp();
   const hasOff=Object.keys(SRC).some(k=>(SRC[k].category||'offense')==='offense');
   const hasDef=Object.keys(SRC).some(k=>SRC[k].category==='defense');
   const hasSOS=SOS&&Object.keys(SOS).length>0;
-  const isSOS = sharpTable==='__sos__';
-  const btn=(cat,label,active,onclick)=>`<button class="sr-cat ${active?'active':''}" onclick="${onclick}">${label}</button>`;
-  let out='<div class="sr-cat-row">';
-  if(hasOff) out+=btn('offense','Offense', !isSOS && sharpCategory==='offense', "setSharpCategory('offense')");
-  if(hasDef) out+=btn('defense','Defense', !isSOS && sharpCategory==='defense', "setSharpCategory('defense')");
-  if(hasSOS) out+=btn('sos','Strength of Schedule', isSOS, "showSharpLeague('sos')");
+  const now=advTabNow();
+  const btn=(k,label,tip)=>`<button class="sr-cat ${now===k?'active':''}" onclick="advTab('${k}')" title="${tip}">${label}</button>`;
+  let out='<div class="sr-cat-row adv-tabs">';
+  if(hasOff) out+=btn('offense','Offense','Every offense, ranked, table by table');
+  if(hasDef) out+=btn('defense','Defense','Every defense, ranked, table by table');
+  if(hasSOS){
+    out+=btn('sos','Schedule','Strength of schedule');
+    out+=btn('power','Power Score','Power score, week by week');
+    if(typeof renderNflPlayoffPicture==='function') out+=btn('playoffs','Playoffs','The playoff picture and bracket');
+  }
   out+='</div>';
   return out;
+}
+// Jump from the league-wide pages to one team's own Advanced page.
+function advTeamJumpHTML(){
+  if(typeof SIDEBAR_DIVISIONS==='undefined') return '';
+  const groups=SIDEBAR_DIVISIONS.map(d=>`<optgroup label="${escAttr(d.title)}">${d.teams.map(c=>`<option value="${c}">${escHtml((typeof teamDisplayName==='function'?teamDisplayName(c):c))}</option>`).join('')}</optgroup>`).join('');
+  return `<select class="adv-team-jump" onchange="advGotoTeam(this.value)" aria-label="Go to a team" title="Open one team's advanced page"><option value="">Go to a team…</option>${groups}</select>`;
+}
+function advGotoTeam(code){
+  if(!code) return;
+  currentTeam=code;
+  showCurrentTeamAdvanced();
+}
+// The top-level entry (menu, bottom bar): the Advanced view, on whichever page was last open.
+function showAdvancedView(){
+  if(typeof rememberProjectionsView==='function' && currentPhase!=='AdvancedLeague' && currentPhase!=='League' && currentPhase!=='Games') rememberProjectionsView();
+  showSharpLeague();
 }
 
 // The Strength-of-Schedule view: a recreation of Sharp's descending-diagonal chart
@@ -493,7 +527,7 @@ function renderSOSView(){
       ${powerChart?`<button class="sr-tab ${tabNow==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button>`:''}
       ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}</div>` : '';
   const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : `<div class="card sos-card">${chart}</div>`;
-  return `${chartTabs}${chartCard}
+  return `${chartCard}
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto;margin-top:12px">
       <table class="sr-league-table sos-table"><thead><tr>
         <th class="sr-th-team">TEAM</th>${powerTh}${th('rank',PROJ_SEASON+' SOS RANK')}${th('opp','OPP WIN TOTAL')}${th('win_total','VEGAS WIN TOTAL')}

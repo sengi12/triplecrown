@@ -341,6 +341,7 @@ function openPlayerCard(nameOrId, pos, team){
     const snap = pcardCaptureNavState();
     if(snap && String(snap.pid)!==String(pid)) pcardNavStack.push(snap);
   }
+  if(!pcardOpen && typeof tcNavCardOpened==='function') tcNavCardOpened();
   pcardOpen=true;
   pcardSuppressNavPush = false;
   _pcardLockPage(true);
@@ -424,8 +425,10 @@ function attachPcardSwipe(cardEl){
 function _pcardLockPage(on){
   try{ document.documentElement.classList.toggle('pcard-locked', !!on); }catch(e){}
 }
-function closePlayerCard(){
+function closePlayerCard(fromHistory){
+  const wasOpen=pcardOpen;
   pcardOpen=false;
+  if(wasOpen && fromHistory!==true && typeof tcNavCardClosed==='function') tcNavCardClosed();
   _pcardLockPage(false);
   if(typeof _pcardDockReset==='function') _pcardDockReset();
   pcardNavStack = [];

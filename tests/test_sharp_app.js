@@ -71,7 +71,9 @@ chk(html.includes('League-Wide'),'league-wide header');
 chk(html.includes('EPA/Pass') && html.includes('EPA/Rush') && html.includes('Points Scored'),'league-wide offense table carries Power Score metrics');
 chk(app.getSharpTable()==='offense','defaults to first table');
 chk(html.includes('sr-league-table'),'renders the table');
-const iLAR=html.indexOf('>LAR<'), iCIN=html.indexOf('>CIN<'), iCLE=html.indexOf('>CLE<');
+// from the table on: the header's team-jump menu lists every team too
+const T0=html.indexOf('sr-league-table');
+const iLAR=html.indexOf('>LAR<',T0), iCIN=html.indexOf('>CIN<',T0), iCLE=html.indexOf('>CLE<',T0);
 chk(iLAR<iCIN && iCIN<iCLE,'default sort = best-first by first column (LAR<CIN<CLE)');
 
 console.log('\n=== TEST 5: switching tables + sorting by a column ===');
@@ -81,7 +83,8 @@ html=app.getContent();
 chk(html.includes('Sec/Play'),'pace columns shown');
 app.sortSharpBy('Off Plays/G');
 html=app.getContent();
-const j_CIN=html.indexOf('>CIN<'), j_LAR=html.indexOf('>LAR<'), j_CLE=html.indexOf('>CLE<');
+const T1=html.indexOf('sr-league-table');
+const j_CIN=html.indexOf('>CIN<',T1), j_LAR=html.indexOf('>LAR<',T1), j_CLE=html.indexOf('>CLE<',T1);
 chk(j_CIN<j_LAR && j_LAR<j_CLE,'sorted by Off Plays/G rank (CIN<LAR<CLE)');
 
 console.log('\n=== TEST 6: personnel table includes 13 personnel ===');

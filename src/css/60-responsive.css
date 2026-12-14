@@ -163,6 +163,9 @@
 /* The bottom tab bar is mobile-only chrome; the ☰ menu drives view switching on desktop.
    Scoped to desktop so it never competes with the mobile `display:flex` rule above (equal
    specificity — an unconditional hide would win by source order and blank the bar on phones). */
+/* Six buttons on the narrowest phones: the labels give up a little size, never a letter. */
+@media (max-width: 400px){ .tc-tab{padding-left:0;padding-right:0;} .tc-tab-lbl{font-size:8.5px;letter-spacing:0;} }
+@media (max-width: 340px){ .tc-tabbar .tc-tab .tc-tab-lbl{font-size:7.4px;font-weight:700;letter-spacing:-.1px;overflow:visible;text-overflow:clip;} }
 @media (min-width: 761px){ .tc-tabbar{display:none;} }
 /* Make the app usable in both orientations and avoid horizontal page scroll */
 *{-webkit-tap-highlight-color:transparent;}

@@ -268,6 +268,8 @@ const TC_ICON = (() => {
             '<path d="M13 12l2.9 2.1-1.1 3.2"/>' +              // front leg, knee up
             '<path d="M13 12l-2.5 4.3-2 3.2"/>',                // trailing leg
     football:'<ellipse cx="12" cy="12" rx="10.5" ry="6.2" transform="rotate(-32 12 12)" fill="currentColor" stroke="none"/><path d="M8.3 14.2l7.4-4.4M10.1 11.6l.9 1.5M11.7 10.6l.9 1.5M13.3 9.7l.9 1.5" stroke="#0e1424" stroke-width="1.25" stroke-linecap="round"/>',
+    trend:'<path d="M4 20V4M4 20h16"/><path d="m7 15 4-4 3 3 5-6"/><circle cx="19" cy="8" r="1.4" fill="currentColor" stroke="none"/>',
+    back:'<path d="M15 5l-7 7 7 7"/>',
     scoreboard:'<rect x="3" y="4" width="18" height="11" rx="1.5"/><path d="M12 4v11M6.5 8h3M14.5 8h3M6.5 11.5h3M14.5 11.5h3M12 15v3M8 20h8"/>',
     export: '<path d="M12 15V4M8 8l4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/>',
     download:'<path d="M12 4v11M8 11l4 4 4-4M5 20h14"/>',
@@ -4707,6 +4709,7 @@ function teamHeaderHcLine(team, opts){
 function renderContent(){
   // Single choke point for phase changes — keep view-specific chrome honest here.
   if(typeof syncAppChrome==='function') syncAppChrome();
+  if(typeof tcNavNote==='function') tcNavNote();
   if(typeof ktcGameState!=='undefined' && ktcGameState && ktcGameState.active
     && !(currentPhase==='Rankings' && rankScope==='all')
     && typeof stopKtcGame==='function'){
@@ -5880,6 +5883,7 @@ function renderGamesView(){
   try{ document.documentElement.classList.remove('gcm-locked'); }catch(e){}
   if(document.body && document.body.classList) document.body.classList.remove('gcm-open');
   tcSyncGamesTab();
+  if(typeof tcNavNote==='function') tcNavNote();
   const body0=host.querySelector?host.querySelector('.gc-body'):null, rail0=host.querySelector?host.querySelector('.gc-list'):null;
   const keep={ body:body0?body0.scrollTop:0, rail:rail0?rail0.scrollLeft:0 };
   const tab=_gcm.tab||'games';
@@ -11643,6 +11647,7 @@ function openPlayerCard(nameOrId, pos, team){
     const snap = pcardCaptureNavState();
     if(snap && String(snap.pid)!==String(pid)) pcardNavStack.push(snap);
   }
+  if(!pcardOpen && typeof tcNavCardOpened==='function') tcNavCardOpened();
   pcardOpen=true;
   pcardSuppressNavPush = false;
   _pcardLockPage(true);
@@ -11726,8 +11731,10 @@ function attachPcardSwipe(cardEl){
 function _pcardLockPage(on){
   try{ document.documentElement.classList.toggle('pcard-locked', !!on); }catch(e){}
 }
-function closePlayerCard(){
+function closePlayerCard(fromHistory){
+  const wasOpen=pcardOpen;
   pcardOpen=false;
+  if(wasOpen && fromHistory!==true && typeof tcNavCardClosed==='function') tcNavCardClosed();
   _pcardLockPage(false);
   if(typeof _pcardDockReset==='function') _pcardDockReset();
   pcardNavStack = [];
@@ -23145,6 +23152,7 @@ function sortSharpBy(col){
 }
 function renderSharpLeague(){
   const host=document.getElementById('content'); if(!host) return;
+  if(typeof tcNavNote==='function') tcNavNote();
   const SRC=activeSharp();
   const hasSharp=sharpHasData(), hasSOS=SOS&&Object.keys(SOS).length>0;
   if(!hasSharp && !hasSOS){
@@ -23156,12 +23164,12 @@ function renderSharpLeague(){
   const leagueWeekRange = (typeof renderAdvLeagueWeekRange==='function') ? renderAdvLeagueWeekRange() : '';
   const headerBar=`
     <div class="team-header sr-league-header">
-      <div><div class="team-abbr">${TC_ICON("chart")} Advanced Stats — League-Wide</div>
+      <div><div class="team-abbr">${TC_ICON("trend")} Advanced — League-Wide</div>
         <div class="team-qb-name"><b>${(typeof tcSeasonLabel==='function')?tcSeasonLabel(advTeamSeason()):advTeamSeason()} season</b> ${(typeof tcInfoBtn==='function')?tcInfoBtn('advleague','About these tables'):''}</div>
         <div class="rt-seasons sr-league-seasons">${advSeasonsAvailable().map(y=>`<button class="rt-season-btn ${String(y)===String(advTeamSeason())?'active':''}" onclick="setSharpSeason('${y}')">${(typeof tcSeasonLabel==='function')?tcSeasonLabel(y):y}</button>`).join('')}</div></div>
       <div class="team-nav">
         ${currentTeam?`<button class="btn btn-ghost" onclick="showCurrentTeamAdvanced()">← ${teamDisplayName(currentTeam)} card</button>`:''}
-        <button class="btn btn-ghost" onclick="setPhase('Rankings')">Rankings</button></div>
+        ${advTeamJumpHTML()}</div>
     </div>`;
 
   // The SOS view is its own "table" selection.
@@ -23301,19 +23309,52 @@ function renderSharpLeague(){
 }
 
 // Offense / Defense / SOS category selector row for the league-wide view.
+// The Advanced view's pages, as one flat row: the two families of team-stat tables, then the
+// three league pictures. (Schedule, Power Score and Playoffs used to be a chart toggle inside a
+// "Strength of Schedule" category — three taps down from a page that was itself hard to find.)
+function advTabNow(){
+  if(sharpTable!=='__sos__') return sharpCategory==='defense' ? 'defense' : 'offense';
+  return (_sosChartTab==='power' || _sosChartTab==='playoffs') ? _sosChartTab : 'sos';
+}
+function advTab(k){
+  if(k==='offense' || k==='defense'){ setSharpCategory(k); return; }
+  sharpTable='__sos__'; sharpSortCol=null; sharpSortDir=1;
+  _sosChartTab = (k==='power' || k==='playoffs') ? k : 'sos';
+  renderSharpLeague();
+}
 function renderCategoryTabs(){
   const SRC=activeSharp();
   const hasOff=Object.keys(SRC).some(k=>(SRC[k].category||'offense')==='offense');
   const hasDef=Object.keys(SRC).some(k=>SRC[k].category==='defense');
   const hasSOS=SOS&&Object.keys(SOS).length>0;
-  const isSOS = sharpTable==='__sos__';
-  const btn=(cat,label,active,onclick)=>`<button class="sr-cat ${active?'active':''}" onclick="${onclick}">${label}</button>`;
-  let out='<div class="sr-cat-row">';
-  if(hasOff) out+=btn('offense','Offense', !isSOS && sharpCategory==='offense', "setSharpCategory('offense')");
-  if(hasDef) out+=btn('defense','Defense', !isSOS && sharpCategory==='defense', "setSharpCategory('defense')");
-  if(hasSOS) out+=btn('sos','Strength of Schedule', isSOS, "showSharpLeague('sos')");
+  const now=advTabNow();
+  const btn=(k,label,tip)=>`<button class="sr-cat ${now===k?'active':''}" onclick="advTab('${k}')" title="${tip}">${label}</button>`;
+  let out='<div class="sr-cat-row adv-tabs">';
+  if(hasOff) out+=btn('offense','Offense','Every offense, ranked, table by table');
+  if(hasDef) out+=btn('defense','Defense','Every defense, ranked, table by table');
+  if(hasSOS){
+    out+=btn('sos','Schedule','Strength of schedule');
+    out+=btn('power','Power Score','Power score, week by week');
+    if(typeof renderNflPlayoffPicture==='function') out+=btn('playoffs','Playoffs','The playoff picture and bracket');
+  }
   out+='</div>';
   return out;
+}
+// Jump from the league-wide pages to one team's own Advanced page.
+function advTeamJumpHTML(){
+  if(typeof SIDEBAR_DIVISIONS==='undefined') return '';
+  const groups=SIDEBAR_DIVISIONS.map(d=>`<optgroup label="${escAttr(d.title)}">${d.teams.map(c=>`<option value="${c}">${escHtml((typeof teamDisplayName==='function'?teamDisplayName(c):c))}</option>`).join('')}</optgroup>`).join('');
+  return `<select class="adv-team-jump" onchange="advGotoTeam(this.value)" aria-label="Go to a team" title="Open one team's advanced page"><option value="">Go to a team…</option>${groups}</select>`;
+}
+function advGotoTeam(code){
+  if(!code) return;
+  currentTeam=code;
+  showCurrentTeamAdvanced();
+}
+// The top-level entry (menu, bottom bar): the Advanced view, on whichever page was last open.
+function showAdvancedView(){
+  if(typeof rememberProjectionsView==='function' && currentPhase!=='AdvancedLeague' && currentPhase!=='League' && currentPhase!=='Games') rememberProjectionsView();
+  showSharpLeague();
 }
 
 // The Strength-of-Schedule view: a recreation of Sharp's descending-diagonal chart
@@ -23442,7 +23483,7 @@ function renderSOSView(){
       ${powerChart?`<button class="sr-tab ${tabNow==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button>`:''}
       ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}</div>` : '';
   const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : `<div class="card sos-card">${chart}</div>`;
-  return `${chartTabs}${chartCard}
+  return `${chartCard}
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto;margin-top:12px">
       <table class="sr-league-table sos-table"><thead><tr>
         <th class="sr-th-team">TEAM</th>${powerTh}${th('rank',PROJ_SEASON+' SOS RANK')}${th('opp','OPP WIN TOTAL')}${th('win_total','VEGAS WIN TOTAL')}
@@ -27720,10 +27761,13 @@ function syncAppChrome(){
   };
   const phase = String((typeof currentPhase!=='undefined' && currentPhase) || '');
   const inGames = phase==='Games';
-  const inLeague = (phase==='League' || phase==='AdvancedLeague');
+  // The Advanced view is full-screen like the analyzer (no team sidebar, no season bar), so it
+  // shares `inLeague` for the chrome below — but it is its own destination in the nav.
+  const inAdvanced = phase==='AdvancedLeague';
+  const inLeague = (phase==='League' || inAdvanced);
   const inRankings = phase==='Rankings';
   const inProjections = !inLeague && !inRankings && !inGames;
-  const viewLabel = inProjections ? 'Projections' : (inRankings ? 'Rankings' : (inGames ? 'Games' : 'Leagues'));
+  const viewLabel = inProjections ? 'Projections' : (inRankings ? 'Rankings' : (inGames ? 'Games' : (inAdvanced ? 'Advanced' : 'Leagues')));
   // Season tabs AND the NFL team sidebar are both projection-builder chrome: a snapshot
   // isn't a season, and picking the Lions does nothing to your dynasty league. Hiding both
   // in the analyzer removes two dead controls and ~75px of vertical space on a phone.
@@ -27752,12 +27796,15 @@ function syncAppChrome(){
   const ml=document.getElementById('menuLeagueView');
   setCls(mp, 'active', inProjections);
   setCls(mr, 'active', inRankings);
-  setCls(ml, 'active', inLeague);
+  setCls(ml, 'active', inLeague && !inAdvanced);
+  setCls(document.getElementById('menuGamesView'), 'active', inGames);
+  setCls(document.getElementById('menuAdvView'), 'active', inAdvanced);
 
   // Mobile bottom tab bar mirrors the same views (More carries no active state).
   setCls(document.getElementById('tabProj'), 'active', inProjections);
   setCls(document.getElementById('tabRank'), 'active', inRankings);
-  setCls(document.getElementById('tabLeague'), 'active', inLeague);
+  setCls(document.getElementById('tabLeague'), 'active', inLeague && !inAdvanced);
+  setCls(document.getElementById('tabAdv'), 'active', inAdvanced);
   setCls(document.getElementById('tabGames'), 'active', inGames);
 
   document.querySelectorAll('.menu-view-proj').forEach(el=>{
@@ -27767,11 +27814,13 @@ function syncAppChrome(){
     setHidden(el, !inRankings);
   });
   document.querySelectorAll('.menu-view-league').forEach(el=>{
-    setHidden(el, !inLeague);
+    setHidden(el, !inLeague || inAdvanced);
   });
 
   const viewSpecificSec = document.getElementById('menuViewSpecificSec');
   if(viewSpecificSec) viewSpecificSec.textContent = viewLabel;
+  // The Advanced view has no actions of its own: no heading over an empty section.
+  setHidden(viewSpecificSec, inAdvanced);
 
   // "Switch Analyst" appears in any view when imported projections have multiple analysts.
   const menuSA = document.getElementById('menuSwitchAnalyst');
@@ -29629,6 +29678,128 @@ function tsScrollerClaims(el, dir){
   document.addEventListener('touchend', finish, {passive:true});
   document.addEventListener('touchcancel', finish, {passive:true});
 })();
+// ═════════════════════════════════════════════════════════════════════════════
+// Back and forward
+// ═════════════════════════════════════════════════════════════════════════════
+// The app is one page that swaps what it shows, so the browser's Back button used to leave it
+// altogether and there was no way to return to the page you had just come from. Every change of
+// PAGE now becomes a browser history entry: Back, Forward, the Android back gesture and the iOS
+// edge swipe all walk the app's own pages, and an in-app back button covers the installed app,
+// which has no browser chrome.
+//
+// A page is: the view, the team (in the per-team builder), the tab inside the Advanced, League
+// and Games views. Sorting, filters, week ranges and seasons are settings of a page, not pages —
+// they are not entries, or Back would have to be pressed a dozen times to leave a table.
+//
+// tcNavNote() is called by the renderers (renderContent, renderSharpLeague, renderLeagueAnalyzer,
+// renderGamesView). It is cheap: it builds a short key and does nothing unless the key changed.
+// An open player card is one more entry, so Back closes the card before it leaves the page.
+// The URL never changes — the app also runs from a file, where it cannot.
+var _tcNav = { key:null, idx:0, restoring:false };
+function _tcNavOk(){
+  return typeof window!=='undefined' && typeof history!=='undefined' && history && typeof history.pushState==='function' && typeof history.replaceState==='function';
+}
+function tcNavSnap(){
+  const ph=String((typeof currentPhase!=='undefined' && currentPhase) || '');
+  const s={ phase:ph, team:(typeof currentTeam!=='undefined' && currentTeam) || null, scope:(typeof rankScope!=='undefined' ? rankScope : null) };
+  if(ph==='AdvancedLeague'){
+    s.adv={ table:(typeof sharpTable!=='undefined' ? sharpTable : null), cat:(typeof sharpCategory!=='undefined' ? sharpCategory : null), chart:(typeof _sosChartTab!=='undefined' ? _sosChartTab : null) };
+  } else if(ph==='League' && typeof laState!=='undefined' && laState){
+    s.la={ step:laState.step||null, tab:laState.laTab||null, pane:laState.seasonPane||null };
+  } else if(ph==='Games' && typeof _gcm!=='undefined' && _gcm){
+    s.gc={ tab:_gcm.tab||'games' };
+  }
+  return s;
+}
+// What makes two snapshots the same page.
+function tcNavKey(s){
+  if(!s) return '';
+  if(s.phase==='AdvancedLeague') return `adv|${s.adv && s.adv.table==='__sos__' ? ((s.adv.chart==='power'||s.adv.chart==='playoffs') ? s.adv.chart : 'sos') : ((s.adv && s.adv.cat)||'offense')}`;
+  if(s.phase==='League') return `league|${(s.la&&s.la.step)||''}|${(s.la&&s.la.tab)||''}|${(s.la&&s.la.tab==='season'&&s.la.pane)||''}`;
+  if(s.phase==='Games') return `games|${(s.gc&&s.gc.tab)||'games'}`;
+  if(s.phase==='Rankings' && s.scope==='all') return 'rankings';
+  return `team|${s.team||''}|${s.phase}`;
+}
+function tcNavNote(){
+  if(_tcNav.restoring || !_tcNavOk()) return;
+  const snap=tcNavSnap(), key=tcNavKey(snap);
+  if(key===_tcNav.key) return;
+  try{
+    if(_tcNav.key===null){ _tcNav.idx=0; history.replaceState({tcNav:snap, idx:0}, ''); }
+    else {
+      // Leaving the page with a card up: the card's entry becomes the new page's.
+      const onCard=!!(history.state && history.state.tcCard);
+      if(onCard) history.replaceState({tcNav:snap, idx:_tcNav.idx}, '');
+      else { _tcNav.idx++; history.pushState({tcNav:snap, idx:_tcNav.idx}, ''); }
+    }
+  }catch(e){ return; }
+  _tcNav.key=key;
+  tcNavSyncBack();
+}
+// Put the app on a remembered page.
+function tcNavApply(s){
+  if(!s) return;
+  _tcNav.restoring=true;
+  try{
+    if(typeof rankScope!=='undefined' && s.scope) rankScope=s.scope;
+    if(s.team && typeof currentTeam!=='undefined'){
+      currentTeam=s.team;
+      if(typeof ensureTeam==='function'){ try{ ensureTeam(s.team); }catch(e){} }
+    }
+    if(s.adv){
+      if(s.adv.cat) sharpCategory=s.adv.cat;
+      if(s.adv.table) sharpTable=s.adv.table;
+      if(s.adv.chart) _sosChartTab=s.adv.chart;
+      if(typeof sharpSortCol!=='undefined') sharpSortCol=null;
+    }
+    if(s.la && typeof laState!=='undefined' && laState){
+      // A league that has since been disconnected has no 'view' to go back to.
+      laState.step=(s.la.step==='view' && !(typeof leagueSnapshot!=='undefined' && leagueSnapshot)) ? 'start' : (s.la.step||laState.step);
+      if(s.la.tab){ laState.laTab=s.la.tab; laState.tabChosen=true; }
+      if(s.la.pane) laState.seasonPane=s.la.pane;
+    }
+    if(s.gc && typeof _gcm!=='undefined' && _gcm) _gcm.tab=s.gc.tab||'games';
+    currentPhase=s.phase;
+    if(typeof renderSidebar==='function'){ try{ renderSidebar(); }catch(e){} }
+    if(typeof renderContent==='function') renderContent();
+    if(typeof syncAppChrome==='function') syncAppChrome();
+    if(typeof window!=='undefined' && typeof window.scrollTo==='function'){ try{ window.scrollTo(0,0); }catch(e){} }
+  } finally { _tcNav.restoring=false; }
+}
+function tcNavPop(state){
+  const cardUp=(typeof pcardOpen!=='undefined' && pcardOpen);
+  // Back from a card's entry: close the card, stay on the page.
+  if(cardUp && !(state && state.tcCard) && typeof closePlayerCard==='function') closePlayerCard(true);
+  if(!state || !state.tcNav){ tcNavSyncBack(); return; }
+  _tcNav.idx=Number(state.idx)||0;
+  const key=tcNavKey(state.tcNav);
+  if(key!==_tcNav.key){ _tcNav.key=key; tcNavApply(state.tcNav); }
+  tcNavSyncBack();
+}
+function tcNavCanBack(){ return _tcNavOk() && (_tcNav.idx>0 || !!(history.state && history.state.tcCard)); }
+function tcNavBack(){ if(tcNavCanBack()) history.back(); }
+function tcNavSyncBack(){
+  if(typeof document==='undefined' || !document.getElementById) return;
+  const on=tcNavCanBack();
+  ['tcBackBtn','tcBackFab'].forEach(id=>{ const el=document.getElementById(id); if(el) el.hidden=!on; });
+}
+// A player card is an entry of its own, so Back closes it.
+function tcNavCardOpened(){
+  if(!_tcNavOk() || _tcNav.key===null) return;
+  if(history.state && history.state.tcCard) return;
+  try{ history.pushState({tcNav:tcNavSnap(), idx:_tcNav.idx, tcCard:true}, ''); }catch(e){}
+  tcNavSyncBack();
+}
+// Closed from the card itself (✕, Esc, a tap outside): drop its entry. Deferred a tick, because
+// some callers close one card and open another in the same breath — that card keeps the entry.
+function tcNavCardClosed(){
+  if(!_tcNavOk()) return;
+  const drop=()=>{ if((typeof pcardOpen==='undefined' || !pcardOpen) && history.state && history.state.tcCard){ try{ history.back(); }catch(e){} } };
+  if(typeof setTimeout==='function') setTimeout(drop, 0); else drop();
+}
+if(typeof window!=='undefined' && typeof window.addEventListener==='function'){
+  window.addEventListener('popstate', (e)=>{ try{ tcNavPop(e.state); }catch(err){} });
+}
 // ─────────────────────────────────────────────────────────────────────────────
 // Team-header swipe navigation (mobile-friendly)
 // Swipe left/right on the top team banner to move to next/previous team.
@@ -39289,6 +39460,7 @@ function laMaybeAutoRefreshSnapshot(reason){
 function renderLeagueAnalyzer(){
   const host=document.getElementById('content'); if(!host) return;
   if(currentPhase!=='League') return;
+  if(typeof tcNavNote==='function') tcNavNote();
   // laVorMap/laProjMap are memoized on _laDerivedSig(): projection edits bump the build
   // epoch and rebuild them; plain tab/chip re-renders reuse the maps.
   if(laIsRedraft()) laEnsureKdef();   // heal pre-kdef snapshots (see laEnsureKdef)

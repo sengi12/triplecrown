@@ -232,6 +232,7 @@ function teamHeaderHcLine(team, opts){
 function renderContent(){
   // Single choke point for phase changes — keep view-specific chrome honest here.
   if(typeof syncAppChrome==='function') syncAppChrome();
+  if(typeof tcNavNote==='function') tcNavNote();
   if(typeof ktcGameState!=='undefined' && ktcGameState && ktcGameState.active
     && !(currentPhase==='Rankings' && rankScope==='all')
     && typeof stopKtcGame==='function'){
