@@ -301,6 +301,7 @@ run_js_test test_inseason_sidecar "In-season sidecar: adoption + NFLVERSE merge,
 run_js_test test_live_freshness "Live-data provenance — which games the sidecar holds, when nflverse posted, when it was baked"
 run_js_test test_live_adv_cards "Advanced tab in-season: PFR pressures + missed tackles in the week window, ≈ on inferred personnel, pending coverage card, the season fallback at rollover, post-season weeks 19-22"
 run_js_test test_nfl_playoffs   "NFL playoff picture: standings from results, division and wild-card tiebreak order, seeds, clinched/eliminated on records, the bracket view"
+run_js_test test_la_bracket     "LA playoff bracket: league format (spots, byes, round weeks), fixed vs re-seeded projection, Sleeper bracket once under way, the Standings card"
 run_js_test test_mcp_worker     "Cloudflare MCP worker: the bake, Streamable HTTP protocol, every tool byte-equal to the stdio server"
 
 # Step 4: Python tests

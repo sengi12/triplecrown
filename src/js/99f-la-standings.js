@@ -98,11 +98,13 @@ function laStandingsView(s){
   const rows=pic.rows.map((r,i)=>rowHTML(r) + (i===pic.spots-1 && i<pic.rows.length-1 ? `<tr class="la-std-line"><td colspan="8"><span>playoff line · ${pic.spots} of ${pic.rows.length} make it</span></td></tr>` : '')).join('');
   const counts={clinched:0,in:0,bubble:0,out:0}; pic.rows.forEach(r=>{ counts[r.status]++; });
   const weeksLeft=Math.max(0, pic.regularWeeks-played);
+  const bracket=(typeof laBracketCardHTML==='function') ? laBracketCardHTML(s) : '';
   return `<div class="la-std">
     <div class="la-std-head">
       <div class="la-std-title">Standings <span class="la-std-sub">${played} of ${pic.regularWeeks} regular-season weeks played · ${weeksLeft} to go${pic.byDivision?' · division leaders seeded first':''}</span></div>
       <div class="la-std-sum"><span class="la-std-pill la-std-clinched">${counts.clinched} clinched</span><span class="la-std-pill la-std-in">${counts.in} in</span><span class="la-std-pill la-std-bubble">${counts.bubble} on the bubble</span><span class="la-std-pill la-std-out">${counts.out} out</span></div>
     </div>
+    ${bracket}
     <div class="la-std-wrap"><table class="la-std-table">
       <thead><tr><th>#</th><th>Team</th><th>W-L</th><th>PF</th><th>PA</th><th>STRK</th><th title="Games behind the last playoff seed">GB</th><th>Picture</th></tr></thead>
       <tbody>${rows}</tbody></table></div>

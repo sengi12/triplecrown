@@ -51,3 +51,20 @@
   .po-game .po-pill.po-clinch{display:inline-block;}
 }
 .po-long-chip{opacity:1;}
+/* A fantasy league's bracket: as many columns as it has rounds. */
+.la-bracket{margin:0 0 12px;}
+.po-bracket-n{grid-template-columns:repeat(var(--po-rounds,3),minmax(0,1fr));}
+.po-round-h span{font-weight:600;letter-spacing:0;text-transform:none;margin-left:4px;}
+.po-av{border-radius:50%;object-fit:cover;}
+.po-av-empty{display:inline-block;background:var(--surface3,rgba(255,255,255,.06));}
+.po-tbd{cursor:default;}
+.po-tbd .po-rec{font-style:italic;}
+.po-mine{box-shadow:inset 3px 0 0 var(--accent);}
+.po-pts{flex:0 0 auto;font-size:12px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums;}
+.po-won .po-name b,.po-won .po-pts{color:#00d4aa;}
+.po-lost{opacity:.55;}
+.la-bracket .po-team{cursor:default;}
+.la-bracket .po-hunt-row .po-team{flex:0 1 230px;}
+@media (max-width:640px){
+  .po-bracket-n{grid-template-columns:1fr;}
+}
