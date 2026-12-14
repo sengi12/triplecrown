@@ -248,6 +248,21 @@ html.scheme-locked, html.scheme-locked body{overflow:hidden;overscroll-behavior:
 .scheme-ident .id-dot.on{fill:#1a1a17;}
 .scheme-ident .id-wk{font:700 8px "Courier New",monospace;fill:#5a5545;}
 @media (min-width:1040px){ .scheme-ident .id-list{grid-column:span 2;} }
+/* Desktop: drag the wheel card's right edge; the other cards take what is left. */
+.scheme-ident .id-wheel-card{position:relative;}
+.scheme-ident .id-resize{display:none;}
+@media (min-width:1040px){
+  .scheme-ident .id-resize{display:block;position:absolute;top:0;right:-9px;width:14px;height:100%;cursor:col-resize;touch-action:none;z-index:3;}
+  .scheme-ident .id-resize::after{content:"";position:absolute;top:50%;left:50%;width:4px;height:44px;transform:translate(-50%,-50%);background:#1a1a17;border-radius:2px;opacity:.35;}
+  .scheme-ident .id-resize:hover::after,.scheme-ident .id-grid.id-resizing .id-resize::after{opacity:1;background:#c9552f;}
+  .scheme-ident .id-grid.id-sized{grid-template-columns:min(var(--id-wheel-w),calc(100% - 340px)) minmax(0,1fr) minmax(0,1fr);}
+  .scheme-ident .id-grid.id-sized.id-two{grid-template-columns:min(var(--id-wheel-w),calc(100% - 340px)) minmax(0,1fr);}
+  .scheme-ident .id-grid.id-two .id-wheel-card{grid-row:span 2;}
+  .scheme-ident .id-grid.id-two .id-list{grid-column:1;grid-row:3;}
+  .scheme-ident .id-grid.id-two .id-sim{grid-column:2;grid-row:3;}
+  .scheme-ident .id-grid.id-sized .id-wheel{max-width:none;}
+  .scheme-ident .id-grid.id-resizing{user-select:none;}
+}
 @media (max-width:640px){
   .scheme-ident .id-grid{grid-template-columns:1fr;}
   .scheme-ident .id-chip{padding:8px 8px;font-size:9.5px;}

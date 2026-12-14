@@ -9,6 +9,7 @@ global.window={addEventListener(){},matchMedia:()=>({matches:false,addEventListe
 const fs=require('fs'), path=require('path');
 const code=fs.readFileSync(path.join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return { render:_schemeRenderIdentity, body:_schemeIdentityBody, has:_schemeHasIdentity, season:_schemeIdentitySeason, norm:_schemeNormTab, tabHas:_schemeTabHasSeason,
+  clamp:_identWheelClamp, twoUp:_identWheelTwoUp, resizeReset:_schemeIdentityResizeReset,
   weeks:_identWeeks, card:_schemeIdentityWeekCard, drag:_schemeIdentityWeekDrag, commit:_schemeIdentityWeekCommit, reset:_schemeIdentityWeekReset, last:_schemeIdentityLast,
   range:(t,s)=>getSharedWeekRange(t,s), setRange:(t,s,a,b)=>setSharedWeekRange(t,s,a,b), picks:(t,s,w)=>setSharedWeekPicks(t,s,w), open:(v)=>{ schemeOverlayOpen=v; },
   values:_identValues, pcts:_identPercentiles, similar:_identSimilar, fmt:_identFmt, wheel:_identWheelSVG, set:_schemeIdentitySet,
@@ -105,6 +106,16 @@ app.setSeason('2025'); app.setYear(2026);
 h=app.render({team:'AAA', season:'2025'});
 chk(/Identity · 2025</.test(h) && !/· live/.test(h) && /data-wr-season="2025"/.test(h) && /id-wheel/.test(h), 'and draws its own wheel, on its own weeks');
 app.setSeason('2026'); app.setNflverse({'2025':{team:{}}, '2026':{identity:blk}});
+
+console.log('=== resizable wheel ===');
+let gz=app.body('AAA','2026');
+chk(/class="id-resize"[^>]*onpointerdown="_schemeIdentityResizeStart\(event\)"[^>]*ondblclick="_schemeIdentityResizeReset\(\)"/.test(gz) && /class="tn-grid id-grid"/.test(gz), 'the wheel card carries a drag handle and starts at its natural size');
+chk(app.clamp(100,1050)===300 && app.clamp(5000,1050)===710 && app.clamp(450,1050)===450, 'a drag is held between a readable wheel and room for the other cards');
+chk(!app.twoUp(380,1050) && app.twoUp(450,1050), 'a wide wheel stacks the cards beside it');
+localStorage.setItem('tc_ident_wheel_w','420'); gz=app.body('AAA','2026');
+chk(/class="tn-grid id-grid id-sized[^"]*" style="--id-wheel-w:420px"/.test(gz), 'a remembered width comes back on the next render');
+localStorage.setItem('tc_ident_wheel_w','700'); chk(/id-sized id-two"/.test(app.body('AAA','2026')), 'and a wide one comes back stacked');
+app.resizeReset(); chk(/class="tn-grid id-grid"/.test(app.body('AAA','2026')), 'reset forgets it');
 
 console.log('=== honest empties ===');
 chk(/No identity counts for AAA in 2025/.test(app.render({team:'AAA', season:'2025'})), 'a season without counts says so');
