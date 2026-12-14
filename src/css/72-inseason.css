@@ -519,3 +519,33 @@
 .la-dvp-weeks .week-range-card{margin-bottom:0;}
 .la-dvp-last{margin-left:8px;}
 .la-dvp-cell.la-dvp-nogame{color:var(--muted);}
+
+/* Defense pane · Playoff primer */
+.la-prm-bests{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 10px;}
+.la-prm-best{display:flex;flex-direction:column;gap:5px;padding:9px 11px;border:1px solid var(--border);border-radius:12px;background:var(--surface);cursor:pointer;}
+.la-prm-best.active{border-color:var(--accent);}
+.la-prm-best-pos{font-size:10px;font-weight:800;letter-spacing:.8px;color:var(--muted);}
+.la-prm-best-tm{display:flex;align-items:center;gap:6px;font-size:13px;}
+.la-prm-best-tm .la-dvp-logo{width:20px;height:20px;}
+.la-prm-best-tm i{font-style:normal;margin-left:auto;color:#00d4aa;font-weight:700;font-size:12px;}
+.la-prm-calls{padding:10px 12px;margin:0 0 10px;display:flex;flex-direction:column;gap:7px;}
+.la-prm-call{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;font-size:12.5px;}
+.la-prm-call-l{flex:0 0 auto;min-width:168px;font-size:10px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;color:var(--muted);}
+.la-prm-good .la-prm-call-l{color:#00d4aa;} .la-prm-avail .la-prm-call-l{color:var(--accent);} .la-prm-bad .la-prm-call-l{color:#ff6b6b;}
+.la-prm-call-rk{font-style:normal;font-size:10px;color:var(--muted);margin-right:8px;}
+.la-prm-pl{font-weight:600;white-space:nowrap;}
+.la-prm-pl.la-prm-taken{color:var(--muted);font-weight:500;}
+.la-prm-pl.la-prm-mine{color:#fbbf24;}
+.la-prm-pls{display:flex;flex-wrap:wrap;gap:1px 10px;font-size:11.5px;white-space:normal;}
+.la-prm-team{min-width:150px;}
+.la-prm-num{flex:0 0 18px;font-size:10.5px;color:var(--muted);text-align:right;}
+.la-prm-table th.la-prm-final{color:#fbbf24;}
+.la-prm-table td.la-prm-final{background:rgba(251,191,36,.05);}
+.la-prm-score{border-left:1px solid var(--border);}
+@media (max-width:640px){
+  .la-prm-bests{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .la-prm-call-l{min-width:100%;}
+  .la-prm-team{min-width:128px;}
+}
+.la-dvp-adj{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--text);cursor:pointer;white-space:nowrap;margin:0 10px 0 4px;}
+.la-dvp-adj input{accent-color:var(--accent);width:15px;height:15px;margin:0;}

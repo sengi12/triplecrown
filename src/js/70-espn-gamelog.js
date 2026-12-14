@@ -309,7 +309,7 @@ async function loadEspnCardData(pid, posc, body, opts){
     let out='';
     for(const {season, gl} of perSeason){
       if(!gl) continue;
-      out += renderEspnSeason(season, gl, {def, league});
+      out += renderEspnSeason(season, gl, {def, league, team:opts.team||''});
     }
     if(!out) out = `<div class="pcard-loading">No game data found for this player.</div>`;
     out += `<div class="pcard-src">${league==='nfl'?'NFL':'College'} per-game stats via ESPN${def?'':' · AVG shown as YPC'}.</div>`;
@@ -378,6 +378,13 @@ function renderEspnSeason(season, gl, opts){
                       : `<td class="pcard-wk">${r.week!=null?r.week:''}</td>`;
     return `<tr>${wkCell}<td class="pcard-opp ${r.atVs==='@'?'away':'home'}">${oppTxt}</td>${cells}</tr>`;
   }).join('');
+  // The season in progress: the games still to come, opponent shown and every stat cell blank.
+  let futureRows='';
+  if(league==='nfl' && opts.team && typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season) && typeof pcardFutureRowsHTML==='function'){
+    const blank = labels.map((l,i)=>((i>0 && grpOf(i)!==grpOf(i-1))?'<td></td>':'')+'<td class="pcard-cell bye">–</td>').join('');
+    const lastWk = Math.max(0, ...rows.filter(r=>!playoffAbbr(r.note)).map(r=>Number(r.week)||0));
+    futureRows = pcardFutureRowsHTML(opts.team, lastWk, blank);
+  }
   // Season totals row (uncolored, like the NFL cards).
   const totals = cfbSeasonTotals(rows, names);
   let totalsRow='';
@@ -397,7 +404,7 @@ function renderEspnSeason(season, gl, opts){
         <tr><th></th><th></th>${grpCells}</tr>
         <tr><th class="pcard-th-wk">WK</th><th>OPP</th>${colHead}</tr>
       </thead>
-      <tbody>${bodyRows}${totalsRow}</tbody>
+      <tbody>${bodyRows}${futureRows}${totalsRow}</tbody>
     </table></div>
   </div>`;
 }

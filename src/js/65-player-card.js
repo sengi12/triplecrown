@@ -762,6 +762,7 @@ function pcardLoadStats(mode){
   // Team defense (pid is a team abbreviation, posc DEF): its own Sleeper-sourced gamelog.
   if(typeof pcardIsTeamDef==='function' && pcardIsTeamDef(pid, posc)){
     body.innerHTML = renderPcardTeamDef(pid);
+    pcardScheduleWhenReady(()=>pcardLoadStats(mode));
     return;
   }
   if(mode==='routes'){
@@ -845,13 +846,15 @@ function pcardLoadStats(mode){
   }
   if(mode==='pro' && pcardState.isDefense && typeof pcardDefWeeklyAvailable==='function' && pcardDefWeeklyAvailable(pid) && typeof renderPcardDefWeekly==='function'){
     body.innerHTML = renderPcardDefWeekly(pid);
+    pcardScheduleWhenReady(()=>pcardLoadStats(mode));
     return;
   }
   if(!isSkill){
+    pcardScheduleWhenReady(()=>pcardLoadStats(mode));
     // Anything without a hand-built schema (defenders, K, P, LS) falls back to the ESPN
     // gamelog. Only pass def:true for ACTUAL defenders — a kicker with def:true lands in
     // espnStatGroup's defensive branch and every column gets headed "DEFENSE".
-    return loadEspnCardData(pid, posc, body, {league:'nfl', def:isDefense});
+    return loadEspnCardData(pid, posc, body, {league:'nfl', def:isDefense, team:(sleeperPlayers && sleeperPlayers[pid] && sleeperPlayers[pid].team) || ''});
   }
   if(!PCARD_SCHEMA[posc]){
     body.innerHTML = `<div class="pcard-loading">Game logs aren't available for ${posc}.</div>`;
@@ -933,6 +936,12 @@ async function pcardSelectSeason(pid, season, posc){
     const rows = pcardSeasonRows(weekly, posc);
     const liveTeam = (sleeperPlayers && sleeperPlayers[pid] && sleeperPlayers[pid].team) || null;
     if(typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season)){
+      // The remaining schedule is in the in-season sidecar; wait for it rather than render a
+      // log that simply stops at the last game played.
+      if(typeof TC_INSEASON!=='undefined' && !TC_INSEASON && typeof ensureInseasonSidecar==='function'){
+        try{ await ensureInseasonSidecar(); }catch(e){}
+        if(!pcardOpen || tok!==pcardToken || _pcardSeasonSel!==season) return;
+      }
       pcardAppendFutureWeeks(rows, liveTeam);
     }
     if(!rows.length){
@@ -957,18 +966,60 @@ async function pcardSelectSeason(pid, season, posc){
 // season's missed weeks already use. Mutates `rows` in place; a no-op without
 // the sidecar or a team (free agents have no schedule).
 function pcardAppendFutureWeeks(rows, team){
-  const ins=(typeof TC_INSEASON!=='undefined'&&TC_INSEASON)||null;
-  const sch=ins&&ins.schedule&&team?ins.schedule[team]:null;
-  if(!sch) return rows;
   const last=rows.length?Math.max(...rows.map(r=>r.wk)):0;
-  const wkNow=(typeof TC_SEASON!=='undefined'&&TC_SEASON.phase==='regular')?Number(TC_SEASON.week)||0:0;
-  for(let w=Math.max(last, wkNow-1)+1; w<=18; w++){
-    const opp=sch[String(w)]||null;
-    const meta=(opp&&ins.schedule_meta&&ins.schedule_meta[team]&&ins.schedule_meta[team][String(w)])||null;
-    rows.push({wk:w, opp, isAway:meta?!meta[1]:false, gp:0, bye:true, dnp:false,
-               future:!!opp, stats:{}, team, fpts:null, pprFpts:null, snp:null, rank:null});
-  }
+  pcardUpcomingWeeks(team, last).forEach(u=>{
+    rows.push({wk:u.wk, opp:u.opp, isAway:u.isAway, gp:0, bye:true, dnp:false,
+               future:!!u.opp, stats:{}, team, fpts:null, pprFpts:null, snp:null, rank:null});
+  });
   return rows;
+}
+// The games a team still has to play this season, after the last week its log shows:
+// [{wk, opp, isAway}] with opp null on a bye. Every card type reads this one list — the skill
+// logs, defenders, team defenses and the ESPN logs kickers and punters fall back to — so they
+// cannot disagree about a schedule. The in-season sidecar is the source; the nflverse schedule
+// the week sliders already load stands in when the sidecar has not arrived.
+function pcardUpcomingWeeks(team, lastWk){
+  const tm=String(team||'').toUpperCase();
+  if(!tm) return [];
+  const ins=(typeof TC_INSEASON!=='undefined'&&TC_INSEASON)||null;
+  const sch=ins&&ins.schedule?ins.schedule[tm]:null;
+  const alt=(!sch && typeof weekOpponentMap==='function' && typeof TC_SEASON!=='undefined') ? weekOpponentMap(tm, TC_SEASON.year) : null;
+  if(!sch && !alt) return [];
+  const wkNow=(typeof TC_SEASON!=='undefined'&&TC_SEASON.phase==='regular')?Number(TC_SEASON.week)||0:0;
+  const out=[];
+  for(let w=Math.max(Number(lastWk)||0, wkNow-1)+1; w<=18; w++){
+    if(sch){
+      const opp=sch[String(w)]||null;
+      const meta=(opp&&ins.schedule_meta&&ins.schedule_meta[tm]&&ins.schedule_meta[tm][String(w)])||null;
+      out.push({wk:w, opp, isAway:meta?!meta[1]:false});
+    } else {
+      const g=alt[w]||null;
+      out.push({wk:w, opp:g?g.opp:null, isAway:g?g.home===false:false});
+    }
+  }
+  return out;
+}
+// The same upcoming games as finished table rows, for the logs that build their own markup:
+// opponent and venue shown, every stat cell blank. `blankCells` is that table's run of empty
+// cells (it knows its own column and spacer count).
+function pcardFutureRowsHTML(team, lastWk, blankCells){
+  return pcardUpcomingWeeks(team, lastWk).map(u=>{
+    const opp=u.opp
+      ? `<span class="pcard-opp-inner pcard-dnp-opp">${u.isAway?'<span class="pcard-at">@</span>':'<span class="pcard-vs">vs</span>'}<img src="${NFL_LOGO(u.opp)}" class="pcard-opp-logo" onerror="this.style.display='none'"><span>${escHtml(u.opp)}</span></span>`
+      : 'BYE';
+    return `<tr class="${u.opp?'pcard-future-row':''}"><td class="pcard-wk">${u.wk}</td><td class="pcard-opp" title="${u.opp?'Upcoming game':'Bye week'}">${opp}</td>${blankCells}</tr>`;
+  }).join('');
+}
+// The schedule rides in a lazily loaded sidecar. A card opened before it arrives renders now and
+// once more when it lands; `again` is that second render. One try per card.
+function pcardScheduleWhenReady(again){
+  if(typeof TC_INSEASON==='undefined' || TC_INSEASON || !pcardState || pcardState.schedTried) return;
+  if(typeof ensureInseasonSidecar!=='function' || typeof hasSeasonStarted!=='function' || !hasSeasonStarted()) return;
+  pcardState.schedTried=true;
+  const tok=pcardToken, pid=pcardState.pid;
+  Promise.resolve(ensureInseasonSidecar()).then(ok=>{
+    if(ok && pcardOpen && tok===pcardToken && pcardState && pcardState.pid===pid) again();
+  }).catch(()=>{});
 }
 
 // Build sorted weekly rows for one season from Sleeper weekly data.
