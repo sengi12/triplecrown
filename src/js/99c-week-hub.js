@@ -875,6 +875,7 @@ async function hubLoadAll(force){
 // ── View (rendered inside the League Analyzer's chrome, as the "Week" tab) ────
 function openWeekHub(){
   if(typeof setPhase==='function' && currentPhase!=='League') setPhase('League');
+  laState.tabChosen=true;
   laState.laTab='hub';
   renderLeagueAnalyzer();
   hubLoadAll(false);

@@ -118,7 +118,7 @@ function tcOwnerJump(rosterId){
   }catch(e){}
   if(typeof laViewTeam !== 'function' || typeof leagueSnapshot === 'undefined' || !leagueSnapshot) return;
   if(typeof currentPhase !== 'undefined') currentPhase = 'League';
-  if(typeof laState !== 'undefined'){ laState.step = 'view'; laState.laTab = 'myteam'; }
+  if(typeof laState !== 'undefined'){ laState.step = 'view'; laState.tabChosen = true; laState.laTab = 'myteam'; }
   if(typeof renderContent === 'function') renderContent();
   laViewTeam(rosterId);
   if(typeof syncAppChrome === 'function') syncAppChrome();

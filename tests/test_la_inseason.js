@@ -9,7 +9,7 @@ global.Chart=function(){return{destroy(){}}};global.confirm=()=>true;global.btoa
 const fs=require('fs');
 const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
-  TC_SEASON, laState, laTabViewHTML, laMatchupView, laLivePollSync, laMuWeek, laCurrentWeek, laNextWeek,
+  laSeasonFirst, laSetPane, laViewTeam, TC_SEASON, laState, laTabViewHTML, laMatchupView, laLivePollSync, laMuWeek, laCurrentWeek, laNextWeek,
   setHold:(f)=>{tcHoldsFinishedWeek=f;},
   getMu:()=>_laMu, setSnapshot:(s)=>{leagueSnapshot=s;}, setPhaseVar:(p)=>{currentPhase=p;},
   setSleeperFetch:(f)=>{sleeperFetch=f;} };`)();
@@ -81,6 +81,25 @@ chk(!app.getMu().pollTimer,'poll stops when the tab is hidden');
 global.document.visibilityState='visible';
 app.laState.laTab='dvp'; app.laLivePollSync();
 chk(!app.getMu().pollTimer,'poll stops off the matchup tab');
+
+console.log('=== in season the analyzer opens on Season ===');
+{
+  const st=app.laState;
+  const fresh=()=>{ st.step='view'; st.tabChosen=false; st.laTab='myteam'; st.seasonPane=null; };
+  fresh(); app.TC_SEASON.phase='regular'; app.TC_SEASON.week=2; app.laSeasonFirst();
+  chk(st.laTab==='season', 'the untouched default becomes Season once the season has started');
+  st.laTab='myteam'; app.laSeasonFirst();
+  chk(st.laTab==='myteam', 'only once: a tab picked afterwards stays picked');
+  fresh(); st.laTab='trade'; app.laSeasonFirst();
+  chk(st.laTab==='trade', 'a tab that was already somewhere else is left alone');
+  fresh(); app.setPhaseVar('Passing'); app.laViewTeam(3); app.setPhaseVar('League'); app.laSeasonFirst();   // off the League phase the render is a no-op
+  chk(st.laTab==='myteam', 'a link that asks for a roster lands on Team, not Season');
+  fresh(); app.TC_SEASON.phase='off'; app.TC_SEASON.week=0; app.laSeasonFirst();
+  chk(st.laTab==='myteam', 'out of season there is no Season tab to open on');
+  fresh(); st.step='start'; app.TC_SEASON.phase='regular'; app.TC_SEASON.week=2; app.laSeasonFirst();
+  chk(st.laTab==='myteam' && !st.tabChosen, 'nothing is decided until a league is on screen');
+  st.step='view'; st.viewTeam=null;
+}
 
 console.log(`\n${pass}/${total}`);
 if(pass!==total) process.exit(1);

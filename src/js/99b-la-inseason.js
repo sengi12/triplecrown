@@ -42,6 +42,7 @@ function laActivePane(){
   return (t==='matchup'||t==='lineup'||t==='dvp'||t==='oline'||t==='trends'||t==='chop'||t==='standings') ? t : null;
 }
 function laSetPane(k){
+  laState.tabChosen=true;
   laState.laTab='season'; laState.seasonPane=k;
   laRerenderKeepScroll();
 }
@@ -58,10 +59,10 @@ function laSeasonView(s, paneOverride){
     .concat([['lineup','Lineup','clipboard'],['dvp','Defense','shield'],['oline','O-Line','wall'],['trends','Trends','chart']]);
   if(chopped && pane==='standings') pane='chop';
   // phase-tabs + data-swipe-primary: within the Season tab, left/right swipes slide between
-  // these PANES (the outer icon bar stays tappable); swiping back past Matchup continues to
-  // the Trades tab (data-swipe-prev). Touches inside the matchup hero are claimed by the
+  // these PANES (the outer icon bar stays tappable); swiping on past the last pane continues
+  // to the Team tab (data-swipe-next) — Season is the first tab, so nothing lies before it. Touches inside the matchup hero are claimed by the
   // hero's own matchup pager first.
-  const bar=`<div class="phase-tabs la-pane-tabs" data-swipe-primary data-swipe-prev="trade" data-swipe-next="hub">${panes.map(([k,l,ic])=>
+  const bar=`<div class="phase-tabs la-pane-tabs" data-swipe-primary data-swipe-next="myteam">${panes.map(([k,l,ic])=>
     `<button class="phase-tab pane-tab ${pane===k?'active':''}" onclick="laSetPane('${k}')" title="${l}">${TC_ICON(ic)}<span class="tab-lbl">${l}</span></button>`).join('')}</div>`;
   const body = pane==='lineup'?laLineupView(s) : pane==='dvp'?laDvpView(s)
              : pane==='oline'?laOlineView(s)

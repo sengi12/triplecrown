@@ -1472,6 +1472,7 @@ function renderLeagueAnalyzer(){
   // laVorMap/laProjMap are memoized on _laDerivedSig(): projection edits bump the build
   // epoch and rebuild them; plain tab/chip re-renders reuse the maps.
   if(laIsRedraft()) laEnsureKdef();   // heal pre-kdef snapshots (see laEnsureKdef)
+  laSeasonFirst();
   const back=`<button class="btn btn-ghost" onclick="leaveLeagueAnalyzer()">← Projections</button>`;
   if(laState.step!=='view' || !leagueSnapshot){
     host.innerHTML=`
@@ -1546,9 +1547,12 @@ function renderLeagueAnalyzer(){
         // in-season tools live INSIDE the Season tab as panes, not as tabs of their own.
         const started = (typeof hasSeasonStarted==='function' && hasSeasonStarted());
         const onTab = (typeof laActivePane==='function' && laActivePane()) ? 'season' : laState.laTab;
-        const tabs=[['myteam','Team','user'],['rosters','Rosters','clipboard'],['compare','Compare','scale'],
-                    ['best','Waivers','search'],['trade','Trades','swap']];
-        if(started){ tabs.push(['season','Season','football']); tabs.push(['hub','Multi-League','calendar']); }
+        // In season the Season tab leads and is where the analyzer opens (laSeasonFirst):
+        // this week's matchup is the reason you came. Out of season it does not exist.
+        const tabs=(started?[['season','Season','football']]:[]).concat(
+                   [['myteam','Team','user'],['rosters','Rosters','clipboard'],['compare','Compare','scale'],
+                    ['best','Waivers','search'],['trade','Trades','swap']]);
+        if(started) tabs.push(['hub','Multi-League','calendar']);
         return tabs.map(([k,l,ic])=>`<button class="phase-tab icon-tab ${onTab===k?'active':''}" onclick="laSetTab('${k}')" title="${l}">${TC_ICON(ic)}<span class="tab-lbl">${l}</span></button>`).join('');
       })()}
     </div>
@@ -2598,7 +2602,16 @@ function laTradeView(s){
 // Switch analyzer tabs. Also scrolls back to the tab bar: these views differ wildly in
 // length (a 12-team Rosters grid vs. a short summary), so switching while scrolled down
 // otherwise drops you into the middle of the new view with no context.
+// In season the analyzer OPENS on the Season tab: the untouched default (Team) becomes Season
+// the first time a league is on screen. Any tab the user picks — or a link that asks for a
+// roster — is a choice, and is left alone from then on.
+function laSeasonFirst(){
+  if(laState.tabChosen || laState.step!=='view' || !leagueSnapshot) return;
+  laState.tabChosen=true;
+  if(laState.laTab==='myteam' && typeof hasSeasonStarted==='function' && hasSeasonStarted()) laState.laTab='season';
+}
 function laSetTab(k){
+  laState.tabChosen=true;
   laState.laTab=k;
   renderLeagueAnalyzer();
   const t=document.querySelector('.phase-tabs');
@@ -2607,6 +2620,7 @@ function laSetTab(k){
 // Switch the Team view to any roster ('' → back to my own) and land on that tab.
 function laViewTeam(rosterId){
   laState.viewTeam = (rosterId===''||rosterId==null) ? null : +rosterId;
+  laState.tabChosen=true;
   laState.laTab='myteam';
   renderLeagueAnalyzer();
   const c=document.getElementById('content'); if(c) c.scrollTop=0;
