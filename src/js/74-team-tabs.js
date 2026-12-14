@@ -382,7 +382,7 @@ function _advNum(v, dp){
 function olSeasonHi(season){
   const live = typeof tcIsLiveSeason==='function' && tcIsLiveSeason(String(season));
   if(!live) return 18;
-  return Math.max(0, (typeof completedWeeks==='function') ? completedWeeks() : 0);
+  return Math.max(0, (typeof tcPlayedWeeks==='function') ? tcPlayedWeeks() : ((typeof completedWeeks==='function') ? completedWeeks() : 0));
 }
 function olSeasonTables(season){
   season=String(season);
@@ -861,7 +861,7 @@ function _advLiveOlScore(agg, team, which){
 // uses (ol_weekly, season to date), not the offseason depth-chart projection.
 function _advCurrentOlBadge(team, which){
   const season=String(advTeamSeason());
-  const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+  const wk=olSeasonHi(season);
   if(!wk || typeof _advComputeOlRangeTables!=='function') return '';
   const agg=_advComputeOlRangeTables(season, 1, wk);
   if(!agg) return '';
@@ -1124,7 +1124,7 @@ function advTrendFor(team, tableKey, col, excludeYear){
   }
   if(excludeYear!=null && typeof _advComputeGeneralRangeTables==='function'
      && typeof completedWeeks==='function' && completedWeeks()>0){
-    const live=String(excludeYear), agg=_advComputeGeneralRangeTables(live,1,completedWeeks());
+    const live=String(excludeYear), agg=_advComputeGeneralRangeTables(live,1,olSeasonHi(live));
     const tbl=agg&&agg[tableKey], row=tbl&&tbl.teams&&tbl.teams[team];
     const liveCol=(tbl&&tbl.columns||[]).includes(col) ? col
       : (tableKey==='defense'

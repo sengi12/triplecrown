@@ -961,19 +961,79 @@ function tcSeasonMaxWeek(season){ return 18; }
 // Thursday-night team's week 2 is in on Friday morning while the week is still being played.
 function tcSeasonPlayedWeek(season, team){
   if(!(typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season))) return 18;
+  return Math.max(1, _tcLivePlayedWeek(team));
+}
+// 0 before a team's first kickoff of the season (the slider above still shows week 1).
+function _tcLivePlayedWeek(team){
   const done=completedWeeks();
-  const cur=(TC_SEASON.phase==='regular') ? Number(TC_SEASON.week||0) : 0;
+  const cur=(TC_SEASON.phase==='regular' && !TC_SEASON.frozen) ? Number(TC_SEASON.week||0) : 0;
   let played=done;
-  if(cur>done && typeof tcBoardWeek==='function' && typeof tcWeekBoard==='function'){
+  if(cur>done){
+    const code=team ? String(team).toUpperCase() : null;
+    let b=null;
     try{
-      if(tcBoardWeek()===cur){
-        const b=tcWeekBoard()||{};
-        const on=(g)=>!!g && (g.state==='in' || g.state==='post');
-        if(team ? on(b[String(team).toUpperCase()]) : Object.keys(b).some(c=>on(b[c]))) played=cur;
-      }
-    }catch(e){}
+      if(typeof tcBoardWeek==='function' && typeof tcWeekBoard==='function' && tcBoardWeek()===cur) b=tcWeekBoard()||null;
+    }catch(e){ b=null; }
+    const on=(g)=>!!g && (g.state==='in' || g.state==='post');
+    if(b && Object.keys(b).length){
+      // the live board knows: it is the truth for every team it lists
+      if(code ? (b[code] ? on(b[code]) : tcTeamKickedOff(code, cur)) : Object.keys(b).some(c=>on(b[c]))) played=cur;
+    } else if(tcTeamKickedOff(code, cur)) played=cur;
   }
-  return Math.max(1, played);
+  return played;
+}
+// The live season's played week for a team (any team when none is given) — what a "thru wk"
+// label and a season-to-date table should run through.
+function tcPlayedWeeks(team){
+  if(typeof TC_SEASON==='undefined') return 0;
+  if(typeof hasSeasonStarted!=='function' || !hasSeasonStarted()) return 0;
+  if(TC_SEASON.phase!=='regular') return completedWeeks();
+  return _tcLivePlayedWeek(team);
+}
+// ── Has a team's game kicked off — without the live board ────────────────────
+// ESPN's scoreboard is the best answer, but it does not always load (a VPN, a phone on a
+// network ESPN turns away). Two sources the app already holds answer the same question:
+// Sleeper's stats for the week in progress (a team with a player who has played is in) and
+// the schedule's kickoff time from the in-season sidecar (date + Eastern time, in the past).
+// Without them a Sunday game stayed "not played" until Sleeper rolled the week on Tuesday.
+function tcEtKickoffMs(date, time){
+  const d=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date||'')); if(!d) return null;
+  const t=/^(\d{1,2}):(\d{2})\s*([AP])M$/i.exec(String(time||'').trim());
+  let h=13, mi=0;                                   // no time listed: the early-afternoon slot
+  if(t){ h=Number(t[1])%12 + (/p/i.test(t[3])?12:0); mi=Number(t[2]); }
+  // Eastern is UTC-5 or UTC-4: take the offset whose wall clock reads back the hour asked for.
+  for(const off of [5,4]){
+    const ms=Date.UTC(Number(d[1]), Number(d[2])-1, Number(d[3]), h+off, mi);
+    try{
+      const hh=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York', hour:'numeric', hour12:false}).format(new Date(ms)))%24;
+      if(hh===h) return ms;
+    }catch(e){ return ms; }
+  }
+  return Date.UTC(Number(d[1]), Number(d[2])-1, Number(d[3]), h+5, mi);
+}
+var _tcWeekTeams = { rows:null, set:null };
+function tcSleeperWeekTeams(week){
+  try{
+    if(typeof _weekStatsMem==='undefined' || typeof TC_SEASON==='undefined') return null;
+    const rows=_weekStatsMem[`${TC_SEASON.year}|${week}|`];
+    if(!Array.isArray(rows) || !rows.length) return null;
+    if(_tcWeekTeams.rows===rows) return _tcWeekTeams.set;
+    const set=new Set();
+    rows.forEach(r=>{ const st=r&&r.stats; if(r && r.team && st && ((st.gp||0)>0 || (st.off_snp||0)>0 || (st.def_snp||0)>0)) set.add(String(r.team).toUpperCase()); });
+    _tcWeekTeams={ rows, set };
+    return set;
+  }catch(e){ return null; }
+}
+function tcTeamKickedOff(team, week, now){
+  const wk=Number(week), code=team ? String(team).toUpperCase() : null;
+  const teams=tcSleeperWeekTeams(wk);
+  if(teams && (code ? teams.has(code) : teams.size>0)) return true;
+  const meta=(typeof TC_INSEASON!=='undefined' && TC_INSEASON && TC_INSEASON.schedule_meta
+    && String(TC_INSEASON.season)===String(TC_SEASON.year)) ? TC_INSEASON.schedule_meta : null;
+  if(!meta) return false;
+  const t=(now!=null) ? Number(now) : Date.now();
+  const kicked=(c)=>{ const g=meta[c] && meta[c][wk]; if(!g) return false; const ms=tcEtKickoffMs(g[4], g[3]); return ms!=null && t>=ms; };
+  return code ? kicked(code) : Object.keys(meta).some(kicked);
 }
 // A small banner chip so a frozen build is never mistaken for the live app.
 function renderTimeMachineBadge(){

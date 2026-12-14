@@ -246,7 +246,7 @@ function renderSharpLeague(){
   // swap it for the same windowed recompute (ol_weekly) the O-Line trends board ranks.
   const liveOlSeason = isProjTable && (typeof tcIsLiveSeason==='function') && tcIsLiveSeason(baseSeason)
     && (typeof completedWeeks==='function') && completedWeeks()>0;
-  const liveWk = liveOlSeason ? completedWeeks() : 0;
+  const liveWk = liveOlSeason ? ((typeof olSeasonHi==='function') ? olSeasonHi(baseSeason) : completedWeeks()) : 0;
   const liveAgg = (liveOlSeason && typeof _advComputeOlRangeTables==='function') ? _advComputeOlRangeTables(baseSeason, 1, liveWk) : null;
   const projCol = liveOlSeason ? baseSeason : `Proj ${projSeason}`;
   const overallLabel = `Overall (${baseSeason})`;

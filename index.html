@@ -8113,19 +8113,79 @@ function tcSeasonMaxWeek(season){ return 18; }
 // Thursday-night team's week 2 is in on Friday morning while the week is still being played.
 function tcSeasonPlayedWeek(season, team){
   if(!(typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season))) return 18;
+  return Math.max(1, _tcLivePlayedWeek(team));
+}
+// 0 before a team's first kickoff of the season (the slider above still shows week 1).
+function _tcLivePlayedWeek(team){
   const done=completedWeeks();
-  const cur=(TC_SEASON.phase==='regular') ? Number(TC_SEASON.week||0) : 0;
+  const cur=(TC_SEASON.phase==='regular' && !TC_SEASON.frozen) ? Number(TC_SEASON.week||0) : 0;
   let played=done;
-  if(cur>done && typeof tcBoardWeek==='function' && typeof tcWeekBoard==='function'){
+  if(cur>done){
+    const code=team ? String(team).toUpperCase() : null;
+    let b=null;
     try{
-      if(tcBoardWeek()===cur){
-        const b=tcWeekBoard()||{};
-        const on=(g)=>!!g && (g.state==='in' || g.state==='post');
-        if(team ? on(b[String(team).toUpperCase()]) : Object.keys(b).some(c=>on(b[c]))) played=cur;
-      }
-    }catch(e){}
+      if(typeof tcBoardWeek==='function' && typeof tcWeekBoard==='function' && tcBoardWeek()===cur) b=tcWeekBoard()||null;
+    }catch(e){ b=null; }
+    const on=(g)=>!!g && (g.state==='in' || g.state==='post');
+    if(b && Object.keys(b).length){
+      // the live board knows: it is the truth for every team it lists
+      if(code ? (b[code] ? on(b[code]) : tcTeamKickedOff(code, cur)) : Object.keys(b).some(c=>on(b[c]))) played=cur;
+    } else if(tcTeamKickedOff(code, cur)) played=cur;
   }
-  return Math.max(1, played);
+  return played;
+}
+// The live season's played week for a team (any team when none is given) — what a "thru wk"
+// label and a season-to-date table should run through.
+function tcPlayedWeeks(team){
+  if(typeof TC_SEASON==='undefined') return 0;
+  if(typeof hasSeasonStarted!=='function' || !hasSeasonStarted()) return 0;
+  if(TC_SEASON.phase!=='regular') return completedWeeks();
+  return _tcLivePlayedWeek(team);
+}
+// ── Has a team's game kicked off — without the live board ────────────────────
+// ESPN's scoreboard is the best answer, but it does not always load (a VPN, a phone on a
+// network ESPN turns away). Two sources the app already holds answer the same question:
+// Sleeper's stats for the week in progress (a team with a player who has played is in) and
+// the schedule's kickoff time from the in-season sidecar (date + Eastern time, in the past).
+// Without them a Sunday game stayed "not played" until Sleeper rolled the week on Tuesday.
+function tcEtKickoffMs(date, time){
+  const d=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date||'')); if(!d) return null;
+  const t=/^(\d{1,2}):(\d{2})\s*([AP])M$/i.exec(String(time||'').trim());
+  let h=13, mi=0;                                   // no time listed: the early-afternoon slot
+  if(t){ h=Number(t[1])%12 + (/p/i.test(t[3])?12:0); mi=Number(t[2]); }
+  // Eastern is UTC-5 or UTC-4: take the offset whose wall clock reads back the hour asked for.
+  for(const off of [5,4]){
+    const ms=Date.UTC(Number(d[1]), Number(d[2])-1, Number(d[3]), h+off, mi);
+    try{
+      const hh=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York', hour:'numeric', hour12:false}).format(new Date(ms)))%24;
+      if(hh===h) return ms;
+    }catch(e){ return ms; }
+  }
+  return Date.UTC(Number(d[1]), Number(d[2])-1, Number(d[3]), h+5, mi);
+}
+var _tcWeekTeams = { rows:null, set:null };
+function tcSleeperWeekTeams(week){
+  try{
+    if(typeof _weekStatsMem==='undefined' || typeof TC_SEASON==='undefined') return null;
+    const rows=_weekStatsMem[`${TC_SEASON.year}|${week}|`];
+    if(!Array.isArray(rows) || !rows.length) return null;
+    if(_tcWeekTeams.rows===rows) return _tcWeekTeams.set;
+    const set=new Set();
+    rows.forEach(r=>{ const st=r&&r.stats; if(r && r.team && st && ((st.gp||0)>0 || (st.off_snp||0)>0 || (st.def_snp||0)>0)) set.add(String(r.team).toUpperCase()); });
+    _tcWeekTeams={ rows, set };
+    return set;
+  }catch(e){ return null; }
+}
+function tcTeamKickedOff(team, week, now){
+  const wk=Number(week), code=team ? String(team).toUpperCase() : null;
+  const teams=tcSleeperWeekTeams(wk);
+  if(teams && (code ? teams.has(code) : teams.size>0)) return true;
+  const meta=(typeof TC_INSEASON!=='undefined' && TC_INSEASON && TC_INSEASON.schedule_meta
+    && String(TC_INSEASON.season)===String(TC_SEASON.year)) ? TC_INSEASON.schedule_meta : null;
+  if(!meta) return false;
+  const t=(now!=null) ? Number(now) : Date.now();
+  const kicked=(c)=>{ const g=meta[c] && meta[c][wk]; if(!g) return false; const ms=tcEtKickoffMs(g[4], g[3]); return ms!=null && t>=ms; };
+  return code ? kicked(code) : Object.keys(meta).some(kicked);
 }
 // A small banner chip so a frozen build is never mistaken for the live app.
 function renderTimeMachineBadge(){
@@ -9577,6 +9637,7 @@ const _INSEASON_NV_SECTIONS = ['team','players','routes','qb_passing','qb_charti
   'head_coaches'];
 function _adoptInseason(payload){
   if(!payload || !payload.season) return false;
+  let _wasPlayed=0; try{ _wasPlayed=(typeof tcPlayedWeeks==='function') ? tcPlayedWeeks() : 0; }catch(e){}
   TC_INSEASON = payload;
   if(payload.adv_weekly) mergeNflverseSection('adv_weekly', payload.adv_weekly);
   if(payload.nflverse && typeof payload.nflverse==='object'){
@@ -9590,13 +9651,23 @@ function _adoptInseason(payload){
   // A live season arriving after the card / Advanced tab rendered: repaint so it shows up.
   try{ if(typeof currentPhase!=='undefined' && currentPhase==='Advanced' && typeof renderContent==='function') renderContent(); }catch(e){}
   if(typeof currentPhase!=='undefined' && currentPhase==='League' && typeof _laInsRerender==='function'){ try{ _laInsRerender(); }catch(e){} }
+  // The sidecar's kickoff times can show a game of the week in progress as played when the
+  // live board could not be read: the sliders and "thru wk" labels drawn before it move up.
+  try{
+    if(typeof tcPlayedWeeks==='function' && tcPlayedWeeks()!==_wasPlayed && typeof currentPhase!=='undefined'
+       && currentPhase!=='Advanced' && currentPhase!=='League'){
+      if(typeof renderSeasonTabs==='function') renderSeasonTabs();
+      if(currentPhase==='Rankings'){ if(typeof renderRankings==='function') renderRankings(); }
+      else if(typeof currentTeam!=='undefined' && currentTeam && typeof renderContent==='function') renderContent();
+    }
+  }catch(e){}
   return true;
 }
 // Label for a season button / caption: the season in progress reads "2026 · wk 9".
 function tcSeasonLabel(s){
   const yr = (typeof TC_SEASON!=='undefined') ? String(TC_SEASON.year) : '';
   if(String(s)===yr && typeof hasSeasonStarted==='function' && hasSeasonStarted()){
-    const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+    const wk=(typeof tcPlayedWeeks==='function')?tcPlayedWeeks():((typeof completedWeeks==='function')?completedWeeks():0);
     return wk>0 ? `${s} · wk ${wk}` : `${s} · live`;
   }
   return String(s);
@@ -19062,7 +19133,9 @@ function pcardUpcomingWeeks(team, lastWk){
   if(!sch && !alt) return [];
   const wkNow=(typeof TC_SEASON!=='undefined'&&TC_SEASON.phase==='regular')?Number(TC_SEASON.week)||0:0;
   const out=[];
-  for(let w=Math.max(Number(lastWk)||0, wkNow-1)+1; w<=18; w++){
+  // a game already kicked off is not "upcoming", whether or not its row has reached the log
+  const playedWk=(typeof tcPlayedWeeks==='function') ? tcPlayedWeeks(tm) : 0;
+  for(let w=Math.max(Number(lastWk)||0, wkNow-1, playedWk)+1; w<=18; w++){
     if(sch){
       const opp=sch[String(w)]||null;
       const meta=(opp&&ins.schedule_meta&&ins.schedule_meta[tm]&&ins.schedule_meta[tm][String(w)])||null;
@@ -19251,7 +19324,7 @@ function renderPcardSeason(season, rows, pos){
       <td class="pcard-opp">${tot._games}g</td>${tcells}</tr>`;
   }
   // Season in progress: say so, and show how the line tracks the user's frozen projection.
-  const liveTag = live ? ` <span class="pcard-live-tag" title="Season in progress — through the completed weeks">thru wk ${completedWeeks()}</span>` : '';
+  const liveTag = live ? ` <span class="pcard-live-tag" title="Season in progress — through this team's last game">thru wk ${(typeof tcPlayedWeeks==='function')?tcPlayedWeeks(notePlayer && notePlayer.team):completedWeeks()}</span>` : '';
   let paceLine='';
   if(live && typeof paceStatChipsHTML==='function' && typeof pcardState!=='undefined' && pcardState){
     const p=(typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pcardState.pid])||{};
@@ -20989,7 +21062,7 @@ function _qbPassingSVG(chart, playerName, season, metric, notePlayer){
   const parts=[];
   parts.push(`<svg viewBox="0 0 ${W} ${H}" class="qpc-svg" role="img" aria-label="QB passing chart">`);
   parts.push(`<rect width="${W}" height="${H}" fill="#101214"/>`);
-  parts.push(`<text x="24" y="28" fill="#fff" font-size="20" font-weight="800">${playerName.toUpperCase()} <tspan fill="#9aa0a6" font-size="13" font-weight="600">/ ${(typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(season))?season+' THRU WEEK '+completedWeeks():season+' REGULAR SEASON'}</tspan></text>`);
+  parts.push(`<text x="24" y="28" fill="#fff" font-size="20" font-weight="800">${playerName.toUpperCase()} <tspan fill="#9aa0a6" font-size="13" font-weight="600">/ ${(typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(season))?season+' THRU WEEK '+((typeof tcPlayedWeeks==='function')?tcPlayedWeeks():completedWeeks()):season+' REGULAR SEASON'}</tspan></text>`);
   parts.push(`<text x="24" y="48" fill="#9aa0a6" font-size="12">${MET.label} by throw zone (nflverse)</text>`);
 
   for(let r=0;r<4;r++){
@@ -21815,7 +21888,7 @@ function _rbFanSVG(chart, playerName, season, metric, notePlayer){
   const parts=[];
   parts.push(`<svg viewBox="0 0 ${W} ${H}" class="rbf-svg" role="img" aria-label="RB rushing fan chart">`);
   parts.push(`<rect width="${W}" height="${H}" fill="#101214"/>`);
-  parts.push(`<text x="30" y="${G.titleY}" fill="#fff" font-size="${G.titleSize}" font-weight="800">${String(playerName||'RB').toUpperCase()} RUSHING FAN <tspan fill="#9aa0a6" font-size="${G.subtitleSize}" font-weight="600">/ ${chart.is_projection?_rbProjYear()+' PROJECTION':((typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(season))?season+' THRU WEEK '+completedWeeks():season+' REGULAR SEASON')}</tspan></text>`);
+  parts.push(`<text x="30" y="${G.titleY}" fill="#fff" font-size="${G.titleSize}" font-weight="800">${String(playerName||'RB').toUpperCase()} RUSHING FAN <tspan fill="#9aa0a6" font-size="${G.subtitleSize}" font-weight="600">/ ${chart.is_projection?_rbProjYear()+' PROJECTION':((typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(season))?season+' THRU WEEK '+((typeof tcPlayedWeeks==='function')?tcPlayedWeeks():completedWeeks()):season+' REGULAR SEASON')}</tspan></text>`);
   parts.push(`<text x="30" y="${G.subcopyY}" fill="#9aa0a6" font-size="${G.subcopySize}">SR = rush success rate (arrow width) · arrow color = ${chart.is_projection?'projected lane YPC vs league lane average':'lane YPC vs league lane average'}</text>`);
 
   const MET = RB_LANE_METRICS[metric] || RB_LANE_METRICS.eff;
@@ -28798,7 +28871,7 @@ function _advNum(v, dp){
 function olSeasonHi(season){
   const live = typeof tcIsLiveSeason==='function' && tcIsLiveSeason(String(season));
   if(!live) return 18;
-  return Math.max(0, (typeof completedWeeks==='function') ? completedWeeks() : 0);
+  return Math.max(0, (typeof tcPlayedWeeks==='function') ? tcPlayedWeeks() : ((typeof completedWeeks==='function') ? completedWeeks() : 0));
 }
 function olSeasonTables(season){
   season=String(season);
@@ -29277,7 +29350,7 @@ function _advLiveOlScore(agg, team, which){
 // uses (ol_weekly, season to date), not the offseason depth-chart projection.
 function _advCurrentOlBadge(team, which){
   const season=String(advTeamSeason());
-  const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+  const wk=olSeasonHi(season);
   if(!wk || typeof _advComputeOlRangeTables!=='function') return '';
   const agg=_advComputeOlRangeTables(season, 1, wk);
   if(!agg) return '';
@@ -29540,7 +29613,7 @@ function advTrendFor(team, tableKey, col, excludeYear){
   }
   if(excludeYear!=null && typeof _advComputeGeneralRangeTables==='function'
      && typeof completedWeeks==='function' && completedWeeks()>0){
-    const live=String(excludeYear), agg=_advComputeGeneralRangeTables(live,1,completedWeeks());
+    const live=String(excludeYear), agg=_advComputeGeneralRangeTables(live,1,olSeasonHi(live));
     const tbl=agg&&agg[tableKey], row=tbl&&tbl.teams&&tbl.teams[team];
     const liveCol=(tbl&&tbl.columns||[]).includes(col) ? col
       : (tableKey==='defense'
@@ -29968,7 +30041,7 @@ function renderSharpLeague(){
   // swap it for the same windowed recompute (ol_weekly) the O-Line trends board ranks.
   const liveOlSeason = isProjTable && (typeof tcIsLiveSeason==='function') && tcIsLiveSeason(baseSeason)
     && (typeof completedWeeks==='function') && completedWeeks()>0;
-  const liveWk = liveOlSeason ? completedWeeks() : 0;
+  const liveWk = liveOlSeason ? ((typeof olSeasonHi==='function') ? olSeasonHi(baseSeason) : completedWeeks()) : 0;
   const liveAgg = (liveOlSeason && typeof _advComputeOlRangeTables==='function') ? _advComputeOlRangeTables(baseSeason, 1, liveWk) : null;
   const projCol = liveOlSeason ? baseSeason : `Proj ${projSeason}`;
   const overallLabel = `Overall (${baseSeason})`;
@@ -48951,7 +49024,8 @@ function laDvpView(s){
     return (t.teams[b][col].fppg-t.teams[a][col].fppg)*(pos1?1:sort.dir);   // easiest matchups first
   });
   const n=t.ranked||t.codes.length;
-  const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+  const heldWks=_laDvpHeld();
+  const wk=heldWks.length ? heldWks[heldWks.length-1] : ((typeof completedWeeks==='function')?completedWeeks():0);
   const sample=winWeeks ? winWeeks.length : wk;
   const small = sample>0 && sample<=4
     ? `<div class="discrepancy-note">${TC_ICON("warning")} ${sample} game${sample===1?'':'s'} is a small sample — ${winWeeks?'one big day moves these ranks a long way.':'these ranks move a lot early in the season.'}</div>` : '';
@@ -49868,7 +49942,7 @@ function laSetOlWin(n){ laState.olWin=Math.max(1, Math.min(8, Number(n)||3)); la
 function _laOlForm(win){
   if(typeof _advComputeOlRangeTables!=='function' || typeof _rbRunScoreAndRankFromTable!=='function') return null;
   const season=String(TC_SEASON.year);
-  const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+  const wk=(typeof tcPlayedWeeks==='function')?tcPlayedWeeks():((typeof completedWeeks==='function')?completedWeeks():0);
   if(!wk) return null;
   const all=_advComputeOlRangeTables(season, 1, wk);
   if(!all || !all.runTbl || !all.passTbl) return null;
@@ -49899,7 +49973,7 @@ function _laTwoCols(title,sub,upLbl,upRows,dnLbl,dnRows){
 }
 // ── The O-Line pane: every line's run blocking and pass protection, a stretch vs the season ──
 function laOlineView(s){
-  const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+  const wk=(typeof tcPlayedWeeks==='function')?tcPlayedWeeks():((typeof completedWeeks==='function')?completedWeeks():0);
   const boards=_laOlFormBoards(wk);
   if(!boards){
     // The boards recompute from the nflverse `ol_weekly` sidecar (74-team-tabs), the same

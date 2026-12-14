@@ -967,7 +967,8 @@ function laDvpView(s){
     return (t.teams[b][col].fppg-t.teams[a][col].fppg)*(pos1?1:sort.dir);   // easiest matchups first
   });
   const n=t.ranked||t.codes.length;
-  const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+  const heldWks=_laDvpHeld();
+  const wk=heldWks.length ? heldWks[heldWks.length-1] : ((typeof completedWeeks==='function')?completedWeeks():0);
   const sample=winWeeks ? winWeeks.length : wk;
   const small = sample>0 && sample<=4
     ? `<div class="discrepancy-note">${TC_ICON("warning")} ${sample} game${sample===1?'':'s'} is a small sample — ${winWeeks?'one big day moves these ranks a long way.':'these ranks move a lot early in the season.'}</div>` : '';
@@ -1884,7 +1885,7 @@ function laSetOlWin(n){ laState.olWin=Math.max(1, Math.min(8, Number(n)||3)); la
 function _laOlForm(win){
   if(typeof _advComputeOlRangeTables!=='function' || typeof _rbRunScoreAndRankFromTable!=='function') return null;
   const season=String(TC_SEASON.year);
-  const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+  const wk=(typeof tcPlayedWeeks==='function')?tcPlayedWeeks():((typeof completedWeeks==='function')?completedWeeks():0);
   if(!wk) return null;
   const all=_advComputeOlRangeTables(season, 1, wk);
   if(!all || !all.runTbl || !all.passTbl) return null;
@@ -1915,7 +1916,7 @@ function _laTwoCols(title,sub,upLbl,upRows,dnLbl,dnRows){
 }
 // ── The O-Line pane: every line's run blocking and pass protection, a stretch vs the season ──
 function laOlineView(s){
-  const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+  const wk=(typeof tcPlayedWeeks==='function')?tcPlayedWeeks():((typeof completedWeeks==='function')?completedWeeks():0);
   const boards=_laOlFormBoards(wk);
   if(!boards){
     // The boards recompute from the nflverse `ol_weekly` sidecar (74-team-tabs), the same

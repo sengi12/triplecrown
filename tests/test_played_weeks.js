@@ -14,7 +14,9 @@ const app=new Function(code+`
   hasSeasonStarted=()=>true; TC_SEASON.year=2026; TC_SEASON.phase='regular'; TC_SEASON.week=2; activeSeason='2026';
   const board=(teams)=>{ _tcBoard={season:'2026',week:2,at:Date.now(),teams,busy:false,live:Object.values(teams).some(t=>t.state==='in')}; };
   let _applied=null;
-  return { board, played:tcSeasonPlayedWeek, max:tcSeasonMaxWeek, numRail:renderWeekNumberRail, setWeek:(w)=>{ TC_SEASON.week=w; _tcBoard.week=w; },
+  return { kicked:tcTeamKickedOff, et:tcEtKickoffMs, playedWeeks:tcPlayedWeeks, setIns:(x)=>{ TC_INSEASON=x; }, setRows:(wk,rows)=>{ if(rows) _weekStatsMem['2026|'+wk+'|']=rows; else delete _weekStatsMem['2026|'+wk+'|']; },
+    noBoard:()=>{ _tcBoard={season:'2026',week:TC_SEASON.week,at:Date.now(),teams:{},busy:false,live:false}; }, upcoming:pcardUpcomingWeeks, label:tcSeasonLabel, freeze:(v)=>{ TC_SEASON.frozen=v; },
+    board, played:tcSeasonPlayedWeek, max:tcSeasonMaxWeek, numRail:renderWeekNumberRail, setWeek:(w)=>{ TC_SEASON.week=w; _tcBoard.week=w; },
     parse:_parseWeeklySchedule, rail:(team,cls)=>renderWeekOpponentRail(team,'2026',cls), setSched:(m)=>{ _weeklyOppBySeason['2026']=m; }, setProj:(t,st)=>{ userProj[t]=st; }, picks:weekPicks, chips:(t)=>weekPickChipsHTML(t,'2026'), sumR:sumWeeklyRange, sumQ:sumWeeklyRangeQB,
     oppRail:(team)=>{ _weeklyOppBySeason['2026']={[team]:{1:{opp:'GB',home:true},2:{opp:'CHI',home:false},3:{opp:'BAL',home:true}}}; return renderWeekOpponentRail(team,'2026'); },
     advCard:(team)=>{ _advWeeklySeedReady=true; _advSeasonCanRange=()=>true; _advEnsureWeeklyLoaded=()=>{}; advTeamSeason=()=>'2026'; return renderAdvWeekRange(team,{showOppRail:false}); },
@@ -36,6 +38,31 @@ app.board({DET:{state:'pre',opp:'BUF'}, BUF:{state:'pre',opp:'DET'}});
 chk(app.played('2026','DET')===1 && app.played('2026')===1, 'before the first kickoff of the week: the completed weeks');
 app.board({DET:{state:'in',opp:'BUF'}, BUF:{state:'in',opp:'DET'}});
 chk(app.played('2026','DET')===2, 'kicked off and in progress counts as played (the stats move play by play)');
+
+console.log('=== the live board cannot be read (a VPN, a blocked network): the app still knows who has played ===');
+app.noBoard();
+chk(app.played('2026','DET')===1 && app.played('2026')===1, 'no board and nothing else to go on: the completed weeks');
+chk(app.et('2026-12-13','1:00 PM')===Date.UTC(2026,11,13,18,0) && app.et('2026-09-13','8:15 PM')===Date.UTC(2026,8,14,0,15) && app.et('2026-12-13','')===Date.UTC(2026,11,13,18,0) && app.et('soon','1:00 PM')===null,
+    'a kickoff is its date and Eastern time: 1 PM is 18:00 UTC in December, 8:15 PM is 00:15 UTC the next day in September; no time listed reads as the early slot');
+const now=Date.now(), day=86400000;
+const ymd=(ms)=>new Date(ms).toISOString().slice(0,10);
+app.setIns({season:2026, weeks:[1,2], schedule:{DET:{2:'BUF',3:'GB'}, MIA:{2:'NE',3:'NYJ'}},
+  schedule_meta:{DET:{2:['BUF',1,'Thu','8:15 PM',ymd(now-2*day)]}, BUF:{2:['DET',0,'Thu','8:15 PM',ymd(now-2*day)]}, MIA:{2:['NE',1,'Mon','8:15 PM',ymd(now+2*day)]}, NE:{2:['MIA',0,'Mon','8:15 PM',ymd(now+2*day)]}}});
+chk(app.kicked('DET',2)===true && app.kicked('MIA',2)===false && app.kicked(null,2)===true && app.kicked('DAL',2)===false, 'the schedule says the Lions kicked off two days ago and the Dolphins play in two; a team with no game that week has not');
+chk(app.played('2026','DET')===2 && app.played('2026','BUF')===2 && app.played('2026','MIA')===1 && app.played('2026')===2, 'so with no board the Lions and Bills are through week 2, the Dolphins through week 1, the league through week 2');
+chk(app.playedWeeks('DET')===2 && app.playedWeeks('MIA')===1 && app.playedWeeks()===2 && app.label('2026')==='2026 · wk 2', 'the "thru wk" labels and the season button follow');
+chk(app.upcoming('DET',1).map(u=>u.wk)[0]===3 && app.upcoming('MIA',1).map(u=>u.wk)[0]===2, 'a card\'s upcoming games start after the game already played: week 3 for the Lions, week 2 still for the Dolphins');
+app.board({DET:{state:'pre',opp:'BUF'}, BUF:{state:'pre',opp:'DET'}, MIA:{state:'pre',opp:'NE'}, NE:{state:'pre',opp:'MIA'}});
+chk(app.played('2026','DET')===1, 'a board that DID load wins: a postponed game is not played because its listed time passed');
+app.noBoard(); app.setIns({season:2025, schedule_meta:{DET:{2:['BUF',1,'Thu','8:15 PM',ymd(now-2*day)]}}});
+chk(app.played('2026','DET')===1, 'another season\'s sidecar says nothing about this one');
+app.setIns(null);
+app.setRows(2, [{player_id:'1', team:'MIA', stats:{gp:1, off_snp:40}}, {player_id:'2', team:'NE', stats:{}}, {player_id:'3', team:'GB', stats:{gp:0}}]);
+chk(app.played('2026','MIA')===2 && app.played('2026','NE')===1 && app.played('2026','GB')===1 && app.played('2026')===2, 'Sleeper\'s stats for the week in progress answer too: a team with a player who has played is in, one with an empty row is not');
+app.freeze(true);
+chk(app.played('2026','MIA')===1, 'a frozen time machine never looks past its completed weeks');
+app.freeze(false); app.setRows(2, null);
+chk(app.played('2026','MIA')===1, 'and with the rows gone it is back to the completed weeks');
 
 console.log('=== the rails and the slider show the whole season, the unplayed part dimmed ===');
 app.board({DET:{state:'post',opp:'BUF'}, BUF:{state:'post',opp:'DET'}, MIA:{state:'pre',opp:'NE'}});

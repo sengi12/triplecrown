@@ -990,7 +990,9 @@ function pcardUpcomingWeeks(team, lastWk){
   if(!sch && !alt) return [];
   const wkNow=(typeof TC_SEASON!=='undefined'&&TC_SEASON.phase==='regular')?Number(TC_SEASON.week)||0:0;
   const out=[];
-  for(let w=Math.max(Number(lastWk)||0, wkNow-1)+1; w<=18; w++){
+  // a game already kicked off is not "upcoming", whether or not its row has reached the log
+  const playedWk=(typeof tcPlayedWeeks==='function') ? tcPlayedWeeks(tm) : 0;
+  for(let w=Math.max(Number(lastWk)||0, wkNow-1, playedWk)+1; w<=18; w++){
     if(sch){
       const opp=sch[String(w)]||null;
       const meta=(opp&&ins.schedule_meta&&ins.schedule_meta[tm]&&ins.schedule_meta[tm][String(w)])||null;
@@ -1179,7 +1181,7 @@ function renderPcardSeason(season, rows, pos){
       <td class="pcard-opp">${tot._games}g</td>${tcells}</tr>`;
   }
   // Season in progress: say so, and show how the line tracks the user's frozen projection.
-  const liveTag = live ? ` <span class="pcard-live-tag" title="Season in progress — through the completed weeks">thru wk ${completedWeeks()}</span>` : '';
+  const liveTag = live ? ` <span class="pcard-live-tag" title="Season in progress — through this team's last game">thru wk ${(typeof tcPlayedWeeks==='function')?tcPlayedWeeks(notePlayer && notePlayer.team):completedWeeks()}</span>` : '';
   let paceLine='';
   if(live && typeof paceStatChipsHTML==='function' && typeof pcardState!=='undefined' && pcardState){
     const p=(typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pcardState.pid])||{};

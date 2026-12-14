@@ -420,6 +420,7 @@ const _INSEASON_NV_SECTIONS = ['team','players','routes','qb_passing','qb_charti
   'head_coaches'];
 function _adoptInseason(payload){
   if(!payload || !payload.season) return false;
+  let _wasPlayed=0; try{ _wasPlayed=(typeof tcPlayedWeeks==='function') ? tcPlayedWeeks() : 0; }catch(e){}
   TC_INSEASON = payload;
   if(payload.adv_weekly) mergeNflverseSection('adv_weekly', payload.adv_weekly);
   if(payload.nflverse && typeof payload.nflverse==='object'){
@@ -433,13 +434,23 @@ function _adoptInseason(payload){
   // A live season arriving after the card / Advanced tab rendered: repaint so it shows up.
   try{ if(typeof currentPhase!=='undefined' && currentPhase==='Advanced' && typeof renderContent==='function') renderContent(); }catch(e){}
   if(typeof currentPhase!=='undefined' && currentPhase==='League' && typeof _laInsRerender==='function'){ try{ _laInsRerender(); }catch(e){} }
+  // The sidecar's kickoff times can show a game of the week in progress as played when the
+  // live board could not be read: the sliders and "thru wk" labels drawn before it move up.
+  try{
+    if(typeof tcPlayedWeeks==='function' && tcPlayedWeeks()!==_wasPlayed && typeof currentPhase!=='undefined'
+       && currentPhase!=='Advanced' && currentPhase!=='League'){
+      if(typeof renderSeasonTabs==='function') renderSeasonTabs();
+      if(currentPhase==='Rankings'){ if(typeof renderRankings==='function') renderRankings(); }
+      else if(typeof currentTeam!=='undefined' && currentTeam && typeof renderContent==='function') renderContent();
+    }
+  }catch(e){}
   return true;
 }
 // Label for a season button / caption: the season in progress reads "2026 · wk 9".
 function tcSeasonLabel(s){
   const yr = (typeof TC_SEASON!=='undefined') ? String(TC_SEASON.year) : '';
   if(String(s)===yr && typeof hasSeasonStarted==='function' && hasSeasonStarted()){
-    const wk=(typeof completedWeeks==='function')?completedWeeks():0;
+    const wk=(typeof tcPlayedWeeks==='function')?tcPlayedWeeks():((typeof completedWeeks==='function')?completedWeeks():0);
     return wk>0 ? `${s} · wk ${wk}` : `${s} · live`;
   }
   return String(s);
