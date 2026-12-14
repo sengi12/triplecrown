@@ -485,10 +485,14 @@ function renderSOSView(){
   const powerNote = power ? `<div class="la-note la-note-min">Power Score: average league rank of offensive pass and run EPA/play, defensive pass and run EPA/play allowed, points scored and points allowed${power.actualPoints?'':' (drive expected points until the sidecar refreshes)'} · weeks ${power.lo}–${Math.min(power.hi, power.weeks[power.weeks.length-1])} · the sparkline is the rank after each week · the small number is the average rank</div>` : '';
   // Two charts share the page: the SOS arc and the Power Score bump chart, as tabs.
   const powerChart=(power && traj) ? renderPowerTrendChart(power, traj) : '';
-  const chartTabs = powerChart ? `<div class="sr-league-tabs pw-tabs">
-      <button class="sr-tab ${_sosChartTab!=='power'?'active':''}" onclick="sosChartTab('sos')">Strength of Schedule</button>
-      <button class="sr-tab ${_sosChartTab==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button></div>` : '';
-  const chartCard = (powerChart && _sosChartTab==='power') ? powerChart : `<div class="card sos-card">${chart}</div>`;
+  // ...and the playoff picture (76b-nfl-playoffs.js), which needs only the season's results.
+  const poOn=(typeof renderNflPlayoffPicture==='function');
+  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : 'sos';
+  const chartTabs = (powerChart || poOn) ? `<div class="sr-league-tabs pw-tabs">
+      <button class="sr-tab ${tabNow==='sos'?'active':''}" onclick="sosChartTab('sos')">Strength of Schedule</button>
+      ${powerChart?`<button class="sr-tab ${tabNow==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button>`:''}
+      ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}</div>` : '';
+  const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : `<div class="card sos-card">${chart}</div>`;
   return `${chartTabs}${chartCard}
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto;margin-top:12px">
       <table class="sr-league-table sos-table"><thead><tr>
@@ -504,7 +508,7 @@ function renderSOSView(){
 // scales to the card, on a phone it keeps its size inside a scrolling frame so 32 teams
 // over 18 weeks stay legible.
 var _sosPowerFocus = null, _sosChartTab = 'sos';
-function sosChartTab(t){ _sosChartTab = t==='power' ? 'power' : 'sos'; renderSharpLeague(); }
+function sosChartTab(t){ _sosChartTab = (t==='power' || t==='playoffs') ? t : 'sos'; renderSharpLeague(); }
 // Straight to the league's Power Score through the season, this team's line lit — from the
 // badge on a team page, instead of Team → Adv Metrics → League → SOS → Power Score.
 function sosOpenPower(team){
