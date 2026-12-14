@@ -133,7 +133,7 @@ function bkDraw(rounds, opts){
     return `<div class="bk-round${ri===rounds.length-1 && !o.champion?' bk-last':''}"><div class="bk-h">${escHtml(rd.label)}${rd.sub?` <span>${escHtml(rd.sub)}</span>`:''}</div><div class="bk-games">${body}</div></div>`;
   }).join('');
   const champ=o.champion ? `<div class="bk-round bk-champ bk-last"><div class="bk-h">${escHtml(o.championLabel||'Champion')}</div><div class="bk-games"><div class="bk-rail" style="--bk-n:1"><div class="bk-game bk-champ-card">${o.champion}</div></div></div></div>` : '';
-  return `<div class="bk ${o.reseed?'bk-reseed':'bk-fixed'}">${cols}${champ}</div>`;
+  return `<div class="bk-wrap"><div class="bk ${o.reseed?'bk-reseed':'bk-fixed'}">${cols}${champ}</div></div>`;
 }
 // A picked bracket: engine output → drawable rounds. sideHTML(seed, ctx) draws one club.
 function bkPickedHTML(cfg, sideHTML, opts){
