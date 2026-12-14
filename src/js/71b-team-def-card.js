@@ -185,7 +185,12 @@ function renderPcardTeamDef(pid){
 }
 
 function _dstSeasonBlock(weeks, season, team){
-  if(!weeks || !weeks.length) return `<div class="pcard-mini-note">No ${(typeof tcSeasonLabel==='function')?tcSeasonLabel(season):season} defensive weeks yet.</div>`;
+  const isLive=(typeof tcIsLiveSeason==='function') && tcIsLiveSeason(season);
+  // The season in progress keeps going past the last game: the opponents still to come, blank.
+  const futureRows = (isLive && typeof pcardFutureRowsHTML==='function')
+    ? pcardFutureRowsHTML(team, Math.max(0, ...(weeks||[]).map(w=>Number(w.week)||0)), _DST_COLS.map(()=>'<td class="pcard-cell bye">–</td>').join('')) : '';
+  if((!weeks || !weeks.length) && !futureRows) return `<div class="pcard-mini-note">No ${(typeof tcSeasonLabel==='function')?tcSeasonLabel(season):season} defensive weeks yet.</div>`;
+  weeks = weeks||[];
   const noteTeam=String(team||'').toUpperCase();
   const colHead = _DST_COLS.map(c=>`<th>${c.l}</th>`).join('');
   const tot = {};
@@ -203,7 +208,7 @@ function _dstSeasonBlock(weeks, season, team){
     return `<tr><td class="pcard-wk">${w.week||''}</td><td class="pcard-opp home">${opp}</td>${cells}</tr>`;
   }).join('');
   // PA/YA total as an average reads better than a sum over a season.
-  const gp = weeks.length;
+  const gp = weeks.length || 1;
   const totCells = _DST_COLS.map(c=>{
     let v = tot[c.k];
     if(v!=null && (c.k==='pts_allow' || c.k==='yds_allow')) v = v/gp;   // per-game average
@@ -223,6 +228,6 @@ function _dstSeasonBlock(weeks, season, team){
   return `<div class="pcard-season-title"><img src="${NFL_LOGO(team)}" class="pcard-dst-logo" onerror="this.style.display='none'"> ${full} D/ST · ${seasonLbl}${liveTag}</div>
     <div class="pcard-table-scroll"><table class="pcard-table">
       <thead><tr><th class="pcard-th-wk">WK</th><th>OPP</th>${colHead}</tr></thead>
-      <tbody>${bodyRows}${totalRow}</tbody>
+      <tbody>${bodyRows}${futureRows}${weeks.length?totalRow:''}</tbody>
     </table></div>`;
 }

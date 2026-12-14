@@ -12064,6 +12064,7 @@ function pcardLoadStats(mode){
   // Team defense (pid is a team abbreviation, posc DEF): its own Sleeper-sourced gamelog.
   if(typeof pcardIsTeamDef==='function' && pcardIsTeamDef(pid, posc)){
     body.innerHTML = renderPcardTeamDef(pid);
+    pcardScheduleWhenReady(()=>pcardLoadStats(mode));
     return;
   }
   if(mode==='routes'){
@@ -12147,13 +12148,15 @@ function pcardLoadStats(mode){
   }
   if(mode==='pro' && pcardState.isDefense && typeof pcardDefWeeklyAvailable==='function' && pcardDefWeeklyAvailable(pid) && typeof renderPcardDefWeekly==='function'){
     body.innerHTML = renderPcardDefWeekly(pid);
+    pcardScheduleWhenReady(()=>pcardLoadStats(mode));
     return;
   }
   if(!isSkill){
+    pcardScheduleWhenReady(()=>pcardLoadStats(mode));
     // Anything without a hand-built schema (defenders, K, P, LS) falls back to the ESPN
     // gamelog. Only pass def:true for ACTUAL defenders — a kicker with def:true lands in
     // espnStatGroup's defensive branch and every column gets headed "DEFENSE".
-    return loadEspnCardData(pid, posc, body, {league:'nfl', def:isDefense});
+    return loadEspnCardData(pid, posc, body, {league:'nfl', def:isDefense, team:(sleeperPlayers && sleeperPlayers[pid] && sleeperPlayers[pid].team) || ''});
   }
   if(!PCARD_SCHEMA[posc]){
     body.innerHTML = `<div class="pcard-loading">Game logs aren't available for ${posc}.</div>`;
@@ -12235,6 +12238,12 @@ async function pcardSelectSeason(pid, season, posc){
     const rows = pcardSeasonRows(weekly, posc);
     const liveTeam = (sleeperPlayers && sleeperPlayers[pid] && sleeperPlayers[pid].team) || null;
     if(typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season)){
+      // The remaining schedule is in the in-season sidecar; wait for it rather than render a
+      // log that simply stops at the last game played.
+      if(typeof TC_INSEASON!=='undefined' && !TC_INSEASON && typeof ensureInseasonSidecar==='function'){
+        try{ await ensureInseasonSidecar(); }catch(e){}
+        if(!pcardOpen || tok!==pcardToken || _pcardSeasonSel!==season) return;
+      }
       pcardAppendFutureWeeks(rows, liveTeam);
     }
     if(!rows.length){
@@ -12259,18 +12268,60 @@ async function pcardSelectSeason(pid, season, posc){
 // season's missed weeks already use. Mutates `rows` in place; a no-op without
 // the sidecar or a team (free agents have no schedule).
 function pcardAppendFutureWeeks(rows, team){
-  const ins=(typeof TC_INSEASON!=='undefined'&&TC_INSEASON)||null;
-  const sch=ins&&ins.schedule&&team?ins.schedule[team]:null;
-  if(!sch) return rows;
   const last=rows.length?Math.max(...rows.map(r=>r.wk)):0;
-  const wkNow=(typeof TC_SEASON!=='undefined'&&TC_SEASON.phase==='regular')?Number(TC_SEASON.week)||0:0;
-  for(let w=Math.max(last, wkNow-1)+1; w<=18; w++){
-    const opp=sch[String(w)]||null;
-    const meta=(opp&&ins.schedule_meta&&ins.schedule_meta[team]&&ins.schedule_meta[team][String(w)])||null;
-    rows.push({wk:w, opp, isAway:meta?!meta[1]:false, gp:0, bye:true, dnp:false,
-               future:!!opp, stats:{}, team, fpts:null, pprFpts:null, snp:null, rank:null});
-  }
+  pcardUpcomingWeeks(team, last).forEach(u=>{
+    rows.push({wk:u.wk, opp:u.opp, isAway:u.isAway, gp:0, bye:true, dnp:false,
+               future:!!u.opp, stats:{}, team, fpts:null, pprFpts:null, snp:null, rank:null});
+  });
   return rows;
+}
+// The games a team still has to play this season, after the last week its log shows:
+// [{wk, opp, isAway}] with opp null on a bye. Every card type reads this one list — the skill
+// logs, defenders, team defenses and the ESPN logs kickers and punters fall back to — so they
+// cannot disagree about a schedule. The in-season sidecar is the source; the nflverse schedule
+// the week sliders already load stands in when the sidecar has not arrived.
+function pcardUpcomingWeeks(team, lastWk){
+  const tm=String(team||'').toUpperCase();
+  if(!tm) return [];
+  const ins=(typeof TC_INSEASON!=='undefined'&&TC_INSEASON)||null;
+  const sch=ins&&ins.schedule?ins.schedule[tm]:null;
+  const alt=(!sch && typeof weekOpponentMap==='function' && typeof TC_SEASON!=='undefined') ? weekOpponentMap(tm, TC_SEASON.year) : null;
+  if(!sch && !alt) return [];
+  const wkNow=(typeof TC_SEASON!=='undefined'&&TC_SEASON.phase==='regular')?Number(TC_SEASON.week)||0:0;
+  const out=[];
+  for(let w=Math.max(Number(lastWk)||0, wkNow-1)+1; w<=18; w++){
+    if(sch){
+      const opp=sch[String(w)]||null;
+      const meta=(opp&&ins.schedule_meta&&ins.schedule_meta[tm]&&ins.schedule_meta[tm][String(w)])||null;
+      out.push({wk:w, opp, isAway:meta?!meta[1]:false});
+    } else {
+      const g=alt[w]||null;
+      out.push({wk:w, opp:g?g.opp:null, isAway:g?g.home===false:false});
+    }
+  }
+  return out;
+}
+// The same upcoming games as finished table rows, for the logs that build their own markup:
+// opponent and venue shown, every stat cell blank. `blankCells` is that table's run of empty
+// cells (it knows its own column and spacer count).
+function pcardFutureRowsHTML(team, lastWk, blankCells){
+  return pcardUpcomingWeeks(team, lastWk).map(u=>{
+    const opp=u.opp
+      ? `<span class="pcard-opp-inner pcard-dnp-opp">${u.isAway?'<span class="pcard-at">@</span>':'<span class="pcard-vs">vs</span>'}<img src="${NFL_LOGO(u.opp)}" class="pcard-opp-logo" onerror="this.style.display='none'"><span>${escHtml(u.opp)}</span></span>`
+      : 'BYE';
+    return `<tr class="${u.opp?'pcard-future-row':''}"><td class="pcard-wk">${u.wk}</td><td class="pcard-opp" title="${u.opp?'Upcoming game':'Bye week'}">${opp}</td>${blankCells}</tr>`;
+  }).join('');
+}
+// The schedule rides in a lazily loaded sidecar. A card opened before it arrives renders now and
+// once more when it lands; `again` is that second render. One try per card.
+function pcardScheduleWhenReady(again){
+  if(typeof TC_INSEASON==='undefined' || TC_INSEASON || !pcardState || pcardState.schedTried) return;
+  if(typeof ensureInseasonSidecar!=='function' || typeof hasSeasonStarted!=='function' || !hasSeasonStarted()) return;
+  pcardState.schedTried=true;
+  const tok=pcardToken, pid=pcardState.pid;
+  Promise.resolve(ensureInseasonSidecar()).then(ok=>{
+    if(ok && pcardOpen && tok===pcardToken && pcardState && pcardState.pid===pid) again();
+  }).catch(()=>{});
 }
 
 // Build sorted weekly rows for one season from Sleeper weekly data.
@@ -17347,7 +17398,7 @@ async function loadEspnCardData(pid, posc, body, opts){
     let out='';
     for(const {season, gl} of perSeason){
       if(!gl) continue;
-      out += renderEspnSeason(season, gl, {def, league});
+      out += renderEspnSeason(season, gl, {def, league, team:opts.team||''});
     }
     if(!out) out = `<div class="pcard-loading">No game data found for this player.</div>`;
     out += `<div class="pcard-src">${league==='nfl'?'NFL':'College'} per-game stats via ESPN${def?'':' · AVG shown as YPC'}.</div>`;
@@ -17416,6 +17467,13 @@ function renderEspnSeason(season, gl, opts){
                       : `<td class="pcard-wk">${r.week!=null?r.week:''}</td>`;
     return `<tr>${wkCell}<td class="pcard-opp ${r.atVs==='@'?'away':'home'}">${oppTxt}</td>${cells}</tr>`;
   }).join('');
+  // The season in progress: the games still to come, opponent shown and every stat cell blank.
+  let futureRows='';
+  if(league==='nfl' && opts.team && typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season) && typeof pcardFutureRowsHTML==='function'){
+    const blank = labels.map((l,i)=>((i>0 && grpOf(i)!==grpOf(i-1))?'<td></td>':'')+'<td class="pcard-cell bye">–</td>').join('');
+    const lastWk = Math.max(0, ...rows.filter(r=>!playoffAbbr(r.note)).map(r=>Number(r.week)||0));
+    futureRows = pcardFutureRowsHTML(opts.team, lastWk, blank);
+  }
   // Season totals row (uncolored, like the NFL cards).
   const totals = cfbSeasonTotals(rows, names);
   let totalsRow='';
@@ -17435,7 +17493,7 @@ function renderEspnSeason(season, gl, opts){
         <tr><th></th><th></th>${grpCells}</tr>
         <tr><th class="pcard-th-wk">WK</th><th>OPP</th>${colHead}</tr>
       </thead>
-      <tbody>${bodyRows}${totalsRow}</tbody>
+      <tbody>${bodyRows}${futureRows}${totalsRow}</tbody>
     </table></div>
   </div>`;
 }
@@ -17995,6 +18053,10 @@ function renderPcardDefWeekly(pid){
       }).join('');
       return `<tr><td class="pcard-wk">${w.week||''}</td><td class="pcard-opp home">${opp}</td>${cells}</tr>`;
     }).join('');
+    // The season in progress: his team's remaining games, opponent shown, every cell blank.
+    const futTeam = rec.team || meta.team || '';
+    const futureRows = (futTeam && typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season) && typeof pcardFutureRowsHTML==='function')
+      ? pcardFutureRowsHTML(futTeam, Math.max(0, ...rec.weeks.map(w=>Number(w.week)||0)), cols.map(()=>'<td class="pcard-cell bye">–</td>').join('')) : '';
     const totals = rec.totals||{};
     const totCells = cols.map(c=>{
       const v=totals[c.k];
@@ -18014,7 +18076,7 @@ function renderPcardDefWeekly(pid){
       ${_dwTitleForSeason(season, rec)}
       <div class="pcard-table-scroll"><table class="pcard-table">
         <thead><tr><th class="pcard-th-wk">WK</th><th>OPP</th>${colHead}</tr></thead>
-        <tbody>${bodyRows}${totalRow}</tbody>
+        <tbody>${bodyRows}${futureRows}${totalRow}</tbody>
       </table></div>
     </div>`);
   }
@@ -18216,7 +18278,12 @@ function renderPcardTeamDef(pid){
 }
 
 function _dstSeasonBlock(weeks, season, team){
-  if(!weeks || !weeks.length) return `<div class="pcard-mini-note">No ${(typeof tcSeasonLabel==='function')?tcSeasonLabel(season):season} defensive weeks yet.</div>`;
+  const isLive=(typeof tcIsLiveSeason==='function') && tcIsLiveSeason(season);
+  // The season in progress keeps going past the last game: the opponents still to come, blank.
+  const futureRows = (isLive && typeof pcardFutureRowsHTML==='function')
+    ? pcardFutureRowsHTML(team, Math.max(0, ...(weeks||[]).map(w=>Number(w.week)||0)), _DST_COLS.map(()=>'<td class="pcard-cell bye">–</td>').join('')) : '';
+  if((!weeks || !weeks.length) && !futureRows) return `<div class="pcard-mini-note">No ${(typeof tcSeasonLabel==='function')?tcSeasonLabel(season):season} defensive weeks yet.</div>`;
+  weeks = weeks||[];
   const noteTeam=String(team||'').toUpperCase();
   const colHead = _DST_COLS.map(c=>`<th>${c.l}</th>`).join('');
   const tot = {};
@@ -18234,7 +18301,7 @@ function _dstSeasonBlock(weeks, season, team){
     return `<tr><td class="pcard-wk">${w.week||''}</td><td class="pcard-opp home">${opp}</td>${cells}</tr>`;
   }).join('');
   // PA/YA total as an average reads better than a sum over a season.
-  const gp = weeks.length;
+  const gp = weeks.length || 1;
   const totCells = _DST_COLS.map(c=>{
     let v = tot[c.k];
     if(v!=null && (c.k==='pts_allow' || c.k==='yds_allow')) v = v/gp;   // per-game average
@@ -18254,7 +18321,7 @@ function _dstSeasonBlock(weeks, season, team){
   return `<div class="pcard-season-title"><img src="${NFL_LOGO(team)}" class="pcard-dst-logo" onerror="this.style.display='none'"> ${full} D/ST · ${seasonLbl}${liveTag}</div>
     <div class="pcard-table-scroll"><table class="pcard-table">
       <thead><tr><th class="pcard-th-wk">WK</th><th>OPP</th>${colHead}</tr></thead>
-      <tbody>${bodyRows}${totalRow}</tbody>
+      <tbody>${bodyRows}${futureRows}${weeks.length?totalRow:''}</tbody>
     </table></div>`;
 }
 // ── Depth chart (ESPN) ──────────────────────────────────────────────────────
@@ -41389,8 +41456,78 @@ function laMatchupView(s){
 // own scoring, so a 6-pt-passing-TD league ranks defenses differently than a 4-pt one.
 // `only` (an array of weeks) narrows it to those games — the Defenses lens's week filter. Every
 // other caller (the lineup adjustment, the game lines, the Players lens) asks for the season.
-var _laDvpMemo=null, _laDvpSig='', _laDvpWinMemo=null, _laDvpWinSig='';
-function laDvpTable(only){
+// `adj` turns on the opponent adjustment: every game is judged against what THAT offense
+// normally scores at the position in its other games, so 28 points to a quarterback who averages
+// 26 is an ordinary day, and 18 to one who averages 11 is a bad one. See _laDvpAdjusted.
+var _laDvpMemo=null, _laDvpSig='', _laDvpWinMemo=null, _laDvpWinSig='', _laDvpAdjMemo={};
+function laDvpAdjOn(){ return !!laState.dvpAdj; }
+function laToggleDvpAdj(){ laState.dvpAdj=!laState.dvpAdj; laRerenderKeepScroll(); }
+function laDvpAdjToggleHTML(){
+  return `<label class="la-dvp-adj" title="Judge each game against what that offense normally scores at the position, so a defense is not punished for facing a stud or flattered by facing a backup"><input type="checkbox" ${laDvpAdjOn()?'checked':''} onchange="laToggleDvpAdj()"> Adjust for opponent</label>`;
+}
+// Fantasy points each defense allowed to each position, week by week: {code:{pos:{wk:pts}}} —
+// only the weeks the defense played (a positional shutout is a real 0).
+function _laDvpWeekPts(){
+  const dv=TC_INSEASON.def_vs_pos, ci={}; (dv.cols||[]).forEach((c,i)=>ci[c]=i);
+  const out={};
+  for(const code in (dv.teams||{})){
+    const sch=(TC_INSEASON.schedule||{})[code]||null;
+    out[code]={};
+    ['QB','RB','WR','TE'].forEach(pos=>{
+      const wkMap=(dv.teams[code]||{})[pos]||{}, o={};
+      const wks=(sch && Array.isArray(TC_INSEASON.weeks)) ? TC_INSEASON.weeks.filter(w=>sch[String(w)]).map(String) : Object.keys(wkMap);
+      wks.forEach(w=>{ const r=wkMap[w]||[]; const g=(c)=>r[ci[c]]||0;
+        o[w]=calcFpts({pos, receiving_targets:g('tgt'), receptions:g('rec'), receiving_yards:g('rec_yd'), receiving_tds:g('rec_td'),
+          rushing_attempts:g('carry'), rushing_yards:g('rush_yd'), rushing_tds:g('rush_td'), passing_attempts:g('pass_att'),
+          passing_yards:g('pass_yd'), passing_tds:g('pass_td'), interceptions_thrown:g('pass_int')}); });
+      out[code][pos]=o;
+    });
+  }
+  return out;
+}
+// The adjusted table. For defense D against offense O in week w:
+//   over = points D allowed − O's average at the position in its OTHER games (whole season)
+// and D's number is the league average plus its mean `over`. It stays in points per game, so it
+// reads exactly like the raw table; `raw` rides along on each cell for the comparison.
+function _laDvpAdjusted(base, win){
+  const pts=_laDvpWeekPts(), sch=TC_INSEASON.schedule||{};
+  const POS=['QB','RB','WR','TE'], teams={}, ranks={};
+  const codes=base.codes;
+  POS.forEach(pos=>{
+    // what each OFFENSE scored at the position, by week = what its opponent allowed that week
+    const off={};
+    codes.forEach(o=>{ const m={}; const os=sch[o]||{};
+      for(const w in os){ const d=os[w]; if(pts[d] && pts[d][pos] && pts[d][pos][w]!=null) m[w]=pts[d][pos][w]; }
+      off[o]=m; });
+    const all=[]; codes.forEach(c=>{ for(const w in pts[c][pos]) all.push(pts[c][pos][w]); });
+    const lg=all.length ? all.reduce((a,b)=>a+b,0)/all.length : 0;
+    codes.forEach(c=>{
+      let sum=0, g=0;
+      for(const w in pts[c][pos]){
+        if(win && !win.has(Number(w))) continue;
+        const o=(sch[c]||{})[w], om=off[o]||{};
+        let os=0, on=0; for(const w2 in om){ if(w2!==w){ os+=om[w2]; on++; } }
+        sum+=pts[c][pos][w] - (on ? os/on : lg);   // an offense with no other game is taken as average
+        g++;
+      }
+      const rawCell=base.teams[c][pos];
+      (teams[c]=teams[c]||{})[pos]={fppg: g ? lg+sum/g : 0, games:g, raw:rawCell?rawCell.fppg:null, adjusted:true};
+    });
+    const order=codes.filter(c=>teams[c][pos].games>0).sort((a,b)=>teams[b][pos].fppg-teams[a][pos].fppg);
+    codes.forEach(c=>{ (ranks[c]=ranks[c]||{})[pos]=null; });
+    order.forEach((c,i)=>{ ranks[c][pos]=i+1; });
+  });
+  return {teams, ranks, codes, ranked:codes.filter(c=>teams[c].QB.games>0).length, adjusted:true};
+}
+function laDvpTable(only, adj){
+  if(adj){
+    const base=laDvpTable(only);
+    if(!base || !TC_INSEASON.schedule) return base;
+    const w=(Array.isArray(only) && only.length) ? new Set(only.map(Number)) : null;
+    const k=`${TC_INSEASON.asof||''}~${buildPlayerScoringSig()}~${w?[...w].sort((a,b)=>a-b).join(','):'all'}`;
+    if(_laDvpAdjMemo.k!==k) _laDvpAdjMemo={k, v:_laDvpAdjusted(base, w)};
+    return _laDvpAdjMemo.v;
+  }
   if(typeof TC_INSEASON==='undefined' || !TC_INSEASON || !TC_INSEASON.def_vs_pos) return null;
   const dv=TC_INSEASON.def_vs_pos;
   const win=(Array.isArray(only) && only.length) ? new Set(only.map(Number)) : null;
@@ -41523,7 +41660,166 @@ function laDvpModeToggle(){
   const m=laState.dvpMode||'def';
   return `<div class="mode-toggle la-dvp-mode">
     <button class="mode-btn ${m==='def'?'active':''}" onclick="laSetDvpMode('def')">Defenses</button>
-    <button class="mode-btn ${m==='pool'?'active':''}" onclick="laSetDvpMode('pool')">Players</button></div>`;
+    <button class="mode-btn ${m==='pool'?'active':''}" onclick="laSetDvpMode('pool')">Players</button>
+    <button class="mode-btn ${m==='primer'?'active':''}" onclick="laSetDvpMode('primer')" title="Who has the softest schedule through the fantasy playoffs">Playoffs</button></div>`;
+}
+// ── Playoff primer: whose schedule sets up through the fantasy playoffs ───────
+// The Defenses table turned around and pointed at the weeks that decide a league: for every
+// NFL offense, how much each playoff opponent gives up to a position against the league
+// average, with championship week counting half again as much as the rounds before it.
+// The weeks are the synced league's own playoff weeks when it has them, else 15–17.
+const LA_PRIMER_DEFAULT=[15,16,17], LA_PRIMER_FINAL_W=1.5;
+const LA_PRIMER_POS=['QB','RB','WR','TE'];
+const LA_PRIMER_DEPTH={QB:1, RB:2, WR:3, TE:1}, LA_PRIMER_FLOOR=60;   // season points to be worth naming
+function laPrimerWeeks(s){
+  const po=(s&&s.playoffs)||null;
+  const start=po?Number(po.weekStart)||0:0, teams=po?Number(po.teams)||0:0;
+  let weeks=LA_PRIMER_DEFAULT.slice(), finals=1, own=false;
+  if(start>=10 && start<=18 && teams>=2){
+    const rounds=Math.max(1, Math.ceil(Math.log2(teams)));
+    const rt=Number(po.roundType)||0;                // 0 one week a round · 1 two-week final · 2 two weeks a round
+    const per=(r)=> rt===2 ? 2 : (rt===1 && r===rounds-1 ? 2 : 1);
+    const w=[]; let wk=start;
+    for(let r=0;r<rounds;r++) for(let k=0;k<per(r);k++) w.push(wk++);
+    const kept=w.filter(x=>x<=18);
+    if(kept.length){ weeks=kept; finals=Math.min(kept.length, per(rounds-1)); own=true; }
+  }
+  const raw=weeks.map((_,i)=> i>=weeks.length-finals ? LA_PRIMER_FINAL_W : 1);
+  const tot=raw.reduce((a,b)=>a+b,0)||1;
+  return {weeks, weights:raw.map(x=>x/tot), finals, own};
+}
+// {weeks, weights, avg:{pos}, teams:{code:{games:[{wk,opp,home,bye}], QB:{score, cells:[{fppg,rank,delta}|null]}}}, ranks:{code:{pos}}}
+// score = the weighted average of (points the opponent allows − league average): fantasy points
+// a game better or worse than an average matchup. A bye in the window is a zero, not a skip.
+function laPrimerTable(t, pw){
+  if(!t || !pw || !pw.weeks.length) return null;
+  const avg={};
+  LA_PRIMER_POS.forEach(p=>{ const have=t.codes.filter(c=>t.teams[c][p] && t.teams[c][p].games>0);
+    avg[p]=have.reduce((a,c)=>a+t.teams[c][p].fppg,0)/Math.max(1,have.length); });
+  const teams={}; let any=false;
+  t.codes.forEach(code=>{
+    const games=pw.weeks.map(wk=>{ const g=laGameInfo(code, wk);
+      if(!g) return {wk, opp:null, home:null, bye:false, unknown:true};
+      if(g.bye) return {wk, opp:null, home:null, bye:true};
+      any=true; return {wk, opp:g.opp, home:g.home, bye:false}; });
+    const row={games};
+    LA_PRIMER_POS.forEach(p=>{
+      let score=0;
+      const cells=games.map((g,i)=>{
+        const d=g.opp && t.teams[g.opp] && t.teams[g.opp][p];
+        if(!d || !(d.games>0)) return null;
+        const delta=d.fppg-avg[p];
+        score+=pw.weights[i]*delta;
+        return {fppg:d.fppg, rank:t.ranks[g.opp][p], delta};
+      });
+      row[p]={score, cells};
+    });
+    teams[code]=row;
+  });
+  if(!any) return null;
+  const ranks={};
+  LA_PRIMER_POS.forEach(p=>{
+    [...t.codes].sort((a,b)=>teams[b][p].score-teams[a][p].score || (a<b?-1:1))
+      .forEach((c,i)=>{ (ranks[c]=ranks[c]||{})[p]=i+1; });
+  });
+  return {weeks:pw.weeks, weights:pw.weights, finals:pw.finals, own:pw.own, avg, teams, ranks, codes:t.codes};
+}
+// The fantasy-relevant players on each offense, best first: {code:{pos:[{id,name,pos,team,fpts}]}}.
+function laPrimerPlayers(){
+  const out={};
+  const list=(typeof buildProjectionList==='function')?buildProjectionList():[];
+  for(const p of list){
+    if(!LA_PRIMER_POS.includes(p.pos) || !p.team) continue;
+    const slot=((out[p.team]=out[p.team]||{})[p.pos]=out[p.team][p.pos]||[]);
+    slot.push({id:p.player_id||p.id||'', name:p.name, pos:p.pos, team:p.team, fpts:p.fpts||0});
+  }
+  // Under the floor a player is not worth naming — except that every offense keeps its best one,
+  // so no row of the table comes up empty.
+  for(const c in out) for(const pos in out[c]){ const l=out[c][pos].sort((a,b)=>b.fpts-a.fpts);
+    out[c][pos]=l.filter((x,i)=>i===0 || x.fpts>=LA_PRIMER_FLOOR).slice(0, LA_PRIMER_DEPTH[pos]); }
+  return out;
+}
+function _laPrimerSigned(v){ return `${v>=0?'+':'−'}${Math.abs(v).toFixed(1)}`; }
+function laPrimerView(t, s){
+  const pw=laPrimerWeeks((s && s.playoffs) ? s : (((typeof leagueSnapshot!=='undefined')&&leagueSnapshot) || null));
+  const pr=laPrimerTable(t, pw);
+  const chips=LA_PRIMER_POS.map(p=>`<button class="pos-filter-btn ${((laState.dvpPos||'ALL')===p)?'active':''}" onclick="laSetDvpPos('${p}')">${p}</button>`).join('');
+  const allChip=`<button class="pos-filter-btn ${LA_PRIMER_POS.includes(laState.dvpPos)?'':'active'}" onclick="laSetDvpPos('ALL')">ALL</button>`;
+  const wkTxt=pw.weeks.length===1?`WEEK ${pw.weeks[0]}`:`WEEKS ${pw.weeks[0]}–${pw.weeks[pw.weeks.length-1]}`;
+  const bar=(sub)=>`<div class="la-ins-bar"><span class="la-ins-lbl">PLAYOFF PRIMER — ${wkTxt}</span>
+      ${laDvpModeToggle()}
+      <div class="pos-filter">${allChip}${chips}</div>${laDvpAdjToggleHTML()}
+      <span class="la-ins-sub">${sub}</span></div>`;
+  if(!pr) return `${bar('the softest schedules through the fantasy playoffs')}
+    <div class="card la-ins-empty"><div class="empty-title">No playoff schedule yet</div>
+    <div class="empty-body">The primer needs the schedule for ${wkTxt.toLowerCase()} and at least one played week of defensive numbers.</div></div>`;
+  const n=pr.codes.length;
+  const pos1=LA_PRIMER_POS.includes(laState.dvpPos)?laState.dvpPos:null;
+  const players=laPrimerPlayers();
+  const snap=(typeof leagueSnapshot!=='undefined')&&leagueSnapshot;
+  let mine=null, taken=null;
+  if(snap && Array.isArray(snap.teamList)){
+    mine=new Set(); taken=new Set();
+    snap.teamList.forEach(tm=>(tm.players||[]).forEach(pl=>{ const k=ecrNormName(pl.name); taken.add(k);
+      if(snap.myUserId!=null && tm.ownerId===snap.myUserId) mine.add(k); }));
+  }
+  const isFinal=(i)=> i>=pr.weeks.length-pr.finals;
+  const pctTxt=pr.weights.map((w,i)=>`wk ${pr.weeks[i]} ${Math.round(w*100)}%`).join(' · ');
+  const plHTML=(p)=>{ const k=ecrNormName(p.name); const m=mine&&mine.has(k), tk=taken&&taken.has(k)&&!m;
+    return `<span class="la-prm-pl clickable-player ${m?'la-prm-mine':''}${tk?'la-prm-taken':''}${taken&&!tk&&!m?'la-prm-free':''}" onclick="${pcardOnclick(p.id||p.name,p.pos,p.team||'')}">${m?'★ ':''}${escHtml(p.name)}</span>`; };
+  const logo=(c)=>`<img src="${NFL_LOGO(c)}" class="la-dvp-logo" loading="lazy" onerror="this.style.display='none'">`;
+  // The headline: the three softest roads at each position.
+  const best=LA_PRIMER_POS.map(p=>{
+    const top=[...pr.codes].sort((a,b)=>pr.ranks[a][p]-pr.ranks[b][p]).slice(0,3);
+    return `<div class="la-prm-best ${pos1===p?'active':''}" onclick="laSetDvpPos('${p}')"><span class="la-prm-best-pos">${p}</span>${top.map(c=>
+      `<span class="la-prm-best-tm">${logo(c)}<b>${c}</b><i>${_laPrimerSigned(pr.teams[c][p].score)}</i></span>`).join('')}</div>`;
+  }).join('');
+  // With a league synced: who on your roster (and on the wire) owns one of the eight softest roads.
+  let calls='';
+  if(taken){
+    const cut=Math.max(1, Math.ceil(n/4));
+    const good=[], free=[], rough=[];
+    (pos1?[pos1]:LA_PRIMER_POS).forEach(p=>pr.codes.forEach(c=>((players[c]||{})[p]||[]).forEach(pl=>{
+      const k=ecrNormName(pl.name), rk=pr.ranks[c][p];
+      if(mine.has(k)){ if(rk<=cut) good.push({pl,rk}); else if(rk>n-cut) rough.push({pl,rk}); }
+      else if(!taken.has(k) && rk<=cut) free.push({pl,rk});
+    })));
+    const row=(lbl, cls, arr)=> arr.length ? `<div class="la-prm-call ${cls}"><span class="la-prm-call-l">${lbl}</span>${arr.sort((a,b)=>a.rk-b.rk||b.pl.fpts-a.pl.fpts).slice(0,10).map(x=>`${plHTML(x.pl)}<i class="la-prm-call-rk">${x.pl.pos} #${x.rk}</i>`).join('')}</div>` : '';
+    calls=row('Yours, set up well','la-prm-good',good)+row('Available with a soft road','la-prm-avail',free)+row('Yours, rough road','la-prm-bad',rough);
+    if(calls) calls=`<div class="card la-prm-calls">${calls}</div>`;
+  }
+  const sort=laState.dvpSort||{col:'QB',dir:1};
+  const sortCol=pos1 || (LA_PRIMER_POS.includes(sort.col)?sort.col:'QB');
+  const dir=pos1?1:sort.dir;
+  const codes=[...pr.codes].sort((a,b)=>(pr.ranks[a][sortCol]-pr.ranks[b][sortCol])*dir);
+  const gameTxt=(g)=> g.bye?'BYE':(g.opp?`${g.home===false?'@':'vs'} ${g.opp}`:'—');
+  let head, rows;
+  if(pos1){
+    head=`<tr><th class="la-dvp-th-team">OFFENSE</th>${pr.weeks.map((w,i)=>`<th class="${isFinal(i)?'la-prm-final':''}" title="${isFinal(i)?'Championship week — counts 1.5×':''}">WK ${w}${isFinal(i)?' ★':''}</th>`).join('')}<th class="active">${pos1} ROAD</th></tr>`;
+    rows=codes.map(c=>{
+      const tr=pr.teams[c], rk=pr.ranks[c][pos1];
+      const cells=tr.games.map((g,i)=>{ const cell=tr[pos1].cells[i];
+        if(!cell) return `<td class="la-dvp-cell la-dvp-nogame ${isFinal(i)?'la-prm-final':''}"><div class="la-dvp-val"><b>${gameTxt(g)}</b></div></td>`;
+        return `<td class="la-dvp-cell ${laQuartile(cell.rank, n)} ${isFinal(i)?'la-prm-final':''}"><div class="la-dvp-val"><b>${escHtml(gameTxt(g))}</b><span class="la-rk">#${cell.rank}</span></div>
+          <div class="la-dvp-vs">${cell.fppg.toFixed(1)} allowed · ${_laPrimerSigned(cell.delta)}</div></td>`; }).join('');
+      const pls=((players[c]||{})[pos1]||[]).map(plHTML).join('');
+      return `<tr><td class="la-dvp-team la-prm-team"><span class="la-prm-num">${rk}</span>${logo(c)}<div><b>${c}</b><span class="la-prm-pls">${pls||'<span class="la-dvp-tsub">—</span>'}</span></div></td>${cells}
+        <td class="la-dvp-cell la-prm-score ${laQuartile(rk, n)}"><div class="la-dvp-val"><b>${_laPrimerSigned(tr[pos1].score)}</b><span class="la-rk">#${rk}</span></div><div class="la-dvp-vs">pts/game vs avg</div></td></tr>`;
+    }).join('');
+  } else {
+    head=`<tr><th class="la-dvp-th-team">OFFENSE</th>${LA_PRIMER_POS.map(p=>`<th onclick="laSetDvpSort('${p}')" class="la-dvp-th ${sortCol===p?'active':''}">${p} ROAD${sortCol===p?(dir<0?' ↓':' ↑'):''}</th>`).join('')}</tr>`;
+    rows=codes.map(c=>{
+      const tr=pr.teams[c];
+      const cells=LA_PRIMER_POS.map(p=>{ const rk=pr.ranks[c][p];
+        return `<td class="la-dvp-cell ${laQuartile(rk, n)}"><div class="la-dvp-val"><b>${_laPrimerSigned(tr[p].score)}</b><span class="la-rk">#${rk}</span></div></td>`; }).join('');
+      return `<tr><td class="la-dvp-team">${logo(c)}<div><b>${c}</b><span class="la-dvp-tsub">${escHtml(tr.games.map(gameTxt).join(' · '))}</span></div></td>${cells}</tr>`;
+    }).join('');
+  }
+  return `${bar(`points a game better or worse than an average matchup · ${pctTxt}${pr.own?' · your league\'s playoff weeks':''}${t.adjusted?' · defenses adjusted for opponent':''}${mine?' · ★ yours, grey = rostered':''}`)}
+    <div class="la-prm-bests">${best}</div>${calls}
+    <div class="card card-flush"><div class="la-dvp-wrap">
+      <table class="la-dvp-table la-prm-table ${pos1?'la-prm-one':''}"><thead>${head}</thead><tbody>${rows}</tbody></table></div></div>
+    <div class="la-note la-note-min">${(typeof tcInfoBtn==='function')?tcInfoBtn('laprimer','How the primer scores a schedule'):''}</div>`;
 }
 // ── Players lens: the pool ranked by THIS week's matchup-adjusted projection ──
 // Same engine as the Lineup pane (laAdjWeekProj: 35% season proj + 30% season-to-date
@@ -41627,9 +41923,12 @@ function laDvpView(s){
       matchup-adjusted projection) light up once week 1 is in the books and the hosted seed refreshes.</div></div>`;
   }
   if((laState.dvpMode||'def')==='pool') return laDvpPoolView(t);
-  const season=t;
+  const adj=laDvpAdjOn();
+  if(laState.dvpMode==='primer') return laPrimerView(adj ? (laDvpTable(null, true)||t) : t, s);
+  const season=adj ? (laDvpTable(null, true)||t) : t;
+  t=season;
   const winWeeks=laDvpWeeks();
-  if(winWeeks) t=laDvpTable(winWeeks)||season;
+  if(winWeeks) t=laDvpTable(winWeeks, adj)||season;
   const POS=['QB','RB','WR','TE'];
   const sort=laState.dvpSort||{col:'QB',dir:1};
   const pos1=laState.dvpPos&&laState.dvpPos!=='ALL'?laState.dvpPos:null;
@@ -41663,7 +41962,7 @@ function laDvpView(s){
       return `<td class="la-dvp-cell ${laQuartile(rk, n)}">
         <div class="la-dvp-val"><b>${cell.fppg.toFixed(1)}</b><span class="la-rk">#${rk}</span></div>
         <div class="la-dvp-barwrap"><div class="la-dvp-bar" style="width:${Math.max(3,100*cell.fppg/mx[p]).toFixed(0)}%"></div></div>
-        <div class="la-dvp-vs">${d>=0?'+':'−'}${Math.abs(d).toFixed(1)} vs avg</div></td>`;
+        <div class="la-dvp-vs">${d>=0?'+':'−'}${Math.abs(d).toFixed(1)} vs avg${cell.adjusted&&cell.raw!=null?` · raw ${cell.raw.toFixed(1)}`:''}</div></td>`;
     }).join('');
     const full=(typeof TEAM_NAMES!=='undefined'&&TEAM_NAMES&&TEAM_NAMES[c])||c;
     return `<tr><td class="la-dvp-team"><span class="la-dvp-open clickable-player" onclick="openPlayerCard('${c}','DEF','${c}')" title="${escHtml(String(full))} defense — season to date"><img src="${NFL_LOGO(c)}" class="la-dvp-logo" loading="lazy" onerror="this.style.display='none'"></span><div><b class="la-dvp-open" onclick="openPlayerCard('${c}','DEF','${c}')" title="Open the ${c} defense card">${c}</b><span class="la-dvp-tsub">${escHtml(String(full).replace(/^.*\s/,''))}${nextOppOf(c)?` · next ${escHtml(nextOppOf(c))}`:''}</span></div></td>${cells}</tr>`;
@@ -41671,12 +41970,12 @@ function laDvpView(s){
   return `${small}
     <div class="la-ins-bar"><span class="la-ins-lbl">FANTASY POINTS ALLOWED / GAME</span>
       ${laDvpModeToggle()}
-      <div class="pos-filter">${chips}${last4}</div>
-      <span class="la-ins-sub">your league's scoring · ${span} · #1 = easiest matchup (most points allowed)</span></div>
+      <div class="pos-filter">${chips}${last4}</div>${laDvpAdjToggleHTML()}
+      <span class="la-ins-sub">your league's scoring · ${span} · #1 = easiest matchup (most points allowed)${adj?' · adjusted for the offenses each defense has faced':''}</span></div>
     ${laDvpWeekCardHTML()}
     <div class="card card-flush"><div class="la-dvp-wrap">
       <table class="la-dvp-table ${pos1?'la-dvp-one':''}"><thead>${header}</thead><tbody>${rows}</tbody></table></div></div>
-    <div class="la-note la-note-min">${(typeof tcInfoBtn==='function')?tcInfoBtn('ladvp','Reading this table'):''}</div>`;
+    <div class="la-note la-note-min">${(typeof tcInfoBtn==='function')?tcInfoBtn('ladvp','Reading this table'):''}${adj&&typeof tcInfoBtn==='function'?tcInfoBtn('ladvpadj','What the opponent adjustment does'):''}</div>`;
 }
 
 // ── Lineup (your team this week) ─────────────────────────────────────────────
@@ -42708,6 +43007,25 @@ if(typeof TC_INFO_BOOK!=='undefined'){
     score (rank); the move on the right is rank spots gained or lost. Fields PFR has not
     published yet are left out, never counted as zero. Under two played weeks the boards
     show the season so far, best to worst.`};
+  TC_INFO_BOOK.laprimer={title:'Playoff primer', body:`
+    For every NFL offense, the defenses it meets in the fantasy playoffs. Each game is scored as
+    the fantasy points that defense allows to the position, per game under your league's
+    scoring, minus the league average — so <b>+3.0</b> is a matchup worth three points a game
+    more than an average one. The road score is the weighted average of those games, with
+    <b>championship week counting 1.5×</b> the rounds before it: a soft final matters more than
+    a soft first round, because the first round you only have to survive.
+    The weeks are your synced league's own playoff weeks; without a league, 15 through 17.
+    Opponent numbers are season to date, so they keep moving until the games are played.
+    With a league synced, ★ marks your players, grey ones are rostered, and the rest are on the wire.`};
+  TC_INFO_BOOK.ladvpadj={title:'Adjust for opponent', body:`
+    Raw points allowed blame a defense for its schedule: give up 27 to the best quarterback in
+    the league and you look soft, hold a backup to 12 and you look stout. With the box ticked,
+    every game is measured against what <b>that offense normally scores at the position in its
+    other games</b>. Allow 27 to a passer who averages 26 and you were a point worse than
+    expected; allow 18 to one who averages 11 and you were seven worse. A defense's number is
+    the league average plus its average miss, so it still reads as points per game and the
+    ranks, colours and the Playoffs lens all follow it. The raw figure stays under each cell.
+    Early in the season the baselines are thin, so the adjusted ranks move more than the raw ones.`};
   TC_INFO_BOOK.ladvp={title:'Defense vs position', body:`
     Fantasy points allowed per game to each position, under your league's scoring.
     <b style="color:#00d4aa">Green</b> = easy matchup (allows the most points),

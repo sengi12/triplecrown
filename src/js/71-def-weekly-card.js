@@ -136,6 +136,10 @@ function renderPcardDefWeekly(pid){
       }).join('');
       return `<tr><td class="pcard-wk">${w.week||''}</td><td class="pcard-opp home">${opp}</td>${cells}</tr>`;
     }).join('');
+    // The season in progress: his team's remaining games, opponent shown, every cell blank.
+    const futTeam = rec.team || meta.team || '';
+    const futureRows = (futTeam && typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season) && typeof pcardFutureRowsHTML==='function')
+      ? pcardFutureRowsHTML(futTeam, Math.max(0, ...rec.weeks.map(w=>Number(w.week)||0)), cols.map(()=>'<td class="pcard-cell bye">–</td>').join('')) : '';
     const totals = rec.totals||{};
     const totCells = cols.map(c=>{
       const v=totals[c.k];
@@ -155,7 +159,7 @@ function renderPcardDefWeekly(pid){
       ${_dwTitleForSeason(season, rec)}
       <div class="pcard-table-scroll"><table class="pcard-table">
         <thead><tr><th class="pcard-th-wk">WK</th><th>OPP</th>${colHead}</tr></thead>
-        <tbody>${bodyRows}${totalRow}</tbody>
+        <tbody>${bodyRows}${futureRows}${totalRow}</tbody>
       </table></div>
     </div>`);
   }
