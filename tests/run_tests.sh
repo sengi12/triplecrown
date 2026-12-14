@@ -52,26 +52,34 @@ FAIL=0
 SKIP=0
 TOTAL=0
 
-run_js_test() {
-  local name="$1"
-  local desc="$2"
-  local file="$DIR/${name}.js"
-  
-  if [ ! -f "$file" ]; then
+# Suites are QUEUED here and run together further down, several at a time. Each is its own
+# process reading the same check.js, so they do not need each other's company — running them
+# one after another left three of a CI runner's four cores idle for nine minutes.
+#   TEST_JOBS=1 ./run_tests.sh     # the old one-at-a-time order, for chasing a flaky suite
+Q_KIND=(); Q_NAME=(); Q_DESC=()
+run_js_test() { Q_KIND+=("js"); Q_NAME+=("$1"); Q_DESC+=("$2"); }
+run_py_test() { Q_KIND+=("py"); Q_NAME+=("$1"); Q_DESC+=(""); }
+
+PASS_RE="(^[[:space:]]*(✓[[:space:]]*)?PASS([[:space:]:(]|$))|RESULT:[[:space:]]*PASS|:[[:space:]]*PASS([[:space:]]|$)"
+JS_FAIL_RE="(^[[:space:]]*(✗[[:space:]]*)?(FAIL|MISS)([[:space:]:(]|$))|RESULT:[[:space:]]*[0-9/]*[[:space:]]*(FAIL|SOME FAILED)|:[[:space:]]*FAIL([[:space:]]|$)"
+PY_FAIL_RE="(^[[:space:]]*(✗[[:space:]]*)?(FAIL|MISS)([[:space:]:(]|$))|RESULT:[[:space:]]*[0-9/]*[[:space:]]*(FAIL|MISS|SOME FAILED)|:[[:space:]]*FAIL([[:space:]]|$)"
+
+report_js_test() {
+  local name="$1" desc="$2" outfile="$3" rc="$4"
+  if [ ! -f "$DIR/${name}.js" ]; then
     echo "  SKIP  $name — file not found"
     SKIP=$((SKIP + 1))
     return
   fi
-  
-  local output rc
-  output=$(node "$file" 2>&1); rc=$?
-  
+  local output
+  output=$(cat "$outfile" 2>/dev/null)
+
   # Count PASS/FAIL on the result TOKEN, not any line containing the word: a PASS line whose
   # label says "failed weeks are listed" is a pass, and a test that crashes before printing
   # anything is a failure (it used to be reported as "no assertions" and skipped).
   local p f skipped
-  p=$(echo "$output" | grep -cE "(^[[:space:]]*(✓[[:space:]]*)?PASS([[:space:]:(]|$))|RESULT:[[:space:]]*PASS|:[[:space:]]*PASS([[:space:]]|$)" || true)
-  f=$(echo "$output" | grep -cE "(^[[:space:]]*(✗[[:space:]]*)?(FAIL|MISS)([[:space:]:(]|$))|RESULT:[[:space:]]*[0-9/]*[[:space:]]*(FAIL|SOME FAILED)|:[[:space:]]*FAIL([[:space:]]|$)" || true)
+  p=$(echo "$output" | grep -cE "$PASS_RE" || true)
+  f=$(echo "$output" | grep -cE "$JS_FAIL_RE" || true)
   skipped=$(echo "$output" | grep -c "SKIP:" || true)
   if [ "$rc" -ne 0 ] && [ "$f" -eq 0 ] && [ "$skipped" -eq 0 ]; then
     # Non-zero exit with no printed failure = the script CRASHED. Even a crash after some
@@ -298,13 +306,52 @@ run_js_test test_mcp_worker     "Cloudflare MCP worker: the bake, Streamable HTT
 echo ""
 PYBUILD="$DIR/../build_seed.py"
 if [ -f "$DIR/test_flacco_split.py" ] && [ -f "$PYBUILD" ]; then
-  echo "═══ Python tests ═══"
   for pyt in test_live_adv_metrics test_flacco_split test_bake test_coord test_afc_nfc test_hc_hist test_hc_tables test_role_parse test_wiki_table test_ecr_py test_ecr_extract test_otc_extract test_sharp_pull test_sos_pull test_roster_moves test_roster_truth test_sumer_pull test_ktc_pull test_ktc_shape test_seed_refresh test_seed_cache test_sidecar_guard test_ol_pipeline test_state_block test_cfb_classes test_combine_prospect test_tc_projections test_market_archive test_inseason_truncate test_inseason_snaps test_def_pass_rush_rate test_draft_sim test_draft_history test_draft_playbook test_draft_corpus test_trade_corpus test_manager_profile test_weekly_charts test_cfb_ol_unit test_tc_mcp test_ol_team_fallbacks test_tendencies test_identity test_team_success_rate test_coaching_charting; do
-    [ -f "$DIR/${pyt}.py" ] || continue
-    output=$(python3 "$DIR/${pyt}.py" 2>&1) || true
+    [ -f "$DIR/${pyt}.py" ] && run_py_test "$pyt"
+  done
+else
+  echo "(Skipping Python tests — build_seed.py not found at $PYBUILD)"
+  SKIP=$((SKIP + 1))
+fi
+
+# Step 5: run everything that was queued, TEST_JOBS at a time, then report in queue order.
+if [ -z "$TEST_JOBS" ]; then
+  TEST_JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
+fi
+case "$TEST_JOBS" in ''|*[!0-9]*|0) TEST_JOBS=1 ;; esac
+RUN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/tc-suite.XXXXXX")
+trap 'rm -rf "$RUN_TMP"' EXIT
+# Parsed once, reused by every suite: each one loads the same multi-megabyte check.js.
+export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$RUN_TMP/v8}"
+
+i=0
+while [ "$i" -lt "${#Q_NAME[@]}" ]; do
+  if [ "${Q_KIND[$i]}" = "js" ]; then
+    [ -f "$DIR/${Q_NAME[$i]}.js" ] && printf '%s node %s\n' "$i" "$DIR/${Q_NAME[$i]}.js"
+  else
+    printf '%s python3 %s\n' "$i" "$DIR/${Q_NAME[$i]}.py"
+  fi
+  i=$((i + 1))
+done > "$RUN_TMP/jobs"
+echo "  (${#Q_NAME[@]} suites, $TEST_JOBS at a time)"
+# One line per job: index, interpreter, file. No path here may hold a space.
+RUN_TMP="$RUN_TMP" xargs -P "$TEST_JOBS" -L 1 sh -c \
+  '"$2" "$3" > "$RUN_TMP/$1.out" 2>&1; echo $? > "$RUN_TMP/$1.rc"' _ < "$RUN_TMP/jobs"
+
+PY_HEADER=0
+i=0
+while [ "$i" -lt "${#Q_NAME[@]}" ]; do
+  name="${Q_NAME[$i]}"
+  rc=$(cat "$RUN_TMP/$i.rc" 2>/dev/null || echo 1)
+  if [ "${Q_KIND[$i]}" = "js" ]; then
+    report_js_test "$name" "${Q_DESC[$i]}" "$RUN_TMP/$i.out" "$rc"
+  else
+    if [ "$PY_HEADER" -eq 0 ]; then echo ""; echo "═══ Python tests ═══"; PY_HEADER=1; fi
+    pyt="$name"
+    output=$(cat "$RUN_TMP/$i.out" 2>/dev/null)
     # Same token rule as the JS runner: count result markers, not any line containing the word.
-    p=$(echo "$output" | grep -cE "(^[[:space:]]*(✓[[:space:]]*)?PASS([[:space:]:(]|$))|RESULT:[[:space:]]*PASS|:[[:space:]]*PASS([[:space:]]|$)" || true)
-    f=$(echo "$output" | grep -cE "(^[[:space:]]*(✗[[:space:]]*)?(FAIL|MISS)([[:space:]:(]|$))|RESULT:[[:space:]]*[0-9/]*[[:space:]]*(FAIL|MISS|SOME FAILED)|:[[:space:]]*FAIL([[:space:]]|$)" || true)
+    p=$(echo "$output" | grep -cE "$PASS_RE" || true)
+    f=$(echo "$output" | grep -cE "$PY_FAIL_RE" || true)
     TOTAL=$((TOTAL + p + f))
     if [ "$f" -eq 0 ] && [ "$p" -eq 0 ] && echo "$output" | grep -q "^SKIP:"; then
       # Same as the JS runner: a test that declines to run (no numpy, no seed) is a skip, not a fail.
@@ -318,11 +365,9 @@ if [ -f "$DIR/test_flacco_split.py" ] && [ -f "$PYBUILD" ]; then
       echo "$output" | grep -iE "FAIL" | head -3 | sed 's/^/         /'
       FAIL=$((FAIL + 1))
     fi
-  done
-else
-  echo "(Skipping Python tests — build_seed.py not found at $PYBUILD)"
-  SKIP=$((SKIP + 1))
-fi
+  fi
+  i=$((i + 1))
+done
 
 # Summary
 echo ""

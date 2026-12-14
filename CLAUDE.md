@@ -40,7 +40,8 @@ parent needs to share with the frame has to be injected as source text (see `Str
 ## Running the tests
 
 ```bash
-tests/run_tests.sh          # rebuilds index.html, re-extracts check.js, runs everything (~12 min)
+tests/run_tests.sh          # rebuilds index.html, re-extracts check.js, runs everything (~3 min)
+TEST_JOBS=1 tests/run_tests.sh   # one suite at a time (~12 min) — for chasing a suite that only fails in company
 ```
 
 Three things about this that will otherwise confuse you:
@@ -60,6 +61,9 @@ Three things about this that will otherwise confuse you:
 
 3. **Run Python tests from the repository root.** Several resolve data with relative paths
    (`seeds/…`), so they quietly miss checks when run from inside `tests/`.
+
+Suites run several at a time, one process each (as many as the machine has cores). A suite must
+not write to a path another suite reads; give scratch files a per-process name.
 
 There is **no test discovery**. A file in `tests/` runs only if it is hand-registered near the
 bottom of `tests/run_tests.sh` with `run_js_test` / the Python equivalent. A new test file that

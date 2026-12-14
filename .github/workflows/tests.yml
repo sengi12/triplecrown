@@ -17,7 +17,7 @@ concurrency:
 jobs:
   suite:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,6 +26,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          # The four wheels below are ~150 MB of downloads; keyed on this file, where they are pinned.
+          cache: pip
+          cache-dependency-path: .github/workflows/tests.yml
 
       - name: Install test dependencies
         run: pip install --quiet 'pandas>=2.2' 'pyarrow>=16.0' 'scipy>=1.11' 'scikit-learn>=1.3'
