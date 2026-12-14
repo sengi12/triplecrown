@@ -5091,6 +5091,12 @@ button.la-cliff:hover{filter:brightness(1.25);}
 .la-swing-sdot{position:absolute;top:0;width:11px;height:11px;border-radius:50%;transform:translate(-50%,-50%);background:var(--surface);border:2px solid var(--muted2);pointer-events:auto;cursor:pointer;}
 .la-swing-sdot.la-swing-mine{border-color:var(--success);} .la-swing-sdot.la-swing-opp{border-color:var(--danger);}
 @media (prefers-reduced-motion:reduce){ .la-swing-callout{transition:none;} }
+/* Rankings over a stretch of weeks (80b-rankings-weeks.js): the shared week card above the
+   toolbar, and the PTS/G column with its rank at the position. */
+.rank-weeks{margin:0 0 8px;}
+.rankings-table td.c-fpg,.rankings-table th.c-fpg{white-space:nowrap;text-align:right;}
+.rankings-table td.c-fpg .pc-rank{margin-left:5px;}
+.rankings-table td.c-fpg .c-fpg-g{margin-left:5px;color:var(--muted);font-size:10px;}
 /* ── BAFL matchup card — ported from ../bafl (30-matchups.css + 76-projections.css) ──
    Team names live in a flex header above the table so the five narrow data columns fit any
    phone; the win-probability bar sits under the names; the PROJECTED line under that. */
@@ -7560,7 +7566,13 @@ function sidebarFptsTagTop(p, mode){
 function sidebarFptsStat(p, mode){
   const v = sidebarFptsPerGame(p, mode);
   if(v==null) return '';
-  return `<span class="share-stat fptsg-stat">Pts/G <b>${v.toFixed(1)}</b></span>`;
+  return `<span class="share-stat fptsg-stat">Pts/G <b>${v.toFixed(1)}</b>${_fptsPgRank(p, v, mode)}</span>`;
+}
+// His standing at the position in pts/game over the weeks on screen (64-pcard-rank.js).
+function _fptsPgRank(p, v, mode){
+  if(typeof leagueFptsPgChip!=='function' || !(typeof _rankChipsOn==='function' && _rankChipsOn())) return '';
+  const pos = mode==='qb' ? 'QB' : String((p && p.pos) || (mode==='rush' ? 'RB' : '')).toUpperCase();
+  return leagueFptsPgChip(pos, v, p && p.games_played);
 }
 function sidebarFptsTag(p, mode){
   const v = sidebarFptsPerGame(p, mode);
@@ -7580,7 +7592,7 @@ function sidebarFptsTag(p, mode){
     player:notePlayer,
     team:noteTeam,
     relevance:(mode==='rush')?'RB':'WR,TE,RB'
-  }, 'note-tag-hit');
+  }, 'note-tag-hit') + _fptsPgRank(p, v, mode);
 }
 function qbFptsPerGame(qb){
   if(activeSeason==='proj' || typeof scoringSettings==='undefined') return null;
@@ -7613,7 +7625,7 @@ function qbFptsTag(qb){
     player:notePlayer,
     team:noteTeam,
     relevance:'QB'
-  }, 'note-tag-hit');
+  }, 'note-tag-hit') + _fptsPgRank(qb, v, 'qb');
 }
 
 // 17-game pace for the season IN PROGRESS, from the aggregates already in HISTORY — the
@@ -12653,6 +12665,31 @@ if(typeof window!=='undefined' && window.addEventListener){
 if(typeof document!=='undefined' && document.addEventListener){
   document.addEventListener('scroll', (e)=>{ const t=e.target; if(t && t.classList && t.classList.contains('gc-body')) gcFeedWatchScroll(t); }, true);
 }
+
+// ── The wheel over the pinned block scrolls the plays ──────────────────────────
+// On the desktop feed layout the hero, the field and the tabs are pinned and only the
+// plays under them scroll (.gc-feedview-feed). A wheel turned while the pointer is over
+// the field therefore scrolled nothing: the pane that scrolls was the small strip below.
+// Hand that wheel to the plays. A vertical gesture only (a sideways one is the swipe
+// between games), and the listener is passive: nothing above the feed scrolls on its
+// own, so there is no default to cancel.
+function gcWheelToFeed(e){
+  try{
+    const t=e && e.target;
+    if(!t || !t.closest || e.ctrlKey) return false;
+    const dy=+e.deltaY||0;
+    if(!dy || Math.abs(+e.deltaX||0)>Math.abs(dy)) return false;
+    const head=t.closest('.gc-feedview-head'); if(!head) return false;
+    const fv=head.closest('.gc-feedview'); const feed=fv && fv.querySelector('.gc-feedview-feed');
+    if(!feed) return false;
+    const unit=e.deltaMode===1 ? 16 : (e.deltaMode===2 ? (feed.clientHeight||400) : 1);
+    feed.scrollTop+=dy*unit;
+    return true;
+  }catch(err){ return false; }
+}
+if(typeof document!=='undefined' && document.addEventListener){
+  document.addEventListener('wheel', gcWheelToFeed, {passive:true});
+}
 // ═════════════════════════════════════════════════════════════════════════════
 // Game detail — the play feed, the quarter line, the box score, the fantasy pane
 // ═════════════════════════════════════════════════════════════════════════════
@@ -17208,7 +17245,7 @@ function buildPlayerList(){
         passing_completions:qb.passing_completions,interceptions_thrown:qb.interceptions_thrown,
         rushing_yards:qb.qb_rush_yards,rushing_tds:qb.qb_rush_tds,rushing_attempts:qb.qb_rush_attempts,
         receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0,
-        proj_games:(qb.games!=null?Number(qb.games):null)});
+        proj_games:(qb.games!=null?Number(qb.games):null), games:Number(qb.games_played)||0});
     });
     // Roster fills (camp bodies merged in from the Sleeper DB so they're selectable) stay off
     // the board until they're given a share. Before this, whether a team's ~9 zero-point
@@ -17226,11 +17263,12 @@ function buildPlayerList(){
         const bp=teamBaseIndex(team).byName.get(p.name)||{};
         const ex=findPlayer(team,p.name);
         if(ex>=0){list[ex].receiving_yards=projYds;list[ex].receiving_tds=projTDs;list[ex].receptions=projRec;list[ex].receiving_targets=projTgts;
+          list[ex].games=Math.max(list[ex].games||0, Number(p.games_played)||0);
           if(p.player_id&&!list[ex].player_id)list[ex].player_id=p.player_id;}
         else pushPlayer({name:p.name,team,pos:p.pos,headshot:p.headshot,slug:p.slug,player_id:p.player_id||null,
           passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,
           rushing_yards:bp.rushing_yards||0,rushing_tds:bp.rushing_tds||bp.rushing_touchdowns||0,rushing_attempts:bp.rushing_attempts||0,
-          receiving_yards:projYds,receiving_tds:projTDs,receptions:projRec,receiving_targets:projTgts,fumbles_lost:0});
+          receiving_yards:projYds,receiving_tds:projTDs,receptions:projRec,receiving_targets:projTgts,fumbles_lost:0,games:Number(p.games_played)||0});
       });
     }
     if(state.rushing.shares){
@@ -17243,12 +17281,13 @@ function buildPlayerList(){
         const tds=parseFloat((p.td_share*totalRushTDs).toFixed(1));
         const ex=findPlayer(team,p.name);
         if(ex>=0){list[ex].rushing_yards=yds;list[ex].rushing_tds=tds;list[ex].rushing_attempts=att;
+          list[ex].games=Math.max(list[ex].games||0, Number(p.games_played)||0);
           if(p.player_id&&!list[ex].player_id)list[ex].player_id=p.player_id;}
         else{
           pushPlayer({name:p.name,team,pos:'RB',headshot:p.headshot,slug:p.slug,player_id:p.player_id||null,
             passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,
             rushing_yards:yds,rushing_tds:tds,rushing_attempts:att,
-            receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0});}
+            receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0,games:Number(p.games_played)||0});}
       });
     }
   });
@@ -17541,17 +17580,21 @@ async function ensureLeagueWindowPool(season, weeks){
   if(_lgWindowBusy[key]) return _lgWindowBusy[key];
   _lgWindowBusy[key]=(async()=>{
     try{
-      const perWeek=await Promise.all(weeks.map(w=>_lgWeekRows(season, w)));
+      // two weeks at a time (four position pulls each): a season-long window is 70-odd requests,
+      // and all at once is what Sleeper rate-limits and a phone stalls on. Finished weeks come
+      // back from Cache Storage without touching the network at all.
+      const perWeek=(typeof _tcPool==='function') ? await _tcPool(weeks.map(w=>()=>_lgWeekRows(season, w)), 2) : await Promise.all(weeks.map(w=>_lgWeekRows(season, w)));
       const acc={};
-      perWeek.forEach(rows=>rows.forEach(r=>{
+      perWeek.forEach(rows=>(rows||[]).forEach(r=>{
         if(!r || !r.player_id) return;
         const pos=r.position || (r.player&&r.player.position) || '';
         if(!/^(QB|RB|WR|TE)$/.test(pos)) return;
         const st=r.stats||{}; const k=String(r.player_id);
         const o=acc[k] || (acc[k]={player_id:k, name:(r.player?`${r.player.first_name||''} ${r.player.last_name||''}`.trim():'')||k, pos, team:r.team||null,
-          passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,rushing_yards:0,rushing_tds:0,rushing_attempts:0,receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0,games:0});
+          passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,rushing_yards:0,rushing_tds:0,rushing_attempts:0,receiving_yards:0,receiving_tds:0,receptions:0,receiving_targets:0,fumbles_lost:0,two_point_conversions:0,games:0});
         if(r.team) o.team=r.team;   // the team he was on in the latest week of the window
         for(const sk in LG_WINDOW_FIELDS){ const v=Number(st[sk]); if(Number.isFinite(v)) o[LG_WINDOW_FIELDS[sk]]+=v; }
+        o.two_point_conversions+=(Number(st.pass_2pt)||0)+(Number(st.rush_2pt)||0)+(Number(st.rec_2pt)||0);
       }));
       const list=Object.keys(acc).map(k=>acc[k]);
       _lgWindowPools[key]=list; _lgDistCache={}; _lgDistSig=null;
@@ -17689,6 +17732,54 @@ function leagueRankChipFromArray(vals, value, dir, who, lessBetter){
   const sorted=vals.filter(v=>Number.isFinite(+v)).map(Number).sort((a,b)=>a-b);
   const rank=_lgRankIn(sorted, value, dir);
   return _lgRankChipHtml(rank, sorted.length, who||'players', !!lessBetter);
+}
+// ── Fantasy points per game, ranked at the position ────────────────────────────────
+// The pts/g beside a player on the Passing / Receiving / Rushing tabs, ranked against his
+// position over the same weeks: the season pool with no filter on, the window pool with one.
+// The pool's number is computed the way the row's is (sidebarFptsPerGame: catches, yards and
+// touchdowns; qbFptsPerGame: passing and rushing), so like ranks against like. A man who
+// barely played does not get to lead a per-game table: the pool is everyone with at least a
+// third of the most games anyone at the position played in the span.
+function _lgFpgOf(p, qb){
+  const sc=(typeof scoringSettings!=='undefined') ? scoringSettings : null;
+  const g=+p.games||0;
+  if(!sc || !(g>0)) return null;
+  let f=0;
+  if(qb){
+    f+=(+p.passing_yards||0)/(sc.passing_yards_yardage||25)*(sc.passing_yards_points!=null?sc.passing_yards_points:1);
+    f+=(+p.passing_tds||0)*(sc.passing_touchdowns||4);
+    f+=(+p.interceptions_thrown||0)*(sc.interceptions_thrown||-2);
+    f+=(+p.rushing_yards||0)/(sc.rushing_yards_yardage||10)*(sc.rushing_yards_points!=null?sc.rushing_yards_points:1);
+    f+=(+p.rushing_tds||0)*(sc.rushing_touchdowns||6);
+  }else{
+    f+=(+p.receptions||0)*(sc.receptions||0);
+    f+=(+p.receiving_yards||0)/(sc.receiving_yards_yardage||10);
+    f+=(+p.receiving_tds||0)*(sc.receiving_touchdowns||6);
+    f+=(+p.rushing_yards||0)/(sc.rushing_yards_yardage||10);
+    f+=(+p.rushing_tds||0)*(sc.rushing_touchdowns||6);
+  }
+  return f/g;
+}
+function _lgFpgDist(pos){
+  const sig=(typeof buildPlayerScoringSig==='function') ? buildPlayerScoringSig() : '';
+  return _lgCache('g|'+pos+'|'+sig, (list)=>{
+    const rows=[]; let most=0;
+    for(let i=0;i<list.length;i++){ const p=list[i]; if(p.pos!==pos) continue; const g=+p.games||0; if(g>0){ rows.push(p); if(g>most) most=g; } }
+    const min=Math.max(1, Math.ceil(most/3));
+    const vals=[];
+    for(let i=0;i<rows.length;i++){ if((+rows[i].games||0)<min) continue; const v=_lgFpgOf(rows[i], pos==='QB'); if(v!=null) vals.push(v); }
+    return {vals:vals.sort((a,b)=>a-b), min};
+  });
+}
+// The chip for one player's pts/g. `games` is his own count: under the floor he gets no chip
+// (he is not in the table he would be ranked in).
+function leagueFptsPgChip(pos, value, games){
+  pos=String(pos||'').toUpperCase();
+  if(!/^(QB|RB|WR|TE)$/.test(pos) || value==null || !Number.isFinite(+value)) return '';
+  const d=_lgFpgDist(pos);
+  if(!d || d.vals.length<2 || (games!=null && (+games||0)<d.min)) return '';
+  const rank=_lgRankIn(d.vals, +value, 'hi');
+  return _lgRankChipHtml(Math.min(rank, d.vals.length), d.vals.length, `${pos}s in pts/game (min ${d.min} game${d.min===1?'':'s'})`, false);
 }
 // Chips render on the live season, past seasons, AND the editable projection tab — anywhere
 // buildPlayerList has a pool to rank against.
@@ -30130,6 +30221,8 @@ function rankingsRenderCacheKey(teamScoped){
     String(typeof tcOwnerStamp==='function' ? tcOwnerStamp() : ''),   // owner column follows the synced league
     // Column customization (hide/reorder) changes the header AND every row.
     (typeof rankColPrefs!=='undefined' && rankColPrefs) ? JSON.stringify(rankColPrefs) : '',
+    // The week window on the board, and whether its numbers have landed (80b-rankings-weeks.js).
+    (typeof rankWeekSig==='function') ? rankWeekSig(teamScoped) : '',
   ].join('|');
 }
 
@@ -30156,6 +30249,7 @@ function renderRankings(){
   _rankingsScrollTargetY = null;       // stale deep-restore targets die with the old stream
   _rankingsScrollTargetWrapY = null;   // (handlers that want one set it AFTER their render)
   const teamScoped = (rankScope==='team' && currentTeam);
+  if(typeof rankWeekSortSync==='function') rankWeekSortSync(teamScoped);
   const cacheKey = rankingsRenderCacheKey(teamScoped);
   const cachedHtml = rankingsRenderCacheGet(cacheKey);
   if(cachedHtml){
@@ -30214,6 +30308,15 @@ function renderRankings(){
     </div>`;
   }
   if(teamScoped) all=all.filter(p=>p.team===currentTeam);
+  // A week window on the board: the rows become that stretch (totals, FPTS, VOR, pts/game and
+  // its rank at the position). While the window's numbers load the season board stands.
+  const weekWin = (typeof rankWeekWindow==='function') ? rankWeekWindow(teamScoped) : null;
+  const weekRows = weekWin ? rankApplyWeekWindow(all, weekWin) : null;
+  const weekActive = !!weekRows;
+  if(weekActive) all=weekRows;
+  const weekCard = (typeof rankWeekCardHTML==='function') ? rankWeekCardHTML(teamScoped) : '';
+  if(!all.length && weekActive){document.getElementById('content').innerHTML=
+    `${weekCard}<div class="empty"><div class="empty-title">No games in these weeks</div><div class="empty-body">Nobody on the board played in the weeks picked. Widen the filter or reset it.</div></div>`;return;}
   if(!all.length){document.getElementById('content').innerHTML=
     `${teamScoped?`${teamHeader}<div class="phase-tabs la-icon-tabs">${tabBar()}</div>`:''}<div class="empty"><div class="empty-icon">${TC_ICON("trophy","tc-ico-lg")}</div>
      <div class="empty-title">No projections yet</div><div class="empty-body">Set at least one team's stats to see rankings.</div></div>`;return;}
@@ -30261,7 +30364,7 @@ function renderRankings(){
   // Live view, Δ column opted in: annotate every row with its pace vs the kickoff baseline
   // BEFORE sorting so the column sorts through the generic numeric comparator.
   const liveView = (typeof currentProjViewMode==='function' && currentProjViewMode()==='live');
-  const paceActive = (liveView && typeof rankLiveDelta!=='undefined' && rankLiveDelta
+  const paceActive = (!weekActive && liveView && typeof rankLiveDelta!=='undefined' && rankLiveDelta
     && typeof buildPaceIndex==='function' && !!buildPaceIndex());
   if(paceActive){
     view.forEach(p=>{
@@ -30463,7 +30566,7 @@ function renderRankings(){
   // is its own opt-in column set and ignores group prefs.
   const statGroupsVisible = advActive ? [] : ['rush','rec','pass'].filter(g=>!hiddenCols.has('grp_'+g));
   const nStatColsVis = advActive ? nStatCols : statGroupsVisible.length*4;
-  const totalCols = metaOrder.length + (paceActive && metaOrder.includes('fpts') ? 1 : 0) + nStatColsVis;
+  const totalCols = metaOrder.length + (paceActive && metaOrder.includes('fpts') ? 1 : 0) + (weekActive ? 1 : 0) + nStatColsVis;
   const pickLineRow=(round)=>`<tr class="rank-pickline"><td colspan="${totalCols}">
     <span class="rank-pickline-lbl" data-pick="${round==1?'Your pick · next up':`Your pick #${round}`}">▸ Your pick ${round==1?'(next up)':`#${round}`} projected here</span></td></tr>`;
 
@@ -30607,7 +30710,7 @@ function renderRankings(){
     }
     const starCls=(typeof isDraftStar==='function' && isDraftStar(p)) ? ' rank-starred' : '';
     rowChunks.push(`<tr class="${p.drafted?'drafted':''}${fadeCls}${starCls}" data-star-row="${escAttr(String(p.player_id||p.name))}" data-rank-search="${pSearchAttr}" data-rank-pos="${p.pos}" data-rank-vor="${p.vor>0?'1':'0'}"${rankIsRookie(p)?' data-rank-rk="1"':''}${volAttrs}${rankNoteScopeAttrs(p)}>
-    ${metaOrder.map(k=>metaTd[k]).join('\n    ')}
+    ${metaOrder.map(k=>metaTd[k]).join('\n    ')}${weekActive?rankFpgCellHtml(p):''}
     ${statCells}
   </tr>`);
     if(!p.drafted) undraftedSeen++;
@@ -30723,6 +30826,7 @@ function renderRankings(){
         </div></div>`;
       })() : ''}
       ${(!following && leaguePickerState.open) ? renderLeaguePicker() : ''}
+      ${weekCard}
       <div class="rank-toolbar">
         <div class="rank-toolbar-row">
           <div class="pos-filter" onscroll="_rankPosFilterEdge(this)">${posBtns}</div>
@@ -30774,7 +30878,7 @@ function renderRankings(){
           age: ()=>th('age','AGE','','c-age',true,'age'),
           apy: ()=>th('apy','APY','','c-apy',false,'apy'),
           fa: ()=>th('fa','FA','','c-fa',false,'fa'),
-        })[k]()).join('')}
+        })[k]()).join('')}${weekActive?th('fpg','PTS/G',`WK ${weekWin.lo===weekWin.hi?weekWin.lo:weekWin.lo+'–'+weekWin.hi}`,'c-fpg'):''}
         ${advActive
           ? sumerView.cols.map((label,ci)=>{const key='sumer:'+label;const on=rankSortKey===key;
               const est=!!(sumerView.est && sumerView.est.has(label));
@@ -31350,6 +31454,173 @@ if(typeof TC_INFO_BOOK!=='undefined'){
       0 or below = replaceable from waivers. On a position filter (sorted by FPTS or VOR),
       the board draws the replacement line right in the table.`;
   };
+}
+// ═════════════════════════════════════════════════════════════════════════════
+// Rankings over a stretch of weeks
+// ═════════════════════════════════════════════════════════════════════════════
+// On a real season (the one in progress or a past one) the Rankings board carries the same
+// week card the team tabs and the league-wide Advanced page draw. Narrow it — a span, or
+// picked weeks — and the board is that stretch: every stat column, FPTS and VOR summed over
+// those weeks, with points per game and where that ranks at the position beside it.
+//
+// Cost is the thing to protect here. Nothing happens until a window is set. Then the numbers
+// come from the league window pool the rank chips already build (64-pcard-rank.js): Sleeper's
+// week rows, read through fetchWeekStats — memory first, Cache Storage for a finished week,
+// the network only for a week never seen — and summed once per (season, weeks). A board for
+// a window is rendered once and kept by the render cache like any other board; the season
+// board is untouched while a window loads.
+// The window is the league-wide one (ADV_LEAGUE_RANGE_KEY), so the Advanced page and this
+// board look at the same weeks.
+const RANK_WINDOW_STATS=['passing_yards','passing_tds','passing_attempts','passing_completions','interceptions_thrown',
+  'rushing_yards','rushing_tds','rushing_attempts','receiving_yards','receiving_tds','receptions','receiving_targets','fumbles_lost','two_point_conversions'];
+let _rankWeekDrag=null;   // [lo, hi] while a thumb is down
+
+// Can this board be windowed at all? A real season, the whole league, not mid-draft.
+function rankWeeksAvailable(teamScoped){
+  if(teamScoped) return false;                       // a team's own tab has the team's card
+  if(typeof activeSeason==='undefined' || !/^\d{4}$/.test(String(activeSeason))) return false;
+  if(typeof draftId!=='undefined' && draftId) return false;
+  if(typeof ktcGameState!=='undefined' && ktcGameState && ktcGameState.active) return false;
+  return typeof ADV_LEAGUE_RANGE_KEY!=='undefined' && typeof getSharedWeekRange==='function' && typeof weekRangeCardHTML==='function';
+}
+// The window on the board, or null for the whole season: {season, weeks, key, lo, hi}.
+function rankWeekWindow(teamScoped){
+  if(!rankWeeksAvailable(teamScoped)) return null;
+  const s=String(activeSeason);
+  const [lo,hi]=getSharedWeekRange(ADV_LEAGUE_RANGE_KEY, s);
+  const picks=(typeof weekPicks==='function') ? weekPicks(ADV_LEAGUE_RANGE_KEY, s) : new Set();
+  if(!(lo>1 || hi<18 || picks.size)) return null;
+  const played=(typeof tcSeasonPlayedWeek==='function') ? tcSeasonPlayedWeek(s) : 18;
+  const weeks=picks.size ? [...picks].filter(w=>w<=played).sort((a,b)=>a-b)
+    : Array.from({length:Math.max(0, Math.min(hi,played)-lo+1)}, (_,i)=>lo+i);
+  if(!weeks.length) return null;
+  if(!picks.size && weeks.length>=played && lo<=1) return null;     // every week played IS the season
+  return {season:s, weeks, key:`${s}:${weeks.join(',')}`, lo:weeks[0], hi:weeks[weeks.length-1]};
+}
+function rankWeekPool(win){ return (win && typeof _lgWindowPools!=='undefined' && _lgWindowPools[win.key]) || null; }
+// For the render cache: which window, and whether its numbers have landed.
+function rankWeekSig(teamScoped){
+  const win=rankWeekWindow(teamScoped);
+  const open=(typeof _wrChipsOpen!=='undefined' && _wrChipsOpen) ? 'o' : '';
+  if(!win) return rankWeeksAvailable(teamScoped) ? 'wk:all'+open : '';
+  return `wk:${win.key}:${rankWeekPool(win)?1:0}${open}`;
+}
+// Put the window's totals on the board's rows. Returns the rows that played in it, each with
+// games, fpg and (where he has the games) pos_fpg_rank / pos_fpg_n; null while the pool loads.
+function rankApplyWeekWindow(all, win){
+  const pool=rankWeekPool(win);
+  if(!pool){
+    if(typeof ensureLeagueWindowPool==='function' && typeof fetchWeekStats==='function') ensureLeagueWindowPool(win.season, win.weeks);
+    return null;
+  }
+  let idx=pool._rankIdx;
+  if(!idx){
+    idx={byId:new Map(), byName:new Map()};
+    const norm=(typeof ecrNormName==='function') ? ecrNormName : (s=>String(s||'').toLowerCase());
+    pool.forEach(r=>{ idx.byId.set(String(r.player_id), r); idx.byName.set(norm(r.name)+'|'+r.pos, r); });
+    Object.defineProperty(pool, '_rankIdx', {value:idx, enumerable:false});
+  }
+  const norm=(typeof ecrNormName==='function') ? ecrNormName : (s=>String(s||'').toLowerCase());
+  const out=[];
+  for(let i=0;i<all.length;i++){
+    const p=all[i];
+    const r=(p.player_id!=null && idx.byId.get(String(p.player_id))) || idx.byName.get(norm(p.name)+'|'+p.pos);
+    if(!r || !(r.games>0)) continue;
+    for(let k=0;k<RANK_WINDOW_STATS.length;k++){ const f=RANK_WINDOW_STATS[k]; p[f]=+r[f]||0; }
+    p.games=r.games;
+    p.fpts=calcFpts(p);
+    p.fpg=p.fpts/r.games;
+    p.ypc=(p.rushing_attempts>0) ? p.rushing_yards/p.rushing_attempts : 0;
+    p.pos_fpg_rank=null;
+    out.push(p);
+  }
+  // points per game at the position, among those with a third of the most games played there
+  const byPos={};
+  out.forEach(p=>{ (byPos[p.pos]||(byPos[p.pos]=[])).push(p); });
+  Object.keys(byPos).forEach(pos=>{
+    const rows=byPos[pos]; let most=0; rows.forEach(p=>{ if(p.games>most) most=p.games; });
+    const min=Math.max(1, Math.ceil(most/3));
+    const q=rows.filter(p=>p.games>=min).sort((a,b)=>b.fpg-a.fpg);
+    q.forEach((p,i)=>{ p.pos_fpg_rank=(i>0 && q[i-1].fpg===p.fpg) ? q[i-1].pos_fpg_rank : i+1; p.pos_fpg_n=q.length; p.pos_fpg_min=min; });
+  });
+  if(typeof computeVOR==='function') computeVOR(out);
+  return out;
+}
+// The PTS/G cell: the number, and the position rank as a quartile-coloured tag.
+function rankFpgCellHtml(p){
+  if(p.fpg==null) return '<td class="c-fpg"></td>';
+  let tag='';
+  if(p.pos_fpg_rank){
+    const q=p.pos_fpg_n>1 ? (p.pos_fpg_rank-1)/(p.pos_fpg_n-1) : 0;
+    const cls=q<=0.25?'rk-good':q<=0.5?'rk-okhi':q<=0.75?'rk-oklo':'rk-bad';
+    tag=`<span class="pc-rank ${cls}" title="${escAttr(`${ordinal(p.pos_fpg_rank)} of ${p.pos_fpg_n} ${p.pos}s in points per game over these weeks (min ${p.pos_fpg_min} game${p.pos_fpg_min===1?'':'s'})`)}">${p.pos}${p.pos_fpg_rank}</span>`;
+  }
+  return `<td class="c-fpg" title="${escAttr(`${p.fpts.toFixed(1)} fantasy points in ${p.games} game${p.games===1?'':'s'}`)}"><span class="num">${p.fpg.toFixed(1)}</span>${tag}<small class="c-fpg-g">${p.games}g</small></td>`;
+}
+
+// A window is read by points per game, so the board sorts that way the moment its numbers
+// land (once: any header tapped after that is the reader's choice), and goes back to what it
+// was when the window is lifted.
+let _rankWeekSorted=false, _rankWeekPrevSort=null;
+function rankWeekSortSync(teamScoped){
+  const win=rankWeekWindow(teamScoped);
+  if(win && rankWeekPool(win)){
+    if(!_rankWeekSorted){ _rankWeekPrevSort=[rankSortKey, rankSortDir]; rankSortKey='fpg'; rankSortDir=-1; _rankWeekSorted=true; }
+  }else if(!win){
+    if(_rankWeekSorted && _rankWeekPrevSort && rankSortKey==='fpg'){ rankSortKey=_rankWeekPrevSort[0]; rankSortDir=_rankWeekPrevSort[1]; }
+    else if(rankSortKey==='fpg'){ rankSortKey=(typeof rankDefaultSortKey==='function') ? rankDefaultSortKey() : 'ecr'; rankSortDir=-1; }
+    _rankWeekSorted=false; _rankWeekPrevSort=null;
+  }
+}
+
+// ── The card ──────────────────────────────────────────────────────────────────
+function rankWeekCardHTML(teamScoped){
+  if(!rankWeeksAvailable(teamScoped)) return '';
+  const s=String(activeSeason), team=ADV_LEAGUE_RANGE_KEY;
+  const [lo,hi]=getSharedWeekRange(team, s);
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
+  const played=(typeof tcSeasonPlayedWeek==='function') ? tcSeasonPlayedWeek(s) : maxWk;
+  const win=rankWeekWindow(teamScoped);
+  const rail=(typeof renderWeekNumberRail==='function') ? renderWeekNumberRail('wr-week-adv', {pickTeam:team, season:s}) : '';
+  return `<div class="rank-weeks">${weekRangeCardHTML({
+    team, season:s, lo, hi, maxWk, played, league:true,
+    active:!!win, loading:!!(win && !rankWeekPool(win)),
+    idPrefix:'rk-wr',
+    onDrag:(which)=>`rankWeekDrag('${which}',this.value)`,
+    onCommit:'rankWeekCommit()',
+    onReset:'rankWeekReset()',
+    rail,
+  })}</div>`;
+}
+function rankWeekDrag(which, val){
+  const s=String(activeSeason), team=ADV_LEAGUE_RANGE_KEY;
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
+  const played=(typeof tcSeasonPlayedWeek==='function') ? tcSeasonPlayedWeek(s) : maxWk;
+  const cur=_rankWeekDrag || getSharedWeekRange(team, s);
+  let lo=Math.min(cur[0], played), hi=Math.min(cur[1], played);
+  const n=Math.max(1, Math.min(played, parseInt(val,10)||1));
+  if(which==='lo') lo=Math.min(n, hi); else hi=Math.max(n, lo);
+  _rankWeekDrag=[lo,hi];
+  if(typeof document==='undefined') return;
+  const loEl=document.getElementById(`rk-wr-lo-${team}`); if(loEl) loEl.textContent=lo;
+  const hiEl=document.getElementById(`rk-wr-hi-${team}`); if(hiEl) hiEl.textContent=hi;
+  const fill=document.getElementById(`rk-wr-fill-${team}`), span=Math.max(1, maxWk-1);
+  if(fill){ fill.style.left=((lo-1)/span*100)+'%'; fill.style.right=((maxWk-hi)/span*100)+'%'; }
+}
+function rankWeekCommit(){
+  const s=String(activeSeason), team=ADV_LEAGUE_RANGE_KEY;
+  const next=_rankWeekDrag || getSharedWeekRange(team, s);
+  _rankWeekDrag=null;
+  setSharedWeekRange(team, s, next[0], next[1]);
+  if(typeof setSharedWeekPicks==='function') setSharedWeekPicks(team, s, null);   // a span, not picks
+  if(typeof renderContent==='function') renderContent();
+}
+function rankWeekReset(){
+  const s=String(activeSeason), team=ADV_LEAGUE_RANGE_KEY;
+  _rankWeekDrag=null;
+  setSharedWeekRange(team, s, 1, 18);
+  if(typeof setSharedWeekPicks==='function') setSharedWeekPicks(team, s, null);
+  if(typeof renderContent==='function') renderContent();
 }
 // ── Keep Trade Cut mini-game (rankings personalization loop) ───────────────
 // Lightweight preference game layered on top of Full Rankings. Each round presents

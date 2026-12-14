@@ -629,7 +629,13 @@ function sidebarFptsTagTop(p, mode){
 function sidebarFptsStat(p, mode){
   const v = sidebarFptsPerGame(p, mode);
   if(v==null) return '';
-  return `<span class="share-stat fptsg-stat">Pts/G <b>${v.toFixed(1)}</b></span>`;
+  return `<span class="share-stat fptsg-stat">Pts/G <b>${v.toFixed(1)}</b>${_fptsPgRank(p, v, mode)}</span>`;
+}
+// His standing at the position in pts/game over the weeks on screen (64-pcard-rank.js).
+function _fptsPgRank(p, v, mode){
+  if(typeof leagueFptsPgChip!=='function' || !(typeof _rankChipsOn==='function' && _rankChipsOn())) return '';
+  const pos = mode==='qb' ? 'QB' : String((p && p.pos) || (mode==='rush' ? 'RB' : '')).toUpperCase();
+  return leagueFptsPgChip(pos, v, p && p.games_played);
 }
 function sidebarFptsTag(p, mode){
   const v = sidebarFptsPerGame(p, mode);
@@ -649,7 +655,7 @@ function sidebarFptsTag(p, mode){
     player:notePlayer,
     team:noteTeam,
     relevance:(mode==='rush')?'RB':'WR,TE,RB'
-  }, 'note-tag-hit');
+  }, 'note-tag-hit') + _fptsPgRank(p, v, mode);
 }
 function qbFptsPerGame(qb){
   if(activeSeason==='proj' || typeof scoringSettings==='undefined') return null;
@@ -682,7 +688,7 @@ function qbFptsTag(qb){
     player:notePlayer,
     team:noteTeam,
     relevance:'QB'
-  }, 'note-tag-hit');
+  }, 'note-tag-hit') + _fptsPgRank(qb, v, 'qb');
 }
 
 // 17-game pace for the season IN PROGRESS, from the aggregates already in HISTORY — the

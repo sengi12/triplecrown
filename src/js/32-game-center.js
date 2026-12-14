@@ -1073,3 +1073,28 @@ if(typeof window!=='undefined' && window.addEventListener){
 if(typeof document!=='undefined' && document.addEventListener){
   document.addEventListener('scroll', (e)=>{ const t=e.target; if(t && t.classList && t.classList.contains('gc-body')) gcFeedWatchScroll(t); }, true);
 }
+
+// ── The wheel over the pinned block scrolls the plays ──────────────────────────
+// On the desktop feed layout the hero, the field and the tabs are pinned and only the
+// plays under them scroll (.gc-feedview-feed). A wheel turned while the pointer is over
+// the field therefore scrolled nothing: the pane that scrolls was the small strip below.
+// Hand that wheel to the plays. A vertical gesture only (a sideways one is the swipe
+// between games), and the listener is passive: nothing above the feed scrolls on its
+// own, so there is no default to cancel.
+function gcWheelToFeed(e){
+  try{
+    const t=e && e.target;
+    if(!t || !t.closest || e.ctrlKey) return false;
+    const dy=+e.deltaY||0;
+    if(!dy || Math.abs(+e.deltaX||0)>Math.abs(dy)) return false;
+    const head=t.closest('.gc-feedview-head'); if(!head) return false;
+    const fv=head.closest('.gc-feedview'); const feed=fv && fv.querySelector('.gc-feedview-feed');
+    if(!feed) return false;
+    const unit=e.deltaMode===1 ? 16 : (e.deltaMode===2 ? (feed.clientHeight||400) : 1);
+    feed.scrollTop+=dy*unit;
+    return true;
+  }catch(err){ return false; }
+}
+if(typeof document!=='undefined' && document.addEventListener){
+  document.addEventListener('wheel', gcWheelToFeed, {passive:true});
+}
