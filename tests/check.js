@@ -21375,7 +21375,7 @@ function _schemeIdentityBody(team, season){
     ghost:(ghostP && ghostP[r.i][team]) ? ghostP[r.i][team].pct : null})),
     {families, pick:pick&&pick.key, hub:team, hubSub:side==='off'?'OFFENSE':'DEFENSE', aria:`${tmName} ${sideWord} identity, ${_identWindowLabel(weeks)}: sixteen traits by league percentile`});
   const ghostNote=whole ? '' : '<span class="id-key"><i class="g"></i>season to date</span>';
-  const wheelCard=`<div class="tn-card id-wheel-card"><div class="tn-h">${escHtml(tmName)} ${sideWord} <small>${escHtml(_identWindowLabel(weeks))} · wedge = league percentile</small></div>
+  const wheelCard=`<div class="tn-card id-wheel-card"><div class="id-resize" title="Drag to resize · double-click to reset" onpointerdown="_schemeIdentityResizeStart(event)" ondblclick="_schemeIdentityResizeReset()"></div><div class="tn-h">${escHtml(tmName)} ${sideWord} <small>${escHtml(_identWindowLabel(weeks))} · wedge = league percentile</small></div>
     ${wheel}<div class="id-keys"><span class="id-key"><i class="r"></i>50th percentile</span>${ghostNote}<span class="id-key">tap a wedge for its weeks</span></div></div>`;
 
   // the trait in focus: its number, where that ranks, and its line across the weeks
@@ -21394,13 +21394,14 @@ function _schemeIdentityBody(team, season){
     <div class="id-sub">Stays away from</div>${ranked.slice(-3).reverse().map(sigRow).join('')}</div>`;
 
   const sim=_identSimilar(pcts, team, 4);
-  const simCard=sim.length ? `<div class="tn-card"><div class="tn-h">Most similar ${side==='off'?'offenses':'defenses'} <small>100 less the average percentile gap</small></div>
+  const simCard=sim.length ? `<div class="tn-card id-sim"><div class="tn-h">Most similar ${side==='off'?'offenses':'defenses'} <small>100 less the average percentile gap</small></div>
     ${sim.map(s=>`<div class="id-row" onclick="openTeamCoachingScheme('${escAttr(s.team)}',{tab:'identity',season:'${escAttr(String(season))}',from:'identity'})"><span class="lbl">${escHtml((typeof teamDisplayName==='function')?teamDisplayName(s.team):s.team)}</span><div class="id-simbar"><div style="width:${Math.max(0,Math.min(100,s.sim)).toFixed(0)}%"></div></div><b>${s.sim.toFixed(0)}%</b></div>`).join('')}</div>` : '';
 
   // the table under the picture: every trait spelled out, with the league beside it
   const listRows=rows.map(r=>`<div class="id-row${pick&&pick.key===r.key?' on':''}" onclick="_schemeIdentitySet('pick','${escAttr(r.key)}')"><span class="lbl"><i class="id-sw" style="background:${_IDENT_FAMILY_COLOR[r.fam%4]}"></i>${escHtml(r.label)}</span><div class="id-simbar"><div style="width:${r.pct==null?0:Math.max(2,r.pct).toFixed(0)}%;background:${_IDENT_FAMILY_COLOR[r.fam%4]}"></div></div><b>${escHtml(_identFmt(r.v, r.kind))}<small>lg ${escHtml(_identFmt(r.med, r.kind))}</small></b>${_identStamp(r.rank, r.n)}</div>`).join('');
   const listCard=`<div class="tn-card id-list"><div class="tn-h">All sixteen <small>value · league median · rank (1st = most of it)</small></div>${listRows}</div>`;
-  return `<div class="tn-grid id-grid">${wheelCard}${focusCard}${sigCard}${simCard}${listCard}</div>`;
+  const ww=_identWheelWidth();
+  return `<div class="tn-grid id-grid${ww?' id-sized':''}${ww && _identWheelTwoUp(ww, _identGridWidth())?' id-two':''}"${ww?` style="--id-wheel-w:${ww}px"`:''}>${wheelCard}${focusCard}${sigCard}${simCard}${listCard}</div>`;
 }
 
 function _identPlayed(blk){ return Math.max(1, Math.max.apply(null, blk.weeks)); }
@@ -21523,6 +21524,55 @@ function _schemeRenderIdentity(p){
   const warn=pend.length ? `<span class="scheme-insights-pill warn">${escHtml(pend.join(' + '))} ${live ? 'pending' : 'not available for this season'}</span>` : '';
   const head=`<div class="scheme-insights-head"><span><span class="scheme-insights-pill${live?' neutral':''}">Identity · ${escHtml(season)}${live?' · live':''}</span>${about}${warn}</span><span class="scheme-insights-sample">${blk.weeks.length} weeks · ${Object.keys(blk.teams).length} teams ranked</span></div>`;
   return `<div class="scheme-insights-wrap scheme-tend scheme-ident">${head}${_schemeIdentityControls(blk, team, season)}<div id="schemeIdentBody">${_schemeIdentityBody(team, season)}</div></div>`;
+}
+
+// ── Resizable wheel (desktop) ──────────────────────────────────────────────────────────────
+// The wheel card's right edge drags; the grid's first column takes the width and the other
+// cards reflow into what is left. The width is remembered, and a double-click gives it back.
+const IDENT_WHEEL_KEY='tc_ident_wheel_w', IDENT_WHEEL_MIN=300, IDENT_REST_MIN=340, IDENT_THREE_MIN=640;
+function _identWheelWidth(){
+  try{ const v=parseInt(localStorage.getItem(IDENT_WHEEL_KEY),10); return v>=IDENT_WHEEL_MIN ? v : 0; }catch(e){ return 0; }
+}
+function _identWheelClamp(w, gridW){
+  const max=Math.max(IDENT_WHEEL_MIN, (gridW||0)-IDENT_REST_MIN);
+  return Math.round(Math.max(IDENT_WHEEL_MIN, Math.min(max, w)));
+}
+// Past this the two cards beside the wheel no longer fit side by side: they stack in one column
+// and the wheel runs the height of both.
+function _identWheelTwoUp(w, gridW){ return (gridW||0)-w < IDENT_THREE_MIN; }
+function _identGridWidth(){
+  if(typeof document!=='undefined'){
+    const g=document.querySelector && document.querySelector('.scheme-ident .id-grid');
+    if(g && g.clientWidth) return g.clientWidth;
+  }
+  const vw=(typeof window!=='undefined' && window.innerWidth) || 1280;
+  return Math.min(1120, vw*0.95)-70;
+}
+function _schemeIdentityResizeStart(e){
+  const h=e.currentTarget||e.target, grid=h.closest('.id-grid'), card=h.closest('.id-wheel-card');
+  if(!grid || !card) return;
+  e.preventDefault();
+  const x0=e.clientX, w0=card.getBoundingClientRect().width;
+  let w=w0;
+  try{ h.setPointerCapture(e.pointerId); }catch(_){}
+  grid.classList.add('id-resizing');
+  const move=(ev)=>{
+    w=_identWheelClamp(w0+(ev.clientX-x0), grid.clientWidth);
+    grid.classList.add('id-sized'); grid.classList.toggle('id-two', _identWheelTwoUp(w, grid.clientWidth));
+    grid.style.setProperty('--id-wheel-w', w+'px');
+  };
+  const up=()=>{
+    h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+    grid.classList.remove('id-resizing');
+    if(w!==w0){ try{ localStorage.setItem(IDENT_WHEEL_KEY, String(w)); }catch(_){} }
+  };
+  h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+}
+function _schemeIdentityResizeReset(){
+  try{ localStorage.removeItem(IDENT_WHEEL_KEY); }catch(_){}
+  if(typeof document==='undefined') return;
+  const grid=document.querySelector('.scheme-ident .id-grid');
+  if(grid){ grid.classList.remove('id-sized'); grid.classList.remove('id-two'); grid.style.removeProperty('--id-wheel-w'); }
 }
 // nflverse season roster for a team, or null. Only for COMPLETED seasons — on the projection
 // season the roster is a moving target and Spotrac's offseason moves are the real story.
