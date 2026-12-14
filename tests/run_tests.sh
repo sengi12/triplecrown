@@ -219,6 +219,7 @@ run_js_test test_target_map      "Target map: every target drawn at its depth an
 run_js_test test_seed_names      "Seed names: a Sleeper name finds the nflverse key (Joshua/Josh Palmer), exact first, then alias, then the lone teammate; ambiguous or unknown stays plain"
 run_js_test test_ol_window       "Offensive line by week window + the O-Line pane: unpublished PFR fields stay missing (never 0 / 32nd), pbp fields keep real zeros, the per-game run-blocking score averages what exists, the form boards and the Season pane"
 run_js_test test_tendencies_tab  "The Playbook's Tendencies tab: team vs league on paper, ranks, the live season in the season row, the sheet left as one page whose scripts parse"
+run_js_test test_identity_tab  "The Playbook's Identity tab: per-week counts summed over the weeks picked, ranked into league percentiles and drawn as a wheel for either side of the ball; the trait's weekly line, signature, similar teams and table; byes and missing charting read honestly"
 run_js_test test_playbook_charting  "The Playbook on charted sets for the season in progress: the flag, the assumed split, no routes, the subtitle"
 run_js_test test_native_auth      "Google sign-in inside the phone app: system browser + the app's own callback scheme"
 run_js_test test_manifest         "Installable app: the web manifest, its icons and the Pages deploy, the Capacitor shell config"
@@ -296,7 +297,7 @@ echo ""
 PYBUILD="$DIR/../build_seed.py"
 if [ -f "$DIR/test_flacco_split.py" ] && [ -f "$PYBUILD" ]; then
   echo "═══ Python tests ═══"
-  for pyt in test_live_adv_metrics test_flacco_split test_bake test_coord test_afc_nfc test_hc_hist test_hc_tables test_role_parse test_wiki_table test_ecr_py test_ecr_extract test_otc_extract test_sharp_pull test_sos_pull test_roster_moves test_roster_truth test_sumer_pull test_ktc_pull test_ktc_shape test_seed_refresh test_seed_cache test_sidecar_guard test_ol_pipeline test_state_block test_cfb_classes test_combine_prospect test_tc_projections test_market_archive test_inseason_truncate test_inseason_snaps test_def_pass_rush_rate test_draft_sim test_draft_history test_draft_playbook test_draft_corpus test_trade_corpus test_manager_profile test_weekly_charts test_cfb_ol_unit test_tc_mcp test_ol_team_fallbacks test_tendencies test_team_success_rate test_coaching_charting; do
+  for pyt in test_live_adv_metrics test_flacco_split test_bake test_coord test_afc_nfc test_hc_hist test_hc_tables test_role_parse test_wiki_table test_ecr_py test_ecr_extract test_otc_extract test_sharp_pull test_sos_pull test_roster_moves test_roster_truth test_sumer_pull test_ktc_pull test_ktc_shape test_seed_refresh test_seed_cache test_sidecar_guard test_ol_pipeline test_state_block test_cfb_classes test_combine_prospect test_tc_projections test_market_archive test_inseason_truncate test_inseason_snaps test_def_pass_rush_rate test_draft_sim test_draft_history test_draft_playbook test_draft_corpus test_trade_corpus test_manager_profile test_weekly_charts test_cfb_ol_unit test_tc_mcp test_ol_team_fallbacks test_tendencies test_identity test_team_success_rate test_coaching_charting; do
     [ -f "$DIR/${pyt}.py" ] || continue
     output=$(python3 "$DIR/${pyt}.py" 2>&1) || true
     # Same token rule as the JS runner: count result markers, not any line containing the word.

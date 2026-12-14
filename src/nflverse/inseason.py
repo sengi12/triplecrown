@@ -39,6 +39,7 @@ except Exception:  # pragma: no cover — builder degrades to an empty block
     HAVE_PANDAS = False
 
 from . import nflverse as _nfl
+from . import identity as _identity
 
 NFLDATA_GAMES_URL = "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv"
 
@@ -447,6 +448,8 @@ LIVE_NFLVERSE_PARTS = ("team", "players", "routes", "qb_passing", "rb_fan", "ros
                        "def_weekly",
                        # play-calling tendencies to date (pbp + FTN): the Playbook's Tendencies tab
                        "tendencies",
+                       # per-week identity counts (pbp + FTN + snap counts): the Playbook's Identity wheel
+                       "identity",
                        # the QB card's accuracy & decisions band (PFR's weekly passing file + FTN)
                        "qb_charting",
                        # the sidebar's head coach line (pbp), so a mid-season change shows up
@@ -480,6 +483,7 @@ def build_live_nflverse(season, parts=LIVE_NFLVERSE_PARTS):
         "rosters": lambda: _nfl.team_rosters(season),
         "ol_weekly": lambda: _nfl.ol_weekly_team(season),
         "tendencies": lambda: _nfl._tendencies_block(season),
+        "identity": lambda: _identity.build_identity(season),
         "qb_charting": lambda: _nfl.qb_charting(season, min_attempts=1),
         "head_coaches": lambda: _nfl.season_head_coaches(season),
     }

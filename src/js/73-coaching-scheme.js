@@ -1595,12 +1595,14 @@ function _schemeNormTab(t){
   if(s==='regression') return 'regression';
   if(s==='scheme') return 'scheme';
   if(s==='tendencies' || s==='tend') return 'tendencies';
+  if(s==='identity' || s==='ident') return 'identity';
   return 'playbook';
 }
 // A season the open tab can show: the Tendencies tab reads the play-by-play block, which
 // the season in progress has (the in-season sidecar) long before its playsheet publishes.
 function _schemeTabHasSeason(season){
   if(schemeViewTab==='tendencies' && typeof _schemeHasTendencies==='function' && _schemeHasTendencies(season, schemeTeam)) return true;
+  if(schemeViewTab==='identity' && typeof _schemeHasIdentity==='function') return _schemeHasIdentity(season, schemeTeam);
   return _schemeHasPlaybook(season);
 }
 
@@ -2340,7 +2342,12 @@ function _renderTeamCoachingScheme(){
   // loading path: the cached "no" resolves at once, and render → load → render
   // was an unbounded microtask loop that hung the tab. Fall to the newest season
   // that has one, and say so in the subtitle.
-  if(pick && !_schemeTabHasSeason(pick)){
+  // The Identity tab reads per-week counts only the season in progress carries: open there.
+  const identSeason = (schemeViewTab==='identity' && typeof _schemeIdentitySeason==='function') ? _schemeIdentitySeason(schemeTeam) : null;
+  if(schemeViewTab==='identity' && identSeason && !_schemeHasIdentity(pick, schemeTeam)) pick = identSeason;
+  if(schemeViewTab==='identity' && !identSeason){
+    _schemeMissingSeason = null;
+  }else if(pick && !_schemeTabHasSeason(pick)){
     _schemeMissingSeason = pick;
     pick = _schemePreferredSeason(schemeTeam);
   }else if(pick && _schemeMissingSeason && String(pick)!==String(_schemeMissingSeason)
@@ -2364,12 +2371,13 @@ function _renderTeamCoachingScheme(){
   // The Tendencies tab keeps the picked season even where the playsheet payload falls
   // back to an older one (2026 in September: tendencies from the sidecar, no playsheet).
   const tendOnly = schemeViewTab==='tendencies' && typeof _schemeHasTendencies==='function' && _schemeHasTendencies(pick, schemeTeam);
-  if(tendOnly){ p = Object.assign({}, p||{}, {season:String(pick)}); }
+  const identOnly = schemeViewTab==='identity' && typeof _schemeHasIdentity==='function' && _schemeHasIdentity(pick, schemeTeam);
+  if(tendOnly || identOnly){ p = Object.assign({}, p||{}, {season:String(pick)}); }
   schemeSeason = p ? p.season : pick;
   const missingNote = _schemeMissingSeason
     ? ` · ${_schemeEscHtml(_schemeMissingSeason)} playsheet publishes after the season` : '';
   // The season in progress runs on charted sets until its participation file publishes.
-  const chartNote = (p && p.data && p.data.charting_only && schemeViewTab!=='tendencies')
+  const chartNote = (p && p.data && p.data.charting_only && schemeViewTab!=='tendencies' && schemeViewTab!=='identity')
     ? ` · charted sets ${_schemeInfoTip('Charted sets', 'The participation file that names personnel groupings and routes publishes after the post-season. Until then each set is the QB\'s charted alignment and backfield count (FTN); the TE/WR split is the one this team used most from that set last season; routes are estimated from where this season\'s targets went, read through last season\'s route-by-zone habits for the receiver.')}` : '';
   if(!p){
     host.innerHTML = `<div class="scheme-overlay" onclick="closeTeamCoachingScheme()">
@@ -2394,7 +2402,7 @@ function _renderTeamCoachingScheme(){
         <img src="${NFL_LOGO(schemeTeam)}" class="scheme-team-logo" onerror="this.style.display='none'">
         <div>
           <div class="scheme-title">${teamDisplayName(schemeTeam)} Playbook</div>
-          <div class="scheme-subtitle">${p.season} ${schemeViewTab==='tendencies'?'tendencies':'playsheet'}${missingNote}${chartNote}</div>
+          <div class="scheme-subtitle">${p.season} ${schemeViewTab==='tendencies'?'tendencies':(schemeViewTab==='identity'?'identity':'playsheet')}${missingNote}${chartNote}</div>
           ${_schemeOcCallout(schemeTeam)}
         </div>
       </div>
@@ -2404,6 +2412,7 @@ function _renderTeamCoachingScheme(){
         <button class="scheme-view-tab ${schemeViewTab==='regression'?'active':''}" onclick="setTeamCoachingSchemeTab('regression')">Regression</button>
         <button class="scheme-view-tab ${schemeViewTab==='scheme'?'active':''}" onclick="setTeamCoachingSchemeTab('scheme')">Scheme</button>
         <button class="scheme-view-tab ${schemeViewTab==='tendencies'?'active':''}" onclick="setTeamCoachingSchemeTab('tendencies')">Tendencies</button>
+        <button class="scheme-view-tab ${schemeViewTab==='identity'?'active':''}" onclick="setTeamCoachingSchemeTab('identity')">Identity</button>
       </div>
       <div class="scheme-loading">Loading playsheet template…</div>
       ${seasons.length>1?`<div class="scheme-tabs">${seasons.map(s=>`<button class="scheme-tab ${String(s)===String(schemeSeason)?'active':''} ${_schemeTabHasSeason(s)?'':'scheme-tab-off'}" onclick="setTeamCoachingSchemeSeason('${s}')"><span>${s}</span></button>`).join('')}</div>`:''}
@@ -2419,6 +2428,7 @@ function _renderTeamCoachingScheme(){
     if(schemeViewTab==='regression') insightHtml = _schemeRenderRegression(p);
     else if(schemeViewTab==='scheme') insightHtml = _schemeRenderScheme(p);
     else if(schemeViewTab==='tendencies' && typeof _schemeRenderTendencies==='function') insightHtml = _schemeRenderTendencies(Object.assign({team:schemeTeam}, p||{}));
+    else if(schemeViewTab==='identity' && typeof _schemeRenderIdentity==='function') insightHtml = _schemeRenderIdentity(Object.assign({team:schemeTeam}, p||{}));
     else insightHtml = _schemeRenderRedZone(p);
     if(modal) modal.insertAdjacentHTML('beforeend', insightHtml);
     return;
