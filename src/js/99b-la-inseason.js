@@ -481,12 +481,17 @@ function laMatchupView(s){
 // ── DvP: fantasy points allowed per game, by position ────────────────────────
 // Built from the sidecar's raw allowed-production components and scored under the LEAGUE's
 // own scoring, so a 6-pt-passing-TD league ranks defenses differently than a 4-pt one.
-var _laDvpMemo=null, _laDvpSig='';
-function laDvpTable(){
+// `only` (an array of weeks) narrows it to those games — the Defenses lens's week filter. Every
+// other caller (the lineup adjustment, the game lines, the Players lens) asks for the season.
+var _laDvpMemo=null, _laDvpSig='', _laDvpWinMemo=null, _laDvpWinSig='';
+function laDvpTable(only){
   if(typeof TC_INSEASON==='undefined' || !TC_INSEASON || !TC_INSEASON.def_vs_pos) return null;
   const dv=TC_INSEASON.def_vs_pos;
+  const win=(Array.isArray(only) && only.length) ? new Set(only.map(Number)) : null;
   const sig=`${TC_INSEASON.asof||''}~${buildPlayerScoringSig()}`;
-  if(_laDvpMemo && _laDvpSig===sig) return _laDvpMemo;
+  if(!win && _laDvpMemo && _laDvpSig===sig) return _laDvpMemo;
+  const wsig=win ? `${sig}~${[...win].sort((a,b)=>a-b).join(',')}` : '';
+  if(win && _laDvpWinMemo && _laDvpWinSig===wsig) return _laDvpWinMemo;
   const ci={}; (dv.cols||[]).forEach((c,i)=>ci[c]=i);
   const POS=['QB','RB','WR','TE'];
   const teams={};
@@ -497,18 +502,20 @@ function laDvpTable(){
     // defense's BEST performance read as an easier matchup.
     const schedGames=(()=>{ const sch=TC_INSEASON.schedule && TC_INSEASON.schedule[code];
       if(!sch || !Array.isArray(TC_INSEASON.weeks)) return null;
-      return TC_INSEASON.weeks.filter(w=>sch[String(w)]).length || null; })();
+      return TC_INSEASON.weeks.filter(w=>sch[String(w)] && (!win || win.has(Number(w)))).length || null; })();
     POS.forEach(pos=>{
       const wkMap=(dv.teams[code]||{})[pos]||{};
-      const weeks=Object.keys(wkMap);
+      const weeks=Object.keys(wkMap).filter(w=>!win || win.has(Number(w)));
       const sum=(c)=>weeks.reduce((a,w)=>a+((wkMap[w]||[])[ci[c]]||0),0);
       const row={pos, receiving_targets:sum('tgt'), receptions:sum('rec'),
         receiving_yards:sum('rec_yd'), receiving_tds:sum('rec_td'),
         rushing_attempts:sum('carry'), rushing_yards:sum('rush_yd'), rushing_tds:sum('rush_td'),
         passing_attempts:sum('pass_att'), passing_yards:sum('pass_yd'),
         passing_tds:sum('pass_td'), interceptions_thrown:sum('pass_int')};
-      const g=schedGames || weeks.length || 1;
-      teams[code][pos]={fppg: calcFpts(row)/g, games:g};
+      // In a window a defense can have no game at all (its bye): it has no number, not a zero.
+      const g0=schedGames || weeks.length;
+      const g=g0 || 1;
+      teams[code][pos]={fppg: calcFpts(row)/g, games:g0||0};
     });
   }
   const codes=Object.keys(teams);
@@ -516,12 +523,78 @@ function laDvpTable(){
   POS.forEach(pos=>{
     // Rank 1 = MOST points allowed = the matchup you want. Fantasy asks "who do I pick on",
     // so the whole surface (colors, sorts, the "(3rd)" tags) reads easiest-first.
-    const order=[...codes].sort((a,b)=>teams[b][pos].fppg-teams[a][pos].fppg);
+    const order=codes.filter(c=>teams[c][pos].games>0).sort((a,b)=>teams[b][pos].fppg-teams[a][pos].fppg);
     order.forEach((c,i)=>{ (ranks[c]=ranks[c]||{})[pos]=i+1; });
+    codes.forEach(c=>{ ranks[c]=ranks[c]||{}; if(ranks[c][pos]==null) ranks[c][pos]=null; });
   });
-  _laDvpMemo={teams, ranks, codes:codes.sort()};
+  const out={teams, ranks, codes:codes.sort(), ranked:codes.filter(c=>teams[c].QB && teams[c].QB.games>0).length};
+  if(win){ _laDvpWinMemo=out; _laDvpWinSig=wsig; return out; }
+  _laDvpMemo=out;
   _laDvpSig=sig;
   return _laDvpMemo;
+}
+// ── The Defenses lens's week filter ──────────────────────────────────────────
+// The app's own week card on the league-wide filter (the one Rankings uses), so a stretch set
+// here is the stretch there. The weeks on offer are the ones the sidecar holds.
+var _laDvpDrag=null;
+function _laDvpSeason(){ return String((typeof TC_SEASON!=='undefined' && TC_SEASON && TC_SEASON.year) || (typeof activeSeason!=='undefined' ? activeSeason : '')); }
+function _laDvpHeld(){
+  const w=(typeof TC_INSEASON!=='undefined' && TC_INSEASON && Array.isArray(TC_INSEASON.weeks)) ? TC_INSEASON.weeks.map(Number).filter(n=>n>0) : [];
+  return w.sort((a,b)=>a-b);
+}
+function laDvpWeeks(){
+  const held=_laDvpHeld(); if(!held.length || typeof getSharedWeekRange!=='function') return null;
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
+  const [lo,hi]=getSharedWeekRange(key, s);
+  const picks=(typeof weekPicks==='function') ? weekPicks(key, s) : new Set();
+  const weeks=picks.size ? held.filter(w=>picks.has(w)) : held.filter(w=>w>=lo && w<=hi);
+  if(!weeks.length || weeks.length>=held.length) return null;       // nothing in it, or all of it: the season
+  return weeks;
+}
+function laDvpWeekCardHTML(){
+  const held=_laDvpHeld(); if(!held.length || typeof weekRangeCardHTML!=='function') return '';
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
+  const [lo,hi]=getSharedWeekRange(key, s);
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
+  const played=held[held.length-1];
+  const rail=(typeof renderWeekNumberRail==='function') ? renderWeekNumberRail('wr-week-adv', {pickTeam:key, season:s}) : '';
+  return `<div class="la-dvp-weeks">${weekRangeCardHTML({
+    team:key, season:s, lo, hi, maxWk, played, league:true, active:!!laDvpWeeks(), idPrefix:'dvp-wr',
+    onDrag:(which)=>`laDvpWeekDrag('${which}',this.value)`, onCommit:'laDvpWeekCommit()', onReset:'laDvpWeekReset()', rail,
+  })}</div>`;
+}
+function laDvpWeekDrag(which, val){
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason(), held=_laDvpHeld();
+  const played=held[held.length-1]||18, maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
+  const cur=_laDvpDrag || getSharedWeekRange(key, s);
+  let lo=Math.min(cur[0], played), hi=Math.min(cur[1], played);
+  const n=Math.max(1, Math.min(played, parseInt(val,10)||1));
+  if(which==='lo') lo=Math.min(n, hi); else hi=Math.max(n, lo);
+  _laDvpDrag=[lo,hi];
+  if(typeof document==='undefined') return;
+  const loEl=document.getElementById(`dvp-wr-lo-${key}`); if(loEl) loEl.textContent=lo;
+  const hiEl=document.getElementById(`dvp-wr-hi-${key}`); if(hiEl) hiEl.textContent=hi;
+  const fill=document.getElementById(`dvp-wr-fill-${key}`), span=Math.max(1, maxWk-1);
+  if(fill){ fill.style.left=((lo-1)/span*100)+'%'; fill.style.right=((maxWk-hi)/span*100)+'%'; }
+}
+function _laDvpSetRange(lo, hi){
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
+  _laDvpDrag=null;
+  setSharedWeekRange(key, s, lo, hi);
+  if(typeof setSharedWeekPicks==='function') setSharedWeekPicks(key, s, null);   // a span, not picks
+  laRerenderKeepScroll();
+}
+function laDvpWeekCommit(){ const n=_laDvpDrag || getSharedWeekRange(ADV_LEAGUE_RANGE_KEY, _laDvpSeason()); _laDvpSetRange(n[0], n[1]); }
+function laDvpWeekReset(){ _laDvpSetRange(1, 18); }
+// "Last 4": the four latest weeks the sidecar holds. A second tap gives the season back.
+function laDvpLastIsOn(n){
+  const held=_laDvpHeld(), w=laDvpWeeks();
+  return !!(w && held.length>n && w.length===n && w.join()===held.slice(-n).join());
+}
+function laDvpLast(n){
+  const held=_laDvpHeld();
+  if(laDvpLastIsOn(n) || held.length<=n){ laDvpWeekReset(); return; }
+  _laDvpSetRange(held[held.length-n], held[held.length-1]);
 }
 function laSetDvpSort(col){
   const s=laState.dvpSort||{col:'QB',dir:1};
@@ -636,7 +709,7 @@ function laDvpPoolView(t){
 }
 
 function laDvpView(s){
-  const t=laDvpTable();
+  let t=laDvpTable();
   if(!t){
     if(typeof ensureInseasonSidecar==='function'){
       const st=_laSidecarKick();
@@ -648,27 +721,38 @@ function laDvpView(s){
       matchup-adjusted projection) light up once week 1 is in the books and the hosted seed refreshes.</div></div>`;
   }
   if((laState.dvpMode||'def')==='pool') return laDvpPoolView(t);
+  const season=t;
+  const winWeeks=laDvpWeeks();
+  if(winWeeks) t=laDvpTable(winWeeks)||season;
   const POS=['QB','RB','WR','TE'];
   const sort=laState.dvpSort||{col:'QB',dir:1};
   const pos1=laState.dvpPos&&laState.dvpPos!=='ALL'?laState.dvpPos:null;
   const codes=[...t.codes].sort((a,b)=>{
     const col=pos1||sort.col;
+    const ga=t.teams[a][col].games>0, gb=t.teams[b][col].games>0;
+    if(ga!==gb) return ga?-1:1;                                             // no game in the window: last
     return (t.teams[b][col].fppg-t.teams[a][col].fppg)*(pos1?1:sort.dir);   // easiest matchups first
   });
-  const n=t.codes.length;
+  const n=t.ranked||t.codes.length;
   const wk=(typeof completedWeeks==='function')?completedWeeks():0;
-  const small = wk>0 && wk<=4
-    ? `<div class="discrepancy-note">${TC_ICON("warning")} ${wk} game${wk===1?'':'s'} is a small sample — these ranks move a lot early in the season.</div>` : '';
+  const sample=winWeeks ? winWeeks.length : wk;
+  const small = sample>0 && sample<=4
+    ? `<div class="discrepancy-note">${TC_ICON("warning")} ${sample} game${sample===1?'':'s'} is a small sample — ${winWeeks?'one big day moves these ranks a long way.':'these ranks move a lot early in the season.'}</div>` : '';
+  const span = !winWeeks ? `thru wk ${wk}`
+    : (winWeeks.length===1 ? `wk ${winWeeks[0]} only`
+      : (winWeeks[winWeeks.length-1]-winWeeks[0]+1===winWeeks.length ? `wks ${winWeeks[0]}–${winWeeks[winWeeks.length-1]}` : `wks ${winWeeks.join(', ')}`));
+  const last4=_laDvpHeld().length>4 ? `<button class="pos-filter-btn la-dvp-last ${laDvpLastIsOn(4)?'active':''}" onclick="laDvpLast(4)" title="Only the four most recent weeks">Last 4 wks</button>` : '';
   const chips = ['ALL',...POS].map(p=>`<button class="pos-filter-btn ${((laState.dvpPos||'ALL')===p)?'active':''}" onclick="laSetDvpPos('${p}')">${p}</button>`).join('');
   const posCols = pos1?[pos1]:POS;
   // League average per position, for the bar scale + the "vs avg" read.
-  const avg={}; POS.forEach(p=>{ avg[p]=t.codes.reduce((a,c)=>a+t.teams[c][p].fppg,0)/Math.max(1,n); });
+  const avg={}; POS.forEach(p=>{ avg[p]=t.codes.reduce((a,c)=>a+(t.teams[c][p].games>0?t.teams[c][p].fppg:0),0)/Math.max(1,n); });
   const mx={}; POS.forEach(p=>{ mx[p]=Math.max(...t.codes.map(c=>t.teams[c][p].fppg))||1; });
   const header = `<tr><th class="la-dvp-th-team">DEFENSE</th>${posCols.map(p=>`<th onclick="laSetDvpSort('${p}')" class="la-dvp-th ${(!pos1&&sort.col===p)?'active':''}">vs ${p}${!pos1&&sort.col===p?(sort.dir<0?' ↓':' ↑'):''}</th>`).join('')}</tr>`;
   const nextOppOf=(code)=>{ const g=laGameInfo(code, laCurrentWeek()); return g? (g.bye?'BYE':`${g.home===false?'@':'vs'} ${g.opp}`) : ''; };
   const rows = codes.map(c=>{
     const cells=posCols.map(p=>{
       const cell=t.teams[c][p]; const rk=t.ranks[c][p];
+      if(!(cell.games>0)) return `<td class="la-dvp-cell la-dvp-nogame"><div class="la-dvp-val"><b>—</b></div><div class="la-dvp-vs">no game</div></td>`;
       const d=cell.fppg-avg[p];
       return `<td class="la-dvp-cell ${laQuartile(rk, n)}">
         <div class="la-dvp-val"><b>${cell.fppg.toFixed(1)}</b><span class="la-rk">#${rk}</span></div>
@@ -681,8 +765,9 @@ function laDvpView(s){
   return `${small}
     <div class="la-ins-bar"><span class="la-ins-lbl">FANTASY POINTS ALLOWED / GAME</span>
       ${laDvpModeToggle()}
-      <div class="pos-filter">${chips}</div>
-      <span class="la-ins-sub">your league's scoring · thru wk ${wk} · #1 = easiest matchup (most points allowed)</span></div>
+      <div class="pos-filter">${chips}${last4}</div>
+      <span class="la-ins-sub">your league's scoring · ${span} · #1 = easiest matchup (most points allowed)</span></div>
+    ${laDvpWeekCardHTML()}
     <div class="card card-flush"><div class="la-dvp-wrap">
       <table class="la-dvp-table ${pos1?'la-dvp-one':''}"><thead>${header}</thead><tbody>${rows}</tbody></table></div></div>
     <div class="la-note la-note-min">${(typeof tcInfoBtn==='function')?tcInfoBtn('ladvp','Reading this table'):''}</div>`;
