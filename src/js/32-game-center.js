@@ -821,9 +821,16 @@ function gcOpenGame(id){ _gc.week='current'; if(id) _gc.game=id; gcFeedReset(); 
 // The mobile bottom bar's Games tab is a full top-level VIEW (like Projections / Rankings /
 // Leagues), rendered into #content — not the old slide-up sheet. These drive it.
 function gcInGamesView(){ return typeof currentPhase!=='undefined' && currentPhase==='Games'; }
+// On a desktop the Game Center already lives in the right sidebar, so a Games page beside it
+// is the same panel twice. True when that sidebar is on screen (wide layout, season under way).
+function gcSidebarHasGames(){
+  return typeof ldOn==='function' && ldOn()
+    && !(typeof isMobileTeamPickerLayout==='function' && isMobileTeamPickerLayout());
+}
 function showGamesView(e){
   if(e && e.stopPropagation) e.stopPropagation();
   if(typeof currentPhase==='undefined') return;
+  if(gcSidebarHasGames()){ gcSetMode('max'); return; }   // open the sidebar's Game Center instead
   currentPhase='Games';
   if(typeof renderContent==='function') renderContent();
   if(typeof syncAppChrome==='function') syncAppChrome();

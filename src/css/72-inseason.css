@@ -549,3 +549,40 @@
 }
 .la-dvp-adj{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--text);cursor:pointer;white-space:nowrap;margin:0 10px 0 4px;}
 .la-dvp-adj input{accent-color:var(--accent);width:15px;height:15px;margin:0;}
+
+/* ── The Defenses tab's team popup: the players a matchup touches ── */
+.la-pop-overlay{position:fixed;inset:0;z-index:1250;background:rgba(7,10,16,.6);backdrop-filter:blur(2px);
+  display:flex;align-items:center;justify-content:center;padding:16px;}
+.la-pop{width:min(560px,100%);max-height:min(84vh,720px);max-height:min(84dvh,720px);display:flex;flex-direction:column;
+  background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:0 20px 50px rgba(0,0,0,.45);overflow:hidden;}
+.la-pop-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border);}
+.la-pop-head .la-dvp-logo{width:34px;height:34px;}
+.la-pop-ttl{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;}
+.la-pop-ttl b{font-size:15px;}
+.la-pop-ttl span{font-size:11.5px;color:var(--muted);}
+.la-pop-x{flex:none;width:32px;height:32px;border-radius:50%;border:none;background:var(--surface2);color:var(--text);
+  cursor:pointer;display:flex;align-items:center;justify-content:center;}
+.la-pop-x svg{width:14px;height:14px;}
+.la-pop-body{overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:4px 14px 12px;}
+.la-pop-sec{display:flex;align-items:baseline;gap:8px;margin:12px 0 2px;font-size:12.5px;}
+.la-pop-tag{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent);}
+.la-pop-table{width:100%;border-collapse:collapse;}
+.la-pop-table th{font-size:10px;font-weight:700;letter-spacing:.04em;color:var(--muted);text-align:right;padding:6px 6px 4px;white-space:nowrap;vertical-align:bottom;}
+.la-pop-thg{display:block;font-weight:600;letter-spacing:0;color:var(--muted2,var(--muted));font-size:10px;}
+.la-pop-table td{padding:6px 6px;border-top:1px solid var(--border);}
+.la-pop-table td.la-pool-player{padding-left:0;}
+.la-pop-cell{text-align:right;font-size:13px;font-weight:600;white-space:nowrap;width:1%;}
+.la-pop-cell.la-q1{color:#00d4aa;} .la-pop-cell.la-q4{color:#ff6b6b;}
+.la-pop-cell.la-pop-off{color:var(--muted);font-weight:500;font-size:11.5px;}
+.la-pop-total{font-size:14px;}
+.la-pop-table .la-prm-final{color:var(--accent);}
+.la-pop-dst{border-radius:8px;object-fit:contain;background:transparent;}
+.la-pop-empty{padding:10px 0;color:var(--muted);font-size:12.5px;}
+.la-pop-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:11px;color:var(--muted);}
+@media (max-width:560px){
+  .la-pop-overlay{padding:10px;align-items:flex-end;}
+  .la-pop{max-height:86vh;max-height:86dvh;}
+  .la-pop-body{padding:2px 10px 12px;}
+  .la-pop-table th,.la-pop-table td{padding-left:4px;padding-right:4px;}
+  .la-pop-cell{font-size:12.5px;}
+}

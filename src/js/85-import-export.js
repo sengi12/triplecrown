@@ -663,6 +663,7 @@ function syncAppChrome(){
   setCls(mr, 'active', inRankings);
   setCls(ml, 'active', inLeague && !inAdvanced);
   setCls(document.getElementById('menuGamesView'), 'active', inGames);
+  { const mg=document.getElementById('menuGamesView'); if(mg) mg.hidden = !!(typeof gcSidebarHasGames==='function' && gcSidebarHasGames()); }   // the sidebar already has it
   setCls(document.getElementById('menuAdvView'), 'active', inAdvanced);
 
   // Mobile bottom tab bar mirrors the same views (More carries no active state).

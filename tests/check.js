@@ -4868,6 +4868,14 @@ function renderContent(){
   if(currentPhase==='Rankings'){renderRankings();return;}
   if(currentPhase==='AdvancedLeague'){renderSharpLeague();return;}
   if(currentPhase==='League'){renderLeagueAnalyzer();return;}
+  // A Games page reached on a wide screen (a restored page, a window dragged wider): the
+  // sidebar carries the Game Center there, so fall back to the projections it sat on.
+  if(currentPhase==='Games' && typeof gcSidebarHasGames==='function' && gcSidebarHasGames()){
+    const st=(typeof _preLeagueView!=='undefined' && _preLeagueView && _preLeagueView.phase) || '';
+    currentPhase = (st && !['League','Rankings','AdvancedLeague','Games'].includes(st)) ? st : 'Passing';
+    if(_gc.mode==='min') gcSetMode('max');
+    if(typeof syncAppChrome==='function') syncAppChrome();
+  }
   if(currentPhase==='Games'){ if(typeof renderGamesView==='function') renderGamesView(); return; }
   if(!currentTeam){document.getElementById('content').innerHTML=emptyHTML();return;}
   const t=currentTeam,state=userProj[t];
@@ -6015,9 +6023,16 @@ function gcOpenGame(id){ _gc.week='current'; if(id) _gc.game=id; gcFeedReset(); 
 // The mobile bottom bar's Games tab is a full top-level VIEW (like Projections / Rankings /
 // Leagues), rendered into #content — not the old slide-up sheet. These drive it.
 function gcInGamesView(){ return typeof currentPhase!=='undefined' && currentPhase==='Games'; }
+// On a desktop the Game Center already lives in the right sidebar, so a Games page beside it
+// is the same panel twice. True when that sidebar is on screen (wide layout, season under way).
+function gcSidebarHasGames(){
+  return typeof ldOn==='function' && ldOn()
+    && !(typeof isMobileTeamPickerLayout==='function' && isMobileTeamPickerLayout());
+}
 function showGamesView(e){
   if(e && e.stopPropagation) e.stopPropagation();
   if(typeof currentPhase==='undefined') return;
+  if(gcSidebarHasGames()){ gcSetMode('max'); return; }   // open the sidebar's Game Center instead
   currentPhase='Games';
   if(typeof renderContent==='function') renderContent();
   if(typeof syncAppChrome==='function') syncAppChrome();
@@ -27990,6 +28005,7 @@ function syncAppChrome(){
   setCls(mr, 'active', inRankings);
   setCls(ml, 'active', inLeague && !inAdvanced);
   setCls(document.getElementById('menuGamesView'), 'active', inGames);
+  { const mg=document.getElementById('menuGamesView'); if(mg) mg.hidden = !!(typeof gcSidebarHasGames==='function' && gcSidebarHasGames()); }   // the sidebar already has it
   setCls(document.getElementById('menuAdvView'), 'active', inAdvanced);
 
   // Mobile bottom tab bar mirrors the same views (More carries no active state).
@@ -42173,6 +42189,222 @@ function laDvpTable(only, adj){
   _laDvpSig=sig;
   return _laDvpMemo;
 }
+// ── D/ST as a fifth position ─────────────────────────────────────────────────
+// The same question asked of an OFFENSE: how many fantasy points do opposing D/STs score
+// against it? Sleeper's weekly DEF rows (the ones the team-defense card reads) scored under
+// the league's own table, averaged over the weeks the sidecar holds. Shown when no league is
+// synced or the synced league starts a defense. The opponent adjustment does not reach it.
+var _laDst={key:'', byTeam:null, busy:false, fails:0};
+var _laDstMemo=(typeof WeakMap!=='undefined') ? new WeakMap() : null;
+function laDstOn(){
+  const sn=(typeof leagueSnapshot!=='undefined' && leagueSnapshot) || null;
+  const rp=sn && Array.isArray(sn.rosterPositions) ? sn.rosterPositions : null;
+  return !rp || !rp.length || rp.includes('DEF');
+}
+function _laDstData(){
+  const season=_laDvpSeason(); if(!season) return null;
+  const key=`${season}|${(typeof tcSeasonPlayedWeek==='function')?tcSeasonPlayedWeek(season):''}`;
+  if(_laDst.key!==key) _laDst={key, byTeam:_laDst.byTeam && _laDst.key.split('|')[0]===season ? _laDst.byTeam : null, busy:false, fails:0, fresh:false};
+  if(!_laDst.fresh && !_laDst.busy && _laDst.fails<2 && typeof pcardFetchDstSeason==='function'){
+    _laDst.busy=true;
+    const mine=_laDst;
+    Promise.resolve().then(()=>pcardFetchDstSeason(season)).then(bt=>{
+      if(bt && Object.keys(bt).length){ mine.byTeam=bt; mine.fresh=true; } else mine.fails++;
+    }).catch(()=>{ mine.fails++; }).finally(()=>{ mine.busy=false;
+      if(mine.fresh){ if(typeof _laInsRerender==='function') _laInsRerender(); if(typeof laDvpPopRefresh==='function') laDvpPopRefresh(); } });
+  }
+  return _laDst.byTeam;
+}
+function _laDstPts(stats){
+  if(!stats) return null;
+  const sc=(typeof leagueSnapshot!=='undefined' && leagueSnapshot && leagueSnapshot.scoringRaw) || null;
+  if(sc && typeof tcSleeperPoints==='function'){ const v=tcSleeperPoints(stats, sc); if(v!=null) return v; }
+  return stats.pts_std!=null ? +stats.pts_std : null;
+}
+// The table `t` with a DEF entry on every team: {fppg: points opposing D/STs average against
+// this offense, games}. Rank 1 = gives up the most = the defense to stream against it.
+function laDvpWithDst(t, only){
+  if(!t || t.dst || !laDstOn()) return t;
+  const bt=_laDstData(); if(!bt) return t;
+  const ins=(typeof TC_INSEASON!=='undefined' && TC_INSEASON) || {};
+  const win=(Array.isArray(only) && only.length) ? new Set(only.map(Number)) : null;
+  const sn=(typeof leagueSnapshot!=='undefined' && leagueSnapshot) || null;
+  const k=`${_laDst.key}~${ins.asof||''}~${sn?(sn.leagueId||sn.name||'lg'):'app'}~${win?[...win].sort((a,b)=>a-b).join(','):'all'}`;
+  const hit=_laDstMemo && _laDstMemo.get(t);
+  if(hit && hit.k===k && hit.bt===bt) return hit.v;
+  const held=new Set((Array.isArray(ins.weeks)?ins.weeks:[]).map(Number));
+  const sch=ins.schedule||{};
+  const acc={};
+  for(const d in bt){
+    (bt[d]||[]).forEach(g=>{
+      const w=Number(g.week);
+      if(held.size && !held.has(w)) return;
+      if(win && !win.has(w)) return;
+      const opp=(sch[d] && sch[d][String(w)]) || g.opp; if(!opp) return;
+      const pts=_laDstPts(g.stats); if(pts==null) return;
+      const a=(acc[opp]=acc[opp]||{sum:0,g:0}); a.sum+=pts; a.g++;
+    });
+  }
+  const teams={}, ranks={};
+  t.codes.forEach(c=>{ const a=acc[c];
+    teams[c]=Object.assign({}, t.teams[c], {DEF:{fppg:a&&a.g?a.sum/a.g:0, games:a?a.g:0}});
+    ranks[c]=Object.assign({}, t.ranks[c], {DEF:null}); });
+  t.codes.filter(c=>teams[c].DEF.games>0).sort((a,b)=>teams[b].DEF.fppg-teams[a].DEF.fppg || (a<b?-1:1))
+    .forEach((c,i)=>{ ranks[c].DEF=i+1; });
+  const v=Object.assign({}, t, {teams, ranks, dst:true});
+  if(_laDstMemo) _laDstMemo.set(t, {k, bt, v});
+  return v;
+}
+function _laDvpPosList(t){ return (t && t.dst) ? ['QB','RB','WR','TE','DEF'] : ['QB','RB','WR','TE']; }
+function _laPosLbl(p){ return p==='DEF' ? 'D/ST' : p; }
+// ★ yours / rostered, by normalised name, from the synced league: {mine, taken} or nulls.
+function _laOwnSets(){
+  const snap=(typeof leagueSnapshot!=='undefined')&&leagueSnapshot;
+  if(!snap || !Array.isArray(snap.teamList)) return {mine:null, taken:null};
+  const mine=new Set(), taken=new Set();
+  snap.teamList.forEach(tm=>(tm.players||[]).forEach(pl=>{ const k=ecrNormName(pl.name); taken.add(k);
+    if(snap.myUserId!=null && tm.ownerId===snap.myUserId) mine.add(k); }));
+  return {mine, taken};
+}
+function _laDstName(code){ return `${(typeof teamDisplayName==='function')?teamDisplayName(code):code} D/ST`; }
+
+// ── The team popup: who a matchup touches ────────────────────────────────────
+// Tap a team in the Playoffs lens and its own players at the position come up, best
+// projected first, with a projection for every playoff week. Tap a defense in the Defenses
+// lens (a position picked) and the players who FACE it come up, week by week from this week
+// through the playoffs. Every row opens the player card.
+var _laPop=null;
+function _laPopWeeks(){
+  const sn=(typeof leagueSnapshot!=='undefined' && leagueSnapshot) || null;
+  return laPrimerWeeks((sn && sn.playoffs) ? sn : null);
+}
+// A team's players at a position (null = every position), as {id,name,pos,team}.
+function _laPopTeamPlayers(list, code, pos, posList){
+  const out=[];
+  for(const p of list){
+    if(p.team!==code || !posList.includes(p.pos)) continue;
+    if(pos && p.pos!==pos) continue;
+    out.push({id:p.player_id||p.id||'', name:p.name, pos:p.pos, team:p.team});
+  }
+  if(posList.includes('DEF') && (!pos || pos==='DEF')) out.push({id:code, name:_laDstName(code), pos:'DEF', team:code});
+  return out;
+}
+function laDvpPop(code, pos, mode){
+  _laPop={code:String(code||'').toUpperCase(), pos:(pos && pos!=='ALL')?pos:null, mode:mode==='def'?'def':'primer'};
+  laDvpPopRefresh();
+}
+function laDvpPopClose(){
+  _laPop=null;
+  const el=(typeof document!=='undefined' && document.getElementById) ? document.getElementById('laDvpPop') : null;
+  if(el && el.parentNode) el.parentNode.removeChild(el);
+}
+function laDvpPopRefresh(){
+  if(!_laPop || typeof document==='undefined' || !document.getElementById) return;
+  const html=laDvpPopHTML(_laPop); if(!html){ laDvpPopClose(); return; }
+  let el=document.getElementById('laDvpPop');
+  if(!el){
+    if(!document.body || !document.createElement) return;
+    el=document.createElement('div'); el.id='laDvpPop'; el.className='la-pop-overlay';
+    el.onclick=(e)=>{ if(e.target===el) laDvpPopClose(); };
+    document.body.appendChild(el);
+  }
+  const sc=el.querySelector ? el.querySelector('.la-pop-body') : null, y=sc?sc.scrollTop:0;
+  el.innerHTML=html;
+  const sc2=el.querySelector ? el.querySelector('.la-pop-body') : null; if(sc2 && y) sc2.scrollTop=y;
+}
+if(typeof document!=='undefined' && document.addEventListener){
+  document.addEventListener('keydown', (e)=>{ if(e && e.key==='Escape' && _laPop && !(document.getElementById && document.getElementById('pcardOverlay'))) laDvpPopClose(); });
+}
+// {title, sub, weeks, sections:[{head, cols:[wk], rows:[{p, cells:[{txt,cls}], total, mine, taken}]}]}
+function laDvpPopModel(st){
+  if(!st) return null;
+  let t=laDvpTable(); if(!t) return null;
+  if(laDvpAdjOn()) t=laDvpTable(null, true)||t;
+  t=laDvpWithDst(t);
+  const posList=_laDvpPosList(t);
+  const pos=(st.pos && posList.includes(st.pos)) ? st.pos : null;
+  const n=t.ranked||t.codes.length;
+  const pm=laProjMap();
+  const list=(typeof buildProjectionList==='function')?buildProjectionList():[];
+  const {mine, taken}=_laOwnSets();
+  const cur=laCurrentWeek();
+  const pw=_laPopWeeks();
+  const full=(c)=>(typeof teamDisplayName==='function')?teamDisplayName(c):c;
+  const plural=(p)=> p==='DEF' ? 'D/ST' : `${p}s`;
+  const gameOf=(team, wk)=>{ const g=laGameInfo(team, wk); return (!g) ? null : g; };
+  const gameTxt=(g)=> !g ? '—' : (g.bye ? 'BYE' : `${g.home===false?'@':'vs'} ${g.opp}`);
+  const proj=(p, wk)=>{ const a=laAdjWeekProj(p, wk, pm, t); return a; };
+  const cellOf=(p, wk)=>{
+    const a=proj(p, wk);
+    if(a.bye) return {txt:'BYE', v:0, cls:'la-pop-off'};
+    if(a.out) return {txt:a.status||'Out', v:0, cls:'la-pop-off'};
+    const rk=(a.opp && t.ranks[a.opp]) ? t.ranks[a.opp][p.pos] : null;
+    return {txt:(a.adj||0).toFixed(1), v:a.adj||0, cls:rk?laQuartile(rk, n):'', rate:a.baseRate||0};
+  };
+  const mark=(p)=>{ const k=ecrNormName(p.name); const m=!!(mine && mine.has(k)); return {mine:m, taken:!!(taken && taken.has(k) && !m), free:!!(taken && !taken.has(k))}; };
+  const build=(players, weeks, cap)=>{
+    const rows=players.map(p=>{ const cells=weeks.map(w=>cellOf(p, w));
+      const total=cells.reduce((a,c)=>a+c.v,0), rate=Math.max(0,...cells.map(c=>c.rate||0));
+      return Object.assign({p, cells, total, rate}, mark(p)); });
+    // worth naming: a real projection in the window, or a starter sitting on a zero
+    const keep=rows.filter(r=> r.p.pos==='DEF' || r.total>=1.5*weeks.length || r.rate>=4);
+    keep.sort((a,b)=>b.total-a.total || b.rate-a.rate);
+    return keep.slice(0, cap);
+  };
+  if(st.mode==='primer'){
+    const weeks=pw.weeks;
+    const games=weeks.map(w=>gameOf(st.code, w));
+    const cols=weeks.map((w,i)=>{ const g=games[i]; const d=(pos && g && g.opp && t.teams[g.opp]) ? t.teams[g.opp][pos] : null;
+      return {wk:w, game:gameTxt(g), final:i>=weeks.length-pw.finals, rank:(d && d.games>0)?t.ranks[g.opp][pos]:null, fppg:(d && d.games>0)?d.fppg:null}; });
+    const rows=build(_laPopTeamPlayers(list, st.code, pos, posList), weeks, pos?12:16);
+    return {mode:'primer', code:st.code, pos, n, title:`${full(st.code)} ${pos?plural(pos):'players'}`,
+      sub:`${weeks.length===1?`week ${weeks[0]}`:`weeks ${weeks[0]}–${weeks[weeks.length-1]}`} · projected points, best first`,
+      sections:[{head:'', cols, rows}], mineOn:!!mine};
+  }
+  // Defenses lens: who faces this team, from this week through the playoffs
+  const weeks=[...new Set([cur, ...pw.weeks.filter(w=>w>=cur)])].filter(w=>w>=1 && w<=18).sort((a,b)=>a-b);
+  const sections=[];
+  weeks.forEach(w=>{
+    const g=gameOf(st.code, w);
+    if(!g) return;
+    const fin=pw.weeks.indexOf(w)>=pw.weeks.length-pw.finals && pw.weeks.includes(w);
+    const tag=pw.weeks.includes(w) ? (fin?'championship week':'playoffs') : (w===cur?'this week':'');
+    if(g.bye){ sections.push({head:`Week ${w} · bye`, tag, cols:[], rows:[], empty:'No game this week.'}); return; }
+    const rows=build(_laPopTeamPlayers(list, g.opp, pos, posList), [w], pos?6:8);
+    sections.push({head:`Week ${w} · ${full(g.opp)} ${g.home===false?'host':'visit'} ${st.code}`, tag, opp:g.opp,
+      cols:[{wk:w, game:`${g.home===false?'vs':'@'} ${st.code}`}], rows, empty:'Nobody with a projection worth naming.'});
+  });
+  const cell=pos ? t.teams[st.code] && t.teams[st.code][pos] : null;
+  const rk=pos ? t.ranks[st.code] && t.ranks[st.code][pos] : null;
+  return {mode:'def', code:st.code, pos, n, title:pos==='DEF' ? `D/STs facing the ${full(st.code)}` : `${pos?plural(pos):'Players'} facing the ${full(st.code)}`,
+    sub: (cell && cell.games>0) ? `${cell.fppg.toFixed(1)} a game allowed to ${pos==='DEF'?'opposing D/STs':plural(pos)} · #${rk} of ${n} easiest` : 'projected points for the week, best first',
+    sections, mineOn:!!mine};
+}
+function laDvpPopHTML(st){
+  const m=laDvpPopModel(st); if(!m) return '';
+  const face=(p)=> p.pos==='DEF'
+    ? `<img src="${NFL_LOGO(p.team)}" class="la-pool-face la-pop-dst" loading="lazy" onerror="this.style.display='none'">`
+    : (p.id?`<img src="${SLEEPER_HEADSHOT(p.id)}" class="la-pool-face" loading="lazy" onerror="this.style.display='none'">`:'<span class="la-pool-face"></span>');
+  const secHTML=(sec)=>{
+    const multi=sec.cols.length>1;
+    const head=sec.cols.length ? `<tr><th></th>${sec.cols.map(c=>`<th class="${c.final?'la-prm-final':''}">${multi?`WK ${c.wk}${c.final?' ★':''}<span class="la-pop-thg">${escHtml(c.game)}${c.rank?` · #${c.rank}`:''}</span>`:'PROJ'}</th>`).join('')}${multi?'<th>TOTAL</th>':''}</tr>` : '';
+    const rows=sec.rows.map(r=>`<tr class="${r.taken?'la-pool-taken':''}">
+      <td class="la-pool-player"><span class="clickable-player la-pool-idrow" onclick="${pcardOnclick(r.p.id||r.p.name, r.p.pos, r.p.team||'')}">${face(r.p)}
+        <span class="la-pool-idtxt"><b>${r.mine?'★ ':''}${escHtml(r.p.name)}</b>
+        <span class="la-pool-sub">${_laPosLbl(r.p.pos)} · ${escHtml(r.p.team||'FA')}${r.taken?' · rostered':(r.free?' · available':'')}</span></span></span></td>
+      ${r.cells.map(c=>`<td class="la-pop-cell ${c.cls||''}">${escHtml(c.txt)}</td>`).join('')}${multi?`<td class="la-pop-cell la-pop-total"><b>${r.total.toFixed(1)}</b></td>`:''}</tr>`).join('');
+    return `${sec.head?`<div class="la-pop-sec"><b>${escHtml(sec.head)}</b>${sec.tag?`<span class="la-pop-tag">${escHtml(sec.tag)}</span>`:''}</div>`:''}
+      ${sec.rows.length ? `<table class="la-pop-table ${multi?'la-pop-multi':''}"><thead>${head}</thead><tbody>${rows}</tbody></table>` : `<div class="la-pop-empty">${escHtml(sec.empty||'Nobody with a projection worth naming.')}</div>`}`;
+  };
+  const defBtn = m.mode==='def'
+    ? `<button class="pos-filter-btn la-pop-card" onclick="openPlayerCard('${m.code}','DEF','${m.code}')">Open the ${m.code} defense card</button>` : '';
+  return `<div class="la-pop" role="dialog" aria-label="${escAttr(m.title)}">
+    <div class="la-pop-head"><img src="${NFL_LOGO(m.code)}" class="la-dvp-logo" onerror="this.style.display='none'">
+      <div class="la-pop-ttl"><b>${escHtml(m.title)}</b><span>${escHtml(m.sub)}</span></div>
+      <button class="la-pop-x" onclick="laDvpPopClose()" aria-label="Close">${(typeof TC_ICON==='function')?TC_ICON('close'):'✕'}</button></div>
+    <div class="la-pop-body">${m.sections.length ? m.sections.map(secHTML).join('') : '<div class="la-pop-empty">No upcoming games on the schedule.</div>'}
+      <div class="la-pop-foot">${defBtn}<span>matchup-adjusted projection, the Lineup pane's math${m.mineOn?' · ★ yours':''} · tap a player for the card</span></div></div></div>`;
+}
 // ── The Defenses lens's week filter ──────────────────────────────────────────
 // The app's own week card on the league-wide filter (the one Rankings uses), so a stretch set
 // here is the stretch there. The weeks on offer are the ones the sidecar holds.
@@ -42290,8 +42522,9 @@ function laPrimerWeeks(s){
 // a game better or worse than an average matchup. A bye in the window is a zero, not a skip.
 function laPrimerTable(t, pw){
   if(!t || !pw || !pw.weeks.length) return null;
+  const POS=_laDvpPosList(t);
   const avg={};
-  LA_PRIMER_POS.forEach(p=>{ const have=t.codes.filter(c=>t.teams[c][p] && t.teams[c][p].games>0);
+  POS.forEach(p=>{ const have=t.codes.filter(c=>t.teams[c][p] && t.teams[c][p].games>0);
     avg[p]=have.reduce((a,c)=>a+t.teams[c][p].fppg,0)/Math.max(1,have.length); });
   const teams={}; let any=false;
   t.codes.forEach(code=>{
@@ -42300,7 +42533,7 @@ function laPrimerTable(t, pw){
       if(g.bye) return {wk, opp:null, home:null, bye:true};
       any=true; return {wk, opp:g.opp, home:g.home, bye:false}; });
     const row={games};
-    LA_PRIMER_POS.forEach(p=>{
+    POS.forEach(p=>{
       let score=0;
       const cells=games.map((g,i)=>{
         const d=g.opp && t.teams[g.opp] && t.teams[g.opp][p];
@@ -42315,14 +42548,14 @@ function laPrimerTable(t, pw){
   });
   if(!any) return null;
   const ranks={};
-  LA_PRIMER_POS.forEach(p=>{
+  POS.forEach(p=>{
     [...t.codes].sort((a,b)=>teams[b][p].score-teams[a][p].score || (a<b?-1:1))
       .forEach((c,i)=>{ (ranks[c]=ranks[c]||{})[p]=i+1; });
   });
-  return {weeks:pw.weeks, weights:pw.weights, finals:pw.finals, own:pw.own, avg, teams, ranks, codes:t.codes};
+  return {weeks:pw.weeks, weights:pw.weights, finals:pw.finals, own:pw.own, avg, teams, ranks, codes:t.codes, pos:POS};
 }
 // The fantasy-relevant players on each offense, best first: {code:{pos:[{id,name,pos,team,fpts}]}}.
-function laPrimerPlayers(){
+function laPrimerPlayers(withDst, codes){
   const out={};
   const list=(typeof buildProjectionList==='function')?buildProjectionList():[];
   for(const p of list){
@@ -42334,14 +42567,17 @@ function laPrimerPlayers(){
   // so no row of the table comes up empty.
   for(const c in out) for(const pos in out[c]){ const l=out[c][pos].sort((a,b)=>b.fpts-a.fpts);
     out[c][pos]=l.filter((x,i)=>i===0 || x.fpts>=LA_PRIMER_FLOOR).slice(0, LA_PRIMER_DEPTH[pos]); }
+  // a defense is its own one-man position group
+  if(withDst) (codes||[]).forEach(c=>{ (out[c]=out[c]||{}).DEF=[{id:c, name:_laDstName(c), pos:'DEF', team:c, fpts:0}]; });
   return out;
 }
 function _laPrimerSigned(v){ return `${v>=0?'+':'−'}${Math.abs(v).toFixed(1)}`; }
 function laPrimerView(t, s){
   const pw=laPrimerWeeks((s && s.playoffs) ? s : (((typeof leagueSnapshot!=='undefined')&&leagueSnapshot) || null));
   const pr=laPrimerTable(t, pw);
-  const chips=LA_PRIMER_POS.map(p=>`<button class="pos-filter-btn ${((laState.dvpPos||'ALL')===p)?'active':''}" onclick="laSetDvpPos('${p}')">${p}</button>`).join('');
-  const allChip=`<button class="pos-filter-btn ${LA_PRIMER_POS.includes(laState.dvpPos)?'':'active'}" onclick="laSetDvpPos('ALL')">ALL</button>`;
+  const PPOS=_laDvpPosList(t);
+  const chips=PPOS.map(p=>`<button class="pos-filter-btn ${((laState.dvpPos||'ALL')===p)?'active':''}" onclick="laSetDvpPos('${p}')">${p}</button>`).join('');
+  const allChip=`<button class="pos-filter-btn ${PPOS.includes(laState.dvpPos)?'':'active'}" onclick="laSetDvpPos('ALL')">ALL</button>`;
   const wkTxt=pw.weeks.length===1?`WEEK ${pw.weeks[0]}`:`WEEKS ${pw.weeks[0]}–${pw.weeks[pw.weeks.length-1]}`;
   const bar=(sub)=>`<div class="la-ins-bar"><span class="la-ins-lbl">PLAYOFF PRIMER — ${wkTxt}</span>
       ${laDvpModeToggle()}
@@ -42351,24 +42587,18 @@ function laPrimerView(t, s){
     <div class="card la-ins-empty"><div class="empty-title">No playoff schedule yet</div>
     <div class="empty-body">The primer needs the schedule for ${wkTxt.toLowerCase()} and at least one played week of defensive numbers.</div></div>`;
   const n=pr.codes.length;
-  const pos1=LA_PRIMER_POS.includes(laState.dvpPos)?laState.dvpPos:null;
-  const players=laPrimerPlayers();
-  const snap=(typeof leagueSnapshot!=='undefined')&&leagueSnapshot;
-  let mine=null, taken=null;
-  if(snap && Array.isArray(snap.teamList)){
-    mine=new Set(); taken=new Set();
-    snap.teamList.forEach(tm=>(tm.players||[]).forEach(pl=>{ const k=ecrNormName(pl.name); taken.add(k);
-      if(snap.myUserId!=null && tm.ownerId===snap.myUserId) mine.add(k); }));
-  }
+  const pos1=PPOS.includes(laState.dvpPos)?laState.dvpPos:null;
+  const players=laPrimerPlayers(!!t.dst, pr.codes);
+  const {mine, taken}=_laOwnSets();
   const isFinal=(i)=> i>=pr.weeks.length-pr.finals;
   const pctTxt=pr.weights.map((w,i)=>`wk ${pr.weeks[i]} ${Math.round(w*100)}%`).join(' · ');
   const plHTML=(p)=>{ const k=ecrNormName(p.name); const m=mine&&mine.has(k), tk=taken&&taken.has(k)&&!m;
     return `<span class="la-prm-pl clickable-player ${m?'la-prm-mine':''}${tk?'la-prm-taken':''}${taken&&!tk&&!m?'la-prm-free':''}" onclick="${pcardOnclick(p.id||p.name,p.pos,p.team||'')}">${m?'★ ':''}${escHtml(p.name)}</span>`; };
   const logo=(c)=>`<img src="${NFL_LOGO(c)}" class="la-dvp-logo" loading="lazy" onerror="this.style.display='none'">`;
   // The headline: the three softest roads at each position.
-  const best=LA_PRIMER_POS.map(p=>{
+  const best=PPOS.map(p=>{
     const top=[...pr.codes].sort((a,b)=>pr.ranks[a][p]-pr.ranks[b][p]).slice(0,3);
-    return `<div class="la-prm-best ${pos1===p?'active':''}" onclick="laSetDvpPos('${p}')"><span class="la-prm-best-pos">${p}</span>${top.map(c=>
+    return `<div class="la-prm-best ${pos1===p?'active':''}" onclick="laSetDvpPos('${p}')"><span class="la-prm-best-pos">${_laPosLbl(p)}</span>${top.map(c=>
       `<span class="la-prm-best-tm">${logo(c)}<b>${c}</b><i>${_laPrimerSigned(pr.teams[c][p].score)}</i></span>`).join('')}</div>`;
   }).join('');
   // With a league synced: who on your roster (and on the wire) owns one of the eight softest roads.
@@ -42376,23 +42606,23 @@ function laPrimerView(t, s){
   if(taken){
     const cut=Math.max(1, Math.ceil(n/4));
     const good=[], free=[], rough=[];
-    (pos1?[pos1]:LA_PRIMER_POS).forEach(p=>pr.codes.forEach(c=>((players[c]||{})[p]||[]).forEach(pl=>{
+    (pos1?[pos1]:PPOS).forEach(p=>pr.codes.forEach(c=>((players[c]||{})[p]||[]).forEach(pl=>{
       const k=ecrNormName(pl.name), rk=pr.ranks[c][p];
       if(mine.has(k)){ if(rk<=cut) good.push({pl,rk}); else if(rk>n-cut) rough.push({pl,rk}); }
       else if(!taken.has(k) && rk<=cut) free.push({pl,rk});
     })));
-    const row=(lbl, cls, arr)=> arr.length ? `<div class="la-prm-call ${cls}"><span class="la-prm-call-l">${lbl}</span>${arr.sort((a,b)=>a.rk-b.rk||b.pl.fpts-a.pl.fpts).slice(0,10).map(x=>`${plHTML(x.pl)}<i class="la-prm-call-rk">${x.pl.pos} #${x.rk}</i>`).join('')}</div>` : '';
+    const row=(lbl, cls, arr)=> arr.length ? `<div class="la-prm-call ${cls}"><span class="la-prm-call-l">${lbl}</span>${arr.sort((a,b)=>a.rk-b.rk||b.pl.fpts-a.pl.fpts).slice(0,10).map(x=>`${plHTML(x.pl)}<i class="la-prm-call-rk">${_laPosLbl(x.pl.pos)} #${x.rk}</i>`).join('')}</div>` : '';
     calls=row('Yours, set up well','la-prm-good',good)+row('Available with a soft road','la-prm-avail',free)+row('Yours, rough road','la-prm-bad',rough);
     if(calls) calls=`<div class="card la-prm-calls">${calls}</div>`;
   }
   const sort=laState.dvpSort||{col:'QB',dir:1};
-  const sortCol=pos1 || (LA_PRIMER_POS.includes(sort.col)?sort.col:'QB');
+  const sortCol=pos1 || (PPOS.includes(sort.col)?sort.col:'QB');
   const dir=pos1?1:sort.dir;
   const codes=[...pr.codes].sort((a,b)=>(pr.ranks[a][sortCol]-pr.ranks[b][sortCol])*dir);
   const gameTxt=(g)=> g.bye?'BYE':(g.opp?`${g.home===false?'@':'vs'} ${g.opp}`:'—');
   let head, rows;
   if(pos1){
-    head=`<tr><th class="la-dvp-th-team">OFFENSE</th>${pr.weeks.map((w,i)=>`<th class="${isFinal(i)?'la-prm-final':''}" title="${isFinal(i)?'Championship week — counts 1.5×':''}">WK ${w}${isFinal(i)?' ★':''}</th>`).join('')}<th class="active">${pos1} ROAD</th></tr>`;
+    head=`<tr><th class="la-dvp-th-team">OFFENSE</th>${pr.weeks.map((w,i)=>`<th class="${isFinal(i)?'la-prm-final':''}" title="${isFinal(i)?'Championship week — counts 1.5×':''}">WK ${w}${isFinal(i)?' ★':''}</th>`).join('')}<th class="active">${_laPosLbl(pos1)} ROAD</th></tr>`;
     rows=codes.map(c=>{
       const tr=pr.teams[c], rk=pr.ranks[c][pos1];
       const cells=tr.games.map((g,i)=>{ const cell=tr[pos1].cells[i];
@@ -42400,19 +42630,19 @@ function laPrimerView(t, s){
         return `<td class="la-dvp-cell ${laQuartile(cell.rank, n)} ${isFinal(i)?'la-prm-final':''}"><div class="la-dvp-val"><b>${escHtml(gameTxt(g))}</b><span class="la-rk">#${cell.rank}</span></div>
           <div class="la-dvp-vs">${cell.fppg.toFixed(1)} allowed · ${_laPrimerSigned(cell.delta)}</div></td>`; }).join('');
       const pls=((players[c]||{})[pos1]||[]).map(plHTML).join('');
-      return `<tr><td class="la-dvp-team la-prm-team"><span class="la-prm-num">${rk}</span>${logo(c)}<div><b>${c}</b><span class="la-prm-pls">${pls||'<span class="la-dvp-tsub">—</span>'}</span></div></td>${cells}
+      return `<tr><td class="la-dvp-team la-prm-team"><span class="la-prm-num">${rk}</span><span class="la-dvp-open" onclick="laDvpPop('${c}','${pos1}','primer')" title="${c} ${_laPosLbl(pos1)}: everyone this road touches">${logo(c)}</span><div><b class="la-dvp-open" onclick="laDvpPop('${c}','${pos1}','primer')">${c}</b><span class="la-prm-pls">${pls||'<span class="la-dvp-tsub">—</span>'}</span></div></td>${cells}
         <td class="la-dvp-cell la-prm-score ${laQuartile(rk, n)}"><div class="la-dvp-val"><b>${_laPrimerSigned(tr[pos1].score)}</b><span class="la-rk">#${rk}</span></div><div class="la-dvp-vs">pts/game vs avg</div></td></tr>`;
     }).join('');
   } else {
-    head=`<tr><th class="la-dvp-th-team">OFFENSE</th>${LA_PRIMER_POS.map(p=>`<th onclick="laSetDvpSort('${p}')" class="la-dvp-th ${sortCol===p?'active':''}">${p} ROAD${sortCol===p?(dir<0?' ↓':' ↑'):''}</th>`).join('')}</tr>`;
+    head=`<tr><th class="la-dvp-th-team">OFFENSE</th>${PPOS.map(p=>`<th onclick="laSetDvpSort('${p}')" class="la-dvp-th ${sortCol===p?'active':''}">${_laPosLbl(p)} ROAD${sortCol===p?(dir<0?' ↓':' ↑'):''}</th>`).join('')}</tr>`;
     rows=codes.map(c=>{
       const tr=pr.teams[c];
-      const cells=LA_PRIMER_POS.map(p=>{ const rk=pr.ranks[c][p];
+      const cells=PPOS.map(p=>{ const rk=pr.ranks[c][p];
         return `<td class="la-dvp-cell ${laQuartile(rk, n)}"><div class="la-dvp-val"><b>${_laPrimerSigned(tr[p].score)}</b><span class="la-rk">#${rk}</span></div></td>`; }).join('');
-      return `<tr><td class="la-dvp-team">${logo(c)}<div><b>${c}</b><span class="la-dvp-tsub">${escHtml(tr.games.map(gameTxt).join(' · '))}</span></div></td>${cells}</tr>`;
+      return `<tr><td class="la-dvp-team"><span class="la-dvp-open" onclick="laDvpPop('${c}','ALL','primer')" title="${c}: everyone this road touches">${logo(c)}</span><div><b class="la-dvp-open" onclick="laDvpPop('${c}','ALL','primer')">${c}</b><span class="la-dvp-tsub">${escHtml(tr.games.map(gameTxt).join(' · '))}</span></div></td>${cells}</tr>`;
     }).join('');
   }
-  return `${bar(`points a game better or worse than an average matchup · ${pctTxt}${pr.own?' · your league\'s playoff weeks':''}${t.adjusted?' · defenses adjusted for opponent':''}${mine?' · ★ yours, grey = rostered':''}`)}
+  return `${bar(`points a game better or worse than an average matchup · ${pctTxt}${pr.own?' · your league\'s playoff weeks':''}${t.adjusted?' · defenses adjusted for opponent':''}${mine?' · ★ yours, grey = rostered':''}${pos1==='DEF'?' · D/ST: points opposing defenses score on each offense, never opponent-adjusted':''} · tap a team for its players`)}
     <div class="la-prm-bests">${best}</div>${calls}
     <div class="card card-flush"><div class="la-dvp-wrap">
       <table class="la-dvp-table la-prm-table ${pos1?'la-prm-one':''}"><thead>${head}</thead><tbody>${rows}</tbody></table></div></div>
@@ -42521,14 +42751,15 @@ function laDvpView(s){
   }
   if((laState.dvpMode||'def')==='pool') return laDvpPoolView(t);
   const adj=laDvpAdjOn();
-  if(laState.dvpMode==='primer') return laPrimerView(adj ? (laDvpTable(null, true)||t) : t, s);
-  const season=adj ? (laDvpTable(null, true)||t) : t;
+  if(laState.dvpMode==='primer') return laPrimerView(laDvpWithDst(adj ? (laDvpTable(null, true)||t) : t), s);
+  const season=laDvpWithDst(adj ? (laDvpTable(null, true)||t) : t);
   t=season;
   const winWeeks=laDvpWeeks();
-  if(winWeeks) t=laDvpTable(winWeeks, adj)||season;
-  const POS=['QB','RB','WR','TE'];
-  const sort=laState.dvpSort||{col:'QB',dir:1};
-  const pos1=laState.dvpPos&&laState.dvpPos!=='ALL'?laState.dvpPos:null;
+  if(winWeeks){ const tw=laDvpTable(winWeeks, adj); t=tw ? laDvpWithDst(tw, winWeeks) : season; }
+  const POS=_laDvpPosList(t);
+  const sort0=laState.dvpSort||{col:'QB',dir:1};
+  const sort=POS.includes(sort0.col) ? sort0 : {col:'QB',dir:1};
+  const pos1=POS.includes(laState.dvpPos)?laState.dvpPos:null;
   const codes=[...t.codes].sort((a,b)=>{
     const col=pos1||sort.col;
     const ga=t.teams[a][col].games>0, gb=t.teams[b][col].games>0;
@@ -42545,12 +42776,12 @@ function laDvpView(s){
     : (winWeeks.length===1 ? `wk ${winWeeks[0]} only`
       : (winWeeks[winWeeks.length-1]-winWeeks[0]+1===winWeeks.length ? `wks ${winWeeks[0]}–${winWeeks[winWeeks.length-1]}` : `wks ${winWeeks.join(', ')}`));
   const last4=_laDvpHeld().length>4 ? `<button class="pos-filter-btn la-dvp-last ${laDvpLastIsOn(4)?'active':''}" onclick="laDvpLast(4)" title="Only the four most recent weeks">Last 4 wks</button>` : '';
-  const chips = ['ALL',...POS].map(p=>`<button class="pos-filter-btn ${((laState.dvpPos||'ALL')===p)?'active':''}" onclick="laSetDvpPos('${p}')">${p}</button>`).join('');
+  const chips = ['ALL',...POS].map(p=>`<button class="pos-filter-btn ${((pos1||'ALL')===p)?'active':''}" onclick="laSetDvpPos('${p}')">${p}</button>`).join('');
   const posCols = pos1?[pos1]:POS;
   // League average per position, for the bar scale + the "vs avg" read.
   const avg={}; POS.forEach(p=>{ avg[p]=t.codes.reduce((a,c)=>a+(t.teams[c][p].games>0?t.teams[c][p].fppg:0),0)/Math.max(1,n); });
   const mx={}; POS.forEach(p=>{ mx[p]=Math.max(...t.codes.map(c=>t.teams[c][p].fppg))||1; });
-  const header = `<tr><th class="la-dvp-th-team">DEFENSE</th>${posCols.map(p=>`<th onclick="laSetDvpSort('${p}')" class="la-dvp-th ${(!pos1&&sort.col===p)?'active':''}">vs ${p}${!pos1&&sort.col===p?(sort.dir<0?' ↓':' ↑'):''}</th>`).join('')}</tr>`;
+  const header = `<tr><th class="la-dvp-th-team">${pos1==='DEF'?'OFFENSE':'DEFENSE'}</th>${posCols.map(p=>`<th onclick="laSetDvpSort('${p}')" class="la-dvp-th ${(!pos1&&sort.col===p)?'active':''}"${p==='DEF'?' title="Fantasy points opposing D/STs score against this team\'s offense"':''}>${p==='DEF'?'to D/ST':`vs ${p}`}${!pos1&&sort.col===p?(sort.dir<0?' ↓':' ↑'):''}</th>`).join('')}</tr>`;
   const nextOppOf=(code)=>{ const g=laGameInfo(code, laCurrentWeek()); return g? (g.bye?'BYE':`${g.home===false?'@':'vs'} ${g.opp}`) : ''; };
   const rows = codes.map(c=>{
     const cells=posCols.map(p=>{
@@ -42563,13 +42794,15 @@ function laDvpView(s){
         <div class="la-dvp-vs">${d>=0?'+':'−'}${Math.abs(d).toFixed(1)} vs avg${cell.adjusted&&cell.raw!=null?` · raw ${cell.raw.toFixed(1)}`:''}</div></td>`;
     }).join('');
     const full=(typeof TEAM_NAMES!=='undefined'&&TEAM_NAMES&&TEAM_NAMES[c])||c;
-    return `<tr><td class="la-dvp-team"><span class="la-dvp-open clickable-player" onclick="openPlayerCard('${c}','DEF','${c}')" title="${escHtml(String(full))} defense — season to date"><img src="${NFL_LOGO(c)}" class="la-dvp-logo" loading="lazy" onerror="this.style.display='none'"></span><div><b class="la-dvp-open" onclick="openPlayerCard('${c}','DEF','${c}')" title="Open the ${c} defense card">${c}</b><span class="la-dvp-tsub">${escHtml(String(full).replace(/^.*\s/,''))}${nextOppOf(c)?` · next ${escHtml(nextOppOf(c))}`:''}</span></div></td>${cells}</tr>`;
+    const tap=pos1 ? `laDvpPop('${c}','${pos1}','def')` : `openPlayerCard('${c}','DEF','${c}')`;
+    const tip=pos1 ? `Who faces ${c}: ${pos1==='DEF'?'D/STs':pos1+'s'} from this week through the playoffs` : `${escHtml(String(full))} defense — season to date`;
+    return `<tr><td class="la-dvp-team"><span class="la-dvp-open clickable-player" onclick="${tap}" title="${tip}"><img src="${NFL_LOGO(c)}" class="la-dvp-logo" loading="lazy" onerror="this.style.display='none'"></span><div><b class="la-dvp-open" onclick="${tap}" title="${tip}">${c}</b><span class="la-dvp-tsub">${escHtml(String(full).replace(/^.*\s/,''))}${nextOppOf(c)?` · next ${escHtml(nextOppOf(c))}`:''}</span></div></td>${cells}</tr>`;
   }).join('');
   return `${small}
     <div class="la-ins-bar"><span class="la-ins-lbl">FANTASY POINTS ALLOWED / GAME</span>
       ${laDvpModeToggle()}
       <div class="pos-filter">${chips}${last4}</div>${laDvpAdjToggleHTML()}
-      <span class="la-ins-sub">your league's scoring · ${span} · #1 = easiest matchup (most points allowed)${adj?' · adjusted for the offenses each defense has faced':''}</span></div>
+      <span class="la-ins-sub">your league's scoring · ${span} · #1 = easiest matchup (most points allowed)${adj?' · adjusted for the offenses each defense has faced':''}${t.dst?` · to D/ST = what opposing defenses score on this offense${adj?' (never adjusted)':''}`:''}${pos1?' · tap a team for the players who face it':''}</span></div>
     ${laDvpWeekCardHTML()}
     <div class="card card-flush"><div class="la-dvp-wrap">
       <table class="la-dvp-table ${pos1?'la-dvp-one':''}"><thead>${header}</thead><tbody>${rows}</tbody></table></div></div>
@@ -42670,6 +42903,7 @@ function laWeekProjLoad(wk){
 }
 function laWeekProjAt(wk){ const d=_laWpEntry(wk); return d ? d.at : 0; }
 function laWeekProjLanded(){
+  if(typeof laDvpPopRefresh==='function') laDvpPopRefresh();
   if(typeof _laInsRerender==='function') _laInsRerender();
   if(typeof renderRightSidebar==='function'){ try{ renderRightSidebar(); }catch(e){} }   // the Game Center's projected lines
   if(typeof _hubSnapMemo!=='undefined' && _hubSnapMemo) _hubSnapMemo.sig='';
@@ -43614,7 +43848,10 @@ if(typeof TC_INFO_BOOK!=='undefined'){
     a soft first round, because the first round you only have to survive.
     The weeks are your synced league's own playoff weeks; without a league, 15 through 17.
     Opponent numbers are season to date, so they keep moving until the games are played.
-    With a league synced, ★ marks your players, grey ones are rostered, and the rest are on the wire.`};
+    With a league synced, ★ marks your players, grey ones are rostered, and the rest are on the wire.
+    <b>D/ST</b> (when your league starts a defense) reads the other way round: the road is the
+    offenses that unit meets, scored by what opposing defenses average against each of them.
+    Tap a team for everyone that road touches, with a projection for each playoff week.`};
   TC_INFO_BOOK.ladvpadj={title:'Adjust for opponent', body:`
     Raw points allowed blame a defense for its schedule: give up 27 to the best quarterback in
     the league and you look soft, hold a backup to 12 and you look stout. With the box ticked,
@@ -43632,7 +43869,11 @@ if(typeof TC_INFO_BOOK!=='undefined'){
     matchup-adjusted projection — the Lineup pane's exact math (35% season projection,
     30% season to date, 35% last-3 form, ±10% by the defense faced), byes and ruled-out
     players zeroed. With a league synced, ★ marks your players and rostered ones grey
-    out — the top ungreyed rows are the week's waiver list.`};
+    out — the top ungreyed rows are the week's waiver list.
+    <b>to D/ST</b> turns the question on the offense: the fantasy points opposing defenses
+    average against it, so #1 is the offense to stream a defense against. It shows when your
+    league starts a defense and is never opponent-adjusted.
+    With a position picked, tap a team for the players who face it, this week through the playoffs.`};
 }
 // ── This Week: every league, one action list ────────────────────────────────
 // The lineup and waiver helpers the user ran as scripts (../Live-Draft-Analyzer

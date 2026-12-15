@@ -4,7 +4,7 @@
 const fs=require('fs'), path=require('path');
 const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
 let pass=0, fail=0;
-const chk=(ok,msg)=>{ if(ok){pass++;} else {fail++; console.log('FAIL: '+msg);} };
+const chk=(ok,msg)=>{ if(ok){pass++; console.log('  PASS: '+msg);} else {fail++; console.log('  FAIL: '+msg);} };
 
 const i=html.indexOf('.dual-range{height:44px');
 chk(i>0, 'a touch-sized slider rule exists');

@@ -241,6 +241,14 @@ function renderContent(){
   if(currentPhase==='Rankings'){renderRankings();return;}
   if(currentPhase==='AdvancedLeague'){renderSharpLeague();return;}
   if(currentPhase==='League'){renderLeagueAnalyzer();return;}
+  // A Games page reached on a wide screen (a restored page, a window dragged wider): the
+  // sidebar carries the Game Center there, so fall back to the projections it sat on.
+  if(currentPhase==='Games' && typeof gcSidebarHasGames==='function' && gcSidebarHasGames()){
+    const st=(typeof _preLeagueView!=='undefined' && _preLeagueView && _preLeagueView.phase) || '';
+    currentPhase = (st && !['League','Rankings','AdvancedLeague','Games'].includes(st)) ? st : 'Passing';
+    if(_gc.mode==='min') gcSetMode('max');
+    if(typeof syncAppChrome==='function') syncAppChrome();
+  }
   if(currentPhase==='Games'){ if(typeof renderGamesView==='function') renderGamesView(); return; }
   if(!currentTeam){document.getElementById('content').innerHTML=emptyHTML();return;}
   const t=currentTeam,state=userProj[t];
