@@ -3167,6 +3167,23 @@ html,body{max-width:100%;overflow-x:hidden;}
   background:var(--accent);border:2px solid #0b0e13;cursor:pointer;}
 .dual-range::-webkit-slider-runnable-track{background:transparent;}
 .dual-range::-moz-range-track{background:transparent;}
+/* Touch screens: the dot is 17px, far under a fingertip, and the pickable game cells of the
+   rail sit on top of it, so a touch on a knob often picked a game or did nothing. On a coarse
+   pointer each knob keeps the same drawn dot inside a 44px invisible grab area, lifted above
+   the rail. The two grab areas lean apart (the low knob's reaches left, the high knob's
+   right) so they overlap as little as possible when the knobs are close, and when both sit
+   on the same week a drag from the left moves the low one and from the right the high one.
+   Each input is shifted and widened by exactly what its grab area adds, so the dot still
+   travels from --wr-pad to 100% - --wr-pad and lines up with the rail and the fill. */
+@media (pointer:coarse){
+  .dual-range{height:44px;z-index:3;width:calc(100% + 27px);}
+  .dual-range-lo{left:-21.5px;--knob-x:30px;}
+  .dual-range-hi{left:-5.5px;--knob-x:14px;}
+  .dual-range::-webkit-slider-thumb{width:44px;height:44px;border:0;border-radius:0;box-shadow:none;
+    background:radial-gradient(circle at var(--knob-x) 50%,var(--accent) 0 6.5px,#0b0e13 7px 8.5px,transparent 9px);}
+  .dual-range::-moz-range-thumb{width:44px;height:44px;border:0;border-radius:0;
+    background:radial-gradient(circle at var(--knob-x) 50%,var(--accent) 0 6.5px,#0b0e13 7px 8.5px,transparent 9px);}
+}
 
 /* Week opponent rail under dual sliders (@ / vs + opponent logo) */
 .wr-opp-rail{position:absolute;left:0;right:0;top:0;height:50px;pointer-events:none;}
