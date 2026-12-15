@@ -17,7 +17,7 @@ const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
   TC_SEASON, versioned:_seedVersioned, manifest:tcSeedManifest, get:tcLocalGet, put:tcLocalPut,
   setFetch:(f)=>{ sleeperFetch=f; }, players:loadSleeperPlayers, clearPlayers:()=>{ sleeperPlayers=null; sleeperPlayersPromise=null; }, playersAt:()=>_sleeperPlayersAt,
-  rows:liveSeasonRowsThroughWeek, weekStats:fetchWeekStats, forget:()=>{ _weekStatsMem={}; _weekStatsAt={}; }, forgetBase:()=>{ _liveAggBase={key:null,agg:null}; },
+  rows:liveSeasonRowsThroughWeek, records:liveSeasonRecordsFromRows, fold:_foldPlayerStints, season:(s)=>{ activeSeason=s; }, setPlayers:(p)=>{ sleeperPlayers=p; }, weekStats:fetchWeekStats, forget:()=>{ _weekStatsMem={}; _weekStatsAt={}; }, forgetBase:()=>{ _liveAggBase={key:null,agg:null}; },
   keep:tcStateKeep, adopt:tcStateAdoptKept, sig:tcStateSig, settle:tcStateSettle, applyState:_tcApplySleeperState, setBuild:null };`)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
 (async()=>{
@@ -73,19 +73,41 @@ chk(wkPulls.slice().sort().join()==='1,2,3,4' && f['1'].stats.rec===10 && f['1']
     'the first build pulls every week: counting stats add up, rates are recomputed, ranks are left out, games are weeks played');
 await new Promise(r=>setTimeout(r,5));
 const base=await app.get('live-agg|2026|3');
-chk(base && base.agg['1'].stats.rec===6 && base.agg['1']._weeks===3 && base.agg['1'].team==='KC' && base.at>0, 'the sum of the three completed weeks is saved (before the week in progress was added)');
+chk(base && base.v===2 && base.agg['1|CIN'].stats.rec===3 && base.agg['1|CIN']._weeks===2 && base.agg['1|KC'].stats.rec===3 && base.agg['1|KC']._last===3 && base.at>0, 'the sum of the three completed weeks is saved per player and club (before the week in progress was added)');
 wkPulls=[]; app.forget(); app.forgetBase();
 const second=await app.rows('2026', 4, {optional:[4]});
 chk(wkPulls.join()==='4' && JSON.stringify(byId(second))===JSON.stringify(f), 'next launch: only the week in progress is fetched, and the season comes out identical');
 wkPulls=[];
 const third=await app.rows('2026', 4, {optional:[4]});
-chk(JSON.stringify(byId(third))===JSON.stringify(f) && (await app.get('live-agg|2026|3')).agg['1'].stats.rec===6, 'again in the same session: the kept sum is not disturbed by being used');
+chk(JSON.stringify(byId(third))===JSON.stringify(f) && (await app.get('live-agg|2026|3')).agg['1|KC'].stats.rec===3, 'again in the same session: the kept sum is not disturbed by being used');
 await app.put('live-agg|2026|3', Object.assign({}, base, {at:Date.now()-25*60*60*1000})); app.forget(); app.forgetBase(); wkPulls=[];
 await app.rows('2026', 4, {optional:[4]}); await new Promise(r=>setTimeout(r,5));
 chk(wkPulls.join()==='4' && (Date.now()-(await app.get('live-agg|2026|3')).at)<5000, 'a sum more than a day old is rebuilt from the saved weeks (each of which knows when it must be re-read)');
 app.forget(); app.forgetBase(); wkPulls=[];
 const past=await app.rows('2025', 3, null);
 chk(wkPulls.length===0 && past===null, 'another season never reads this one\'s sum');
+
+console.log('=== a mid-season move: what he did for each club ===');
+app.forget(); app.forgetBase();
+const stn=await app.rows('2026', 4, {optional:[4], byTeam:true});
+const s1=stn.filter(r=>r.player_id==='1').sort((a,b)=>a.team<b.team?-1:1);
+chk(s1.length===2 && s1[0].team==='CIN' && s1[0].stats.rec===7 && s1[0].stats.gp===3 && s1[1].team==='KC' && s1[1].stats.rec===3 && s1[1].stats.gp===1 && s1[1].stats.rec_yd===30,
+    'asked by club: weeks 1, 2 and 4 for the Bengals (7 catches in 3 games), week 3 for the Chiefs (3 in 1)');
+chk(stn.filter(r=>r.player_id==='2').length===1, 'a player who never moved is one row either way');
+chk(f['1'].team==='CIN' && first.filter(r=>r.player_id==='1').length===1, 'asked by player (the leaders): one season line, under the club he was last on');
+const recs=app.records(stn).filter(r=>r.pid==='1');
+chk(recs.length===2 && recs.map(r=>r.team).sort().join()==='CIN,KC', 'both stints become history records, so each club\'s page shows its own share');
+console.log('=== the league-wide rankings fold the stints back into one line ===');
+const mk=(team,games,yds)=>({name:'Mover',player_id:'77',team,pos:'WR',games,receiving_yards:yds,receptions:yds/10,receiving_targets:yds/5,receiving_tds:1,rushing_yards:0,rushing_tds:0,rushing_attempts:0,passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,fumbles_lost:0});
+const L=[mk('IND',8,350), {name:'Stay',player_id:'78',team:'IND',pos:'WR',games:13,receiving_yards:900}, mk('SF',5,240), {name:'No Id',player_id:null,team:'SF',pos:'WR',games:1,receiving_yards:5}];
+app.season('2025'); app.fold(L);
+chk(L.length===3 && L.filter(p=>p.player_id==='77').length===1, 'two stints, one row');
+const mv=L.find(p=>p.player_id==='77');
+chk(mv.team==='IND' && mv.games===13 && mv.receiving_yards===590 && mv.receptions===59 && mv.receiving_tds===2 && mv.stint_teams.join()==='IND,SF', 'a finished season: his totals, under the club he played the most for');
+const L2=[mk('IND',8,350), mk('SF',5,240)];
+app.season('2026'); app.setPlayers({'77':{team:'SF'}}); app.fold(L2);
+chk(L2.length===1 && L2[0].team==='SF' && L2[0].receiving_yards===590 && L2[0].games===13, 'the season in progress: under the club he is on now');
+app.setPlayers(null);
 
 console.log('=== a saved week: final once a later week has finished, a day otherwise ===');
 app.setFetch(async(u)=>{ const m=/stats\/nfl\/2026\/(\d+)/.exec(u); if(!m) throw new Error('no net'); wkPulls.push(+m[1]); return wkRows(+m[1]); });

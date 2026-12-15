@@ -10767,6 +10767,33 @@ function buildPlayerShapeSig(){
   }catch(e){ return ''; }
 }
 
+const _STINT_SUM = ['passing_yards','passing_tds','passing_attempts','passing_completions','interceptions_thrown',
+  'rushing_yards','rushing_tds','rushing_attempts','receiving_yards','receiving_tds','receptions','receiving_targets','fumbles_lost'];
+function _foldPlayerStints(list){
+  const byPid=new Map();
+  list.forEach((p,i)=>{ if(p && p.player_id!=null){ const k=String(p.player_id); if(!byPid.has(k)) byPid.set(k, []); byPid.get(k).push(i); } });
+  const drop=new Set();
+  const live=typeof tcIsLiveSeason==='function' && tcIsLiveSeason(activeSeason);
+  byPid.forEach((idxs, pid)=>{
+    if(idxs.length<2) return;
+    const stints=idxs.map(i=>list[i]);
+    if(new Set(stints.map(s=>s.team)).size<2) return;
+    let keep=null;
+    if(live && typeof sleeperPlayers!=='undefined' && sleeperPlayers && sleeperPlayers[pid]) keep=stints.find(s=>s.team===sleeperPlayers[pid].team)||null;
+    if(!keep) keep=stints.slice().sort((a,b)=>(Number(b.games)||0)-(Number(a.games)||0))[0];
+    const others=stints.filter(s=>s!==keep);
+    others.forEach(o=>{
+      _STINT_SUM.forEach(k=>{ keep[k]=(Number(keep[k])||0)+(Number(o[k])||0); });
+      keep.games=(Number(keep.games)||0)+(Number(o.games)||0);
+    });
+    keep.stint_teams=[keep.team].concat(others.map(o=>o.team));
+    idxs.forEach(i=>{ if(list[i]!==keep) drop.add(i); });
+  });
+  if(!drop.size) return list;
+  const kept=list.filter((p,i)=>!drop.has(i));
+  list.length=0; kept.forEach(p=>list.push(p));
+  return list;
+}
 function buildPlayerList(){
   const scoringSig = buildPlayerScoringSig();
   const shapeSig = buildPlayerShapeSig();
@@ -10881,6 +10908,11 @@ function buildPlayerList(){
       });
     }
   });
+  // A real season (not the projection) lists a traded player once per club he played for —
+  // right for a team's page, wrong for a league-wide board, where his season is one line.
+  // Fold the stints: counting stats and games add up, under the club he is on now (the
+  // season in progress) or the one he played the most for (a finished season).
+  if(activeSeason!=='proj') _foldPlayerStints(list);
   // Fantasy points + ECR rank/tier + YPC + (dynasty) contract age/APY/FA for each player.
   list.forEach(p=>{
     p.fpts=calcFpts(p);
@@ -31623,7 +31655,7 @@ async function refreshLiveSeasonStats(force){
     // frozen week. The aggregate endpoint stays as the fallback if a week won't load.
     const tm = typeof tcTimeMachine==='function' && tcTimeMachine();
     const liveWeek = tm ? completedWeeks() : Math.max(completedWeeks(), Number(TC_SEASON.week||0));
-    let rows = await liveSeasonRowsThroughWeek(yr, liveWeek, tm ? null : {optional:[liveWeek]});
+    let rows = await liveSeasonRowsThroughWeek(yr, liveWeek, tm ? {byTeam:true} : {optional:[liveWeek], byTeam:true});
     if(rows===null && tm){
       // Partial fetch — keep last good data and quietly try again in a bit.
       if(!_liveSeasonRetryTimer) _liveSeasonRetryTimer=setTimeout(()=>{ _liveSeasonRetryTimer=null; refreshLiveSeasonStats(true).catch(()=>{}); }, 45000);
@@ -31642,6 +31674,7 @@ async function refreshLiveSeasonStats(force){
     const byPid={};
     records.forEach(r=>{ (byPid[r.pid]=byPid[r.pid]||[]).push({team:r.team, pos:r.pos, name:r.name,
       games_played:r.games_played, games_started:r.games_started, snap_pct:r.snap_pct, stats:r.stats}); });
+    for(const pid in byPid){ if(byPid[pid].length>1) byPid[pid].sort((x,y)=>(y.games_played||0)-(x.games_played||0)); }
     // Replace this season's records wholesale — live data supersedes the previous pull.
     for(const pid in byPid){ (HISTORY[pid]=HISTORY[pid]||{})[yr]=byPid[pid]; }
     if(HISTORY_SEASONS.indexOf(yr)<0) HISTORY_SEASONS.unshift(yr);
@@ -31676,6 +31709,7 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
   // "no stats for that week" and retrying it changes nothing. An all-empty season returns
   // null so the caller falls back to the aggregate endpoint.
   const optional=new Set((opts && opts.optional) || []);
+  const byTeam=!!(opts && opts.byTeam);
   const isMissing=(w,i)=>!Array.isArray(perWeek[i]);
   // These are big responses; on a phone one or two routinely time out or hit a 429. A season
   // aggregate built from 3 of 9 weeks poisons everything downstream (pace said "3 gms played",
@@ -31699,8 +31733,8 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
       const cur = await fetchWeekRange(season, openWeeks, null);
       const agg = {};
       for(const pid in base){ const a=base[pid]; agg[pid]=Object.assign({}, a, {stats:Object.assign({}, a.stats)}); }
-      cur.forEach(rows=>_liveAggAdd(agg, rows));
-      return _liveAggRows(agg);
+      cur.forEach((rows,i)=>_liveAggAdd(agg, rows, openWeeks[i]));
+      return _liveAggRows(agg, byTeam);
     }
   }
   let perWeek = await fetchWeekRange(season, weeks, null);
@@ -31728,20 +31762,25 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
       tcLocalPut(baseKey, {v:_LIVE_AGG_V, at:Date.now(), agg:keep});
       if(doneWeeks.length>2) tcLocalDel(`live-agg|${season}|${doneWeeks.length-1}`);
     }
-    _liveAggAdd(agg, perWeek[i]);
+    _liveAggAdd(agg, perWeek[i], w);
   });
-  return _liveAggRows(agg);
+  return _liveAggRows(agg, byTeam);
 }
-var _LIVE_AGG_V = 1;
+var _LIVE_AGG_V = 2;   // 2: summed per player AND team
 var _liveAggBase = { key:null, agg:null };
 const _LIVE_SUM_SKIP = /^(pos_rank_|rank_|.*_ypr$|.*_ypt$|.*_ypa$|.*_ypc$|.*_lng$|.*_pct$|.*_rate$)/;
 var _SUM_SKIP_MEMO = {};   // a few hundred stat names, tested a few hundred thousand times a build
-function _liveAggAdd(agg, rows){
+// The sum is kept per player AND team: Sleeper's weekly rows carry the team a player was on
+// that week, so a mid-season move (a receiver traded in week 10) leaves two stints — what he
+// did for each club — instead of a whole season credited to wherever he is now.
+function _liveAggAdd(agg, rows, week){
   (Array.isArray(rows)?rows:[]).forEach(row=>{
     const pid=row.player_id; if(!pid) return;
     const st=row.stats||{}; if(!Object.keys(st).length) return;
-    const a = agg[pid] = agg[pid] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0 };
-    a.team=row.team||a.team; a.position=row.position||a.position; if(row.player) a.player=row.player;
+    const key=pid+'|'+(row.team||'');
+    const a = agg[key] = agg[key] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0, _last:0 };
+    a.position=row.position||a.position; if(row.player) a.player=row.player;
+    if(week!=null && Number(week)>=a._last) a._last=Number(week);
     for(const k in st){
       const v=st[k]; if(typeof v!=='number' || !Number.isFinite(v)) continue;
       let skip=_SUM_SKIP_MEMO[k]; if(skip===undefined) skip=_SUM_SKIP_MEMO[k]=_LIVE_SUM_SKIP.test(k);
@@ -31751,8 +31790,22 @@ function _liveAggAdd(agg, rows){
     if((st.gp||0)>0) a._weeks++;   // played, not merely active on the roster
   });
 }
-function _liveAggRows(agg){
-  return Object.values(agg).map(a=>{ a.stats.gp=a._weeks; delete a._weeks; if(a.stats.rec>0) a.stats.rec_ypr=+(a.stats.rec_yd/a.stats.rec).toFixed(2); if(a.stats.rush_att>0) a.stats.rush_ypa=+(a.stats.rush_yd/a.stats.rush_att).toFixed(2); return a; });
+// byTeam: one row per stint (the team pages). Otherwise one row per player — the stints
+// folded back into a season line under the team he was last on (the leaders, the rankings).
+function _liveAggRows(agg, byTeam){
+  let list=Object.values(agg);
+  if(!byTeam){
+    const byPid={};
+    list.sort((x,y)=>(x._last||0)-(y._last||0)).forEach(a=>{
+      const m=byPid[a.player_id];
+      if(!m){ byPid[a.player_id]=a; return; }
+      for(const k in a.stats) m.stats[k]=(m.stats[k]||0)+a.stats[k];
+      m._weeks+=a._weeks; m._last=a._last;
+      if(a.team) m.team=a.team; if(a.position) m.position=a.position; if(a.player) m.player=a.player;
+    });
+    list=Object.values(byPid);
+  }
+  return list.map(a=>{ a.stats.gp=a._weeks; delete a._weeks; delete a._last; if(a.stats.rec>0) a.stats.rec_ypr=+(a.stats.rec_yd/a.stats.rec).toFixed(2); if(a.stats.rush_att>0) a.stats.rush_ypa=+(a.stats.rush_yd/a.stats.rush_att).toFixed(2); return a; });
 }
 // The truncated aggregate is the honest one whenever the sum of weeks is what's wanted —
 // use it for the frozen build; live seasons still use the single aggregate endpoint.

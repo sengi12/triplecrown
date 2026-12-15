@@ -70,7 +70,7 @@ const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.lo
   chk(ok===true,'live refresh succeeds');
   chk(!app.weekCalls().some(u=>/stats\/nfl\/2025\?season_type/.test(u)),'the whole-season aggregate endpoint is never called while frozen');
   const h=app.history()['p1'] && app.history()['p1']['2025'];
-  chk(h && h[0].games_played===9 && h[0].stats.receptions===45,'HISTORY[2025] holds the 9-week line, not the 17-game season');
+  chk(h && h.reduce((n,r)=>n+r.games_played,0)===9 && h.reduce((n,r)=>n+r.stats.receptions,0)===45 && new Set(h.map(r=>r.team)).size===h.length,'HISTORY[2025] holds the 9-week line, not the 17-game season — one record per club he played for');
 
   console.log('=== per-player weekly rows are cut at the frozen week ===');
   const w=await app.weekly('p9','2025');

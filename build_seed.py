@@ -2838,6 +2838,61 @@ def aggregate_weeks_by_team(weekly, season):
     out.sort(key=lambda r: (-(r["games_played"]), -(r["off_snaps"])))
     return out
 
+# ── Every other position: split a traded player's season from the league-wide week files ──
+# The season-grouping row credits a whole season to the team a player FINISHED on: Davante
+# Adams' 2024 read as 14 games for the Jets though three were for the Raiders, inflating one
+# club's receiving room and shorting the other's. One league-wide file per week (18 a season,
+# not one per player) carries the team each player was on that week — enough to cut any
+# back's, receiver's or tight end's season into what he did for each club.
+WEEK_STATS_URL = "https://api.sleeper.com/stats/nfl/{season}/{week}?season_type={stype}"
+
+def fetch_week_stats(season, week):
+    # A finished season's weeks never change: fetched once, then always the cached copy.
+    return cached(os.path.join("weeks", str(season), f"{week}.json"),
+                  WEEK_STATS_URL.format(season=season, week=week, stype="regular"),
+                  f"{season} week {week} stats", False)
+
+def skill_stints_from_weeks(weeks):
+    """weeks: iterable of league-wide week row lists → {pid: [stint, …]} for every player
+    who PLAYED (gp > 0) for more than one team. Each stint is a history record: team,
+    games_played (weeks played), games_started, stats in our schema. Most games first."""
+    by = {}   # pid -> team -> accumulator
+    for rows in weeks:
+        for row in rows or []:
+            if not isinstance(row, dict): continue
+            pid, team, st = row.get("player_id"), row.get("team"), row.get("stats") or {}
+            if not pid or not team or not st: continue
+            b = by.setdefault(str(pid), {}).setdefault(team, {"team": team, "games_played": 0, "games_started": 0, "stats": {}})
+            if (st.get("gp") or 0) > 0:
+                b["games_played"] += 1
+            b["games_started"] += int(st.get("gs") or 0)
+            for sk, ours in STAT_MAP.items():
+                if sk in ("gp", "gs"): continue
+                v = st.get(sk)
+                if isinstance(v, (int, float)):
+                    b["stats"][ours] = b["stats"].get(ours, 0) + v
+    out = {}
+    for pid, teams in by.items():
+        played = [b for b in teams.values() if b["games_played"] > 0]
+        if len(played) < 2: continue
+        for b in played:
+            b["snap_pct"] = None
+            b["stats"]["games_played"] = b["games_played"]
+            b["stats"]["games_started"] = b["games_started"]
+        played.sort(key=lambda r: (-r["games_played"], -(r["stats"].get("off_snaps") or 0)))
+        out[pid] = played
+    return out
+
+def _stints_match_season(stints, season_stats, tol=0.02):
+    """The stints must add back up to the season row (within a rounding sliver) before they
+    replace it — a week file that failed or disagrees keeps the season row instead."""
+    for k in ("receiving_yards", "rushing_yards", "receptions", "rushing_attempts"):
+        want = float(season_stats.get(k) or 0)
+        got = sum(float(r["stats"].get(k) or 0) for r in stints)
+        if abs(want - got) > max(1.0, abs(want) * tol):
+            return False
+    return True
+
 def fetch_weekly(pid, season, refresh):
     # organize weekly files into per-season subfolders: cache/weekly/<season>/<pid>.json
     return cached(os.path.join("weekly", str(season), f"{pid}.json"),
@@ -2864,6 +2919,9 @@ def build_history(players, stats_by_season, refresh):
         print(f"  → {season}: checking {len(qb_pids)} QBs for mid-season team changes…")
         weekly_calls = 0
         split_qbs = []
+        week_files = [fetch_week_stats(season, w) for w in range(1, 19)]
+        skill_stints = skill_stints_from_weeks(week_files) if sum(1 for w in week_files if isinstance(w, list)) >= 17 else {}
+        split_skill = []
         for pid, rec in sidx.items():
             stats = rec.get("stats", {})
             season_team = rec.get("team")
@@ -2880,6 +2938,13 @@ def build_history(players, stats_by_season, refresh):
                         if len(split) > 1:
                             nm = rec.get("name") or players.get(pid, {}).get("name") or pid
                             split_qbs.append(f"{nm} ({'/'.join(r['team'] for r in split)})")
+            if recs is None and not is_qb and gp > 0 and pid in skill_stints \
+               and (rec.get("pos") or players.get(pid, {}).get("pos")) in ("RB", "WR", "TE") \
+               and _stints_match_season(skill_stints[pid], stats):
+                recs = [dict(r, stats=dict(r["stats"])) for r in skill_stints[pid]]
+                for r in recs:
+                    r["pos"] = rec.get("pos"); r["name"] = rec.get("name")
+                split_skill.append(f"{rec.get('name') or pid} ({'/'.join(r['team'] for r in recs)})")
             if recs is None:
                 recs = [{
                     "team": season_team, "pos": rec.get("pos"), "name": rec.get("name"),
@@ -2892,6 +2957,8 @@ def build_history(players, stats_by_season, refresh):
             history.setdefault(pid, {})[season] = recs
         note = f" · multi-team: {', '.join(split_qbs)}" if split_qbs else " · none switched teams"
         print(f"     ({weekly_calls} weekly lookups, cached){note}")
+        print(f"     backs/receivers/tight ends who played for two clubs: {len(split_skill)}"
+              + (f" — {', '.join(sorted(split_skill)[:8])}{' …' if len(split_skill) > 8 else ''}" if split_skill else ""))
     return history
 
 def assemble(players, proj_idx, stats_by_season, history, proj_season):
@@ -3156,7 +3223,7 @@ def main():
     for yr in range(last_played, last_played-args.history, -1):
         stats_by_season[str(yr)] = build_stats_index(yr, "sleeper" in refresh)
 
-    print("\nStep 4/8: per-team history (QB weekly splits for traded players)")
+    print("\nStep 4/8: per-team history (a traded player's season split by club)")
     history = build_history(players, stats_by_season, "sleeper" in refresh)
 
     print("\nStep 5/8: assembling seed")

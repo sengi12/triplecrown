@@ -491,6 +491,33 @@ function buildPlayerShapeSig(){
   }catch(e){ return ''; }
 }
 
+const _STINT_SUM = ['passing_yards','passing_tds','passing_attempts','passing_completions','interceptions_thrown',
+  'rushing_yards','rushing_tds','rushing_attempts','receiving_yards','receiving_tds','receptions','receiving_targets','fumbles_lost'];
+function _foldPlayerStints(list){
+  const byPid=new Map();
+  list.forEach((p,i)=>{ if(p && p.player_id!=null){ const k=String(p.player_id); if(!byPid.has(k)) byPid.set(k, []); byPid.get(k).push(i); } });
+  const drop=new Set();
+  const live=typeof tcIsLiveSeason==='function' && tcIsLiveSeason(activeSeason);
+  byPid.forEach((idxs, pid)=>{
+    if(idxs.length<2) return;
+    const stints=idxs.map(i=>list[i]);
+    if(new Set(stints.map(s=>s.team)).size<2) return;
+    let keep=null;
+    if(live && typeof sleeperPlayers!=='undefined' && sleeperPlayers && sleeperPlayers[pid]) keep=stints.find(s=>s.team===sleeperPlayers[pid].team)||null;
+    if(!keep) keep=stints.slice().sort((a,b)=>(Number(b.games)||0)-(Number(a.games)||0))[0];
+    const others=stints.filter(s=>s!==keep);
+    others.forEach(o=>{
+      _STINT_SUM.forEach(k=>{ keep[k]=(Number(keep[k])||0)+(Number(o[k])||0); });
+      keep.games=(Number(keep.games)||0)+(Number(o.games)||0);
+    });
+    keep.stint_teams=[keep.team].concat(others.map(o=>o.team));
+    idxs.forEach(i=>{ if(list[i]!==keep) drop.add(i); });
+  });
+  if(!drop.size) return list;
+  const kept=list.filter((p,i)=>!drop.has(i));
+  list.length=0; kept.forEach(p=>list.push(p));
+  return list;
+}
 function buildPlayerList(){
   const scoringSig = buildPlayerScoringSig();
   const shapeSig = buildPlayerShapeSig();
@@ -605,6 +632,11 @@ function buildPlayerList(){
       });
     }
   });
+  // A real season (not the projection) lists a traded player once per club he played for —
+  // right for a team's page, wrong for a league-wide board, where his season is one line.
+  // Fold the stints: counting stats and games add up, under the club he is on now (the
+  // season in progress) or the one he played the most for (a finished season).
+  if(activeSeason!=='proj') _foldPlayerStints(list);
   // Fantasy points + ECR rank/tier + YPC + (dynasty) contract age/APY/FA for each player.
   list.forEach(p=>{
     p.fpts=calcFpts(p);
