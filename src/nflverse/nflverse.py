@@ -1485,6 +1485,10 @@ def adv_weekly_team(season):
     # (FTN's backs per play × last season's tight-end split, tilted to this season's snap
     # counts — see _personnel_inferred), stored as expected counts so a week window still
     # recomputes, and flagged per row so the client can mark the card estimated.
+    # Past ~100 columns added one at a time pandas warns on every further one ("DataFrame is
+    # highly fragmented") — ten lines of noise per season in the refresh log. One copy packs
+    # the frame; the values are untouched.
+    out = out.copy()
     out["off_pers_est"] = 0.0
     out["def_pers_est"] = 0.0
     if float(out["off_pers_obs"].sum()) == 0 or float(out["def_pers_obs"].sum()) == 0:
