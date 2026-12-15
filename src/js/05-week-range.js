@@ -996,6 +996,7 @@ function tcPlayedWeeks(team){
 // Sleeper's stats for the week in progress (a team with a player who has played is in) and
 // the schedule's kickoff time from the in-season sidecar (date + Eastern time, in the past).
 // Without them a Sunday game stayed "not played" until Sleeper rolled the week on Tuesday.
+var _tcEtHourFmt = null;   // building a formatter is the slow part; one serves every call
 function tcEtKickoffMs(date, time){
   const d=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date||'')); if(!d) return null;
   const t=/^(\d{1,2}):(\d{2})\s*([AP])M$/i.exec(String(time||'').trim());
@@ -1005,7 +1006,8 @@ function tcEtKickoffMs(date, time){
   for(const off of [5,4]){
     const ms=Date.UTC(Number(d[1]), Number(d[2])-1, Number(d[3]), h+off, mi);
     try{
-      const hh=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York', hour:'numeric', hour12:false}).format(new Date(ms)))%24;
+      _tcEtHourFmt = _tcEtHourFmt || new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York', hour:'numeric', hour12:false});
+      const hh=Number(_tcEtHourFmt.format(new Date(ms)))%24;
       if(hh===h) return ms;
     }catch(e){ return ms; }
   }
@@ -1055,6 +1057,41 @@ function completedWeeks(){
   return TC_SEASON.phase==='post' ? 18
        : TC_SEASON.phase==='regular' ? Math.max(0, TC_SEASON.week-1) : 0;
 }
+// ── The NFL clock from the last launch ───────────────────────────────────────
+// The first screen used to wait for Sleeper's season probe (a second on a good connection,
+// up to five on a bad one) though the answer changes twice a week. The last answer is kept
+// on the device: a launch within half a day starts from it at once, the probe still goes
+// out in the same tick, and if it disagrees the page reloads once onto the new clock.
+var TC_STATE_KEY = 'tc_nfl_state_v1', TC_STATE_KEEP_MS = 12*60*60*1000;
+function tcStateKeep(st){
+  try{ if(st && typeof localStorage!=='undefined') localStorage.setItem(TC_STATE_KEY, JSON.stringify({at:Date.now(), st})); }catch(e){}
+}
+function tcStateSig(){ return [TC_SEASON.year, TC_SEASON.phase, TC_SEASON.week, TC_SEASON.displayWeek].join('|'); }
+// Adopt the kept clock. Returns the signature it set (to compare with the probe's), or null.
+function tcStateAdoptKept(){
+  try{
+    if(TC_SEASON.frozen || typeof localStorage==='undefined') return null;
+    const raw=localStorage.getItem(TC_STATE_KEY); if(!raw) return null;
+    const kept=JSON.parse(raw);
+    if(!kept || !kept.st || !(Date.now()-Number(kept.at) < TC_STATE_KEEP_MS) || Number(kept.at)>Date.now()+60000) return null;
+    _tcApplySleeperState(kept.st);
+    TC_SEASON.fetchedAt = Number(kept.at);
+    return tcStateSig();
+  }catch(e){ return null; }
+}
+// The probe landed after a start from the kept clock: nothing to do when it agrees. When it
+// does not (the week rolled since the last launch), start over on the right clock — once.
+function tcStateSettle(sigAtStart){
+  if(!sigAtStart || tcStateSig()===sigAtStart) return false;
+  try{
+    if(typeof sessionStorage!=='undefined'){
+      if(sessionStorage.getItem('tc_state_reloaded')) return false;
+      sessionStorage.setItem('tc_state_reloaded','1');
+    }
+    if(typeof location!=='undefined' && typeof location.reload==='function' && /^https?:$/.test(location.protocol)){ location.reload(); return true; }
+  }catch(e){}
+  return false;
+}
 var _tcStatePromise = null;             // shared in-flight probe (var: safe under concat order)
 var _TC_STATE_TTL = 5*60*1000;
 async function syncProjSeasonFromSleeper(force){
@@ -1068,7 +1105,7 @@ async function syncProjSeasonFromSleeper(force){
       const timer = ctrl ? setTimeout(()=>ctrl.abort(), 5000) : null;
       const res = await fetch(SLEEPER_STATE_URL, {cache:'no-store', signal: ctrl?ctrl.signal:undefined});
       if(timer) clearTimeout(timer);
-      if(res && res.ok) _tcApplySleeperState(await res.json());
+      if(res && res.ok){ const st=await res.json(); _tcApplySleeperState(st); tcStateKeep(st); }
     }catch(e){ /* keep existing fallback (seed state or month-aware guess) */ }
     finally{ _tcStatePromise = null; }
     return PROJ_SEASON;

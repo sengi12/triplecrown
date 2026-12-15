@@ -8148,6 +8148,7 @@ function tcPlayedWeeks(team){
 // Sleeper's stats for the week in progress (a team with a player who has played is in) and
 // the schedule's kickoff time from the in-season sidecar (date + Eastern time, in the past).
 // Without them a Sunday game stayed "not played" until Sleeper rolled the week on Tuesday.
+var _tcEtHourFmt = null;   // building a formatter is the slow part; one serves every call
 function tcEtKickoffMs(date, time){
   const d=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date||'')); if(!d) return null;
   const t=/^(\d{1,2}):(\d{2})\s*([AP])M$/i.exec(String(time||'').trim());
@@ -8157,7 +8158,8 @@ function tcEtKickoffMs(date, time){
   for(const off of [5,4]){
     const ms=Date.UTC(Number(d[1]), Number(d[2])-1, Number(d[3]), h+off, mi);
     try{
-      const hh=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York', hour:'numeric', hour12:false}).format(new Date(ms)))%24;
+      _tcEtHourFmt = _tcEtHourFmt || new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York', hour:'numeric', hour12:false});
+      const hh=Number(_tcEtHourFmt.format(new Date(ms)))%24;
       if(hh===h) return ms;
     }catch(e){ return ms; }
   }
@@ -8207,6 +8209,41 @@ function completedWeeks(){
   return TC_SEASON.phase==='post' ? 18
        : TC_SEASON.phase==='regular' ? Math.max(0, TC_SEASON.week-1) : 0;
 }
+// ── The NFL clock from the last launch ───────────────────────────────────────
+// The first screen used to wait for Sleeper's season probe (a second on a good connection,
+// up to five on a bad one) though the answer changes twice a week. The last answer is kept
+// on the device: a launch within half a day starts from it at once, the probe still goes
+// out in the same tick, and if it disagrees the page reloads once onto the new clock.
+var TC_STATE_KEY = 'tc_nfl_state_v1', TC_STATE_KEEP_MS = 12*60*60*1000;
+function tcStateKeep(st){
+  try{ if(st && typeof localStorage!=='undefined') localStorage.setItem(TC_STATE_KEY, JSON.stringify({at:Date.now(), st})); }catch(e){}
+}
+function tcStateSig(){ return [TC_SEASON.year, TC_SEASON.phase, TC_SEASON.week, TC_SEASON.displayWeek].join('|'); }
+// Adopt the kept clock. Returns the signature it set (to compare with the probe's), or null.
+function tcStateAdoptKept(){
+  try{
+    if(TC_SEASON.frozen || typeof localStorage==='undefined') return null;
+    const raw=localStorage.getItem(TC_STATE_KEY); if(!raw) return null;
+    const kept=JSON.parse(raw);
+    if(!kept || !kept.st || !(Date.now()-Number(kept.at) < TC_STATE_KEEP_MS) || Number(kept.at)>Date.now()+60000) return null;
+    _tcApplySleeperState(kept.st);
+    TC_SEASON.fetchedAt = Number(kept.at);
+    return tcStateSig();
+  }catch(e){ return null; }
+}
+// The probe landed after a start from the kept clock: nothing to do when it agrees. When it
+// does not (the week rolled since the last launch), start over on the right clock — once.
+function tcStateSettle(sigAtStart){
+  if(!sigAtStart || tcStateSig()===sigAtStart) return false;
+  try{
+    if(typeof sessionStorage!=='undefined'){
+      if(sessionStorage.getItem('tc_state_reloaded')) return false;
+      sessionStorage.setItem('tc_state_reloaded','1');
+    }
+    if(typeof location!=='undefined' && typeof location.reload==='function' && /^https?:$/.test(location.protocol)){ location.reload(); return true; }
+  }catch(e){}
+  return false;
+}
 var _tcStatePromise = null;             // shared in-flight probe (var: safe under concat order)
 var _TC_STATE_TTL = 5*60*1000;
 async function syncProjSeasonFromSleeper(force){
@@ -8220,7 +8257,7 @@ async function syncProjSeasonFromSleeper(force){
       const timer = ctrl ? setTimeout(()=>ctrl.abort(), 5000) : null;
       const res = await fetch(SLEEPER_STATE_URL, {cache:'no-store', signal: ctrl?ctrl.signal:undefined});
       if(timer) clearTimeout(timer);
-      if(res && res.ok) _tcApplySleeperState(await res.json());
+      if(res && res.ok){ const st=await res.json(); _tcApplySleeperState(st); tcStateKeep(st); }
     }catch(e){ /* keep existing fallback (seed state or month-aware guess) */ }
     finally{ _tcStatePromise = null; }
     return PROJ_SEASON;
@@ -9493,13 +9530,42 @@ function tcLatencyLog(path, mode, msFetch, msDecode, msParse, ok){
 // seed request cache-first on the first load after every deploy, so users got the new app
 // with yesterday's data once per release. Unstamped (local dev, file://) → no param.
 const TC_BUILD_ID = '__TC_BUILD_ID__';
-function _seedVersioned(url){
-  if(!TC_BUILD_ID || TC_BUILD_ID.indexOf('__')===0) return url;
+function _tcStamped(){ return !!TC_BUILD_ID && TC_BUILD_ID.indexOf('__')!==0; }
+function _seedVersioned(url, manifest){
+  if(!_tcStamped()) return url;
   if(/[?&]v=/.test(url)) return url;
-  return url + (url.indexOf('?')<0 ? '?' : '&') + 'v=' + encodeURIComponent(TC_BUILD_ID);
+  // Each seed carries its own version — a hash of its bytes, from seeds/manifest.json — so a
+  // file that did not change keeps its URL (and its place in the cache) across deploys. The
+  // app's build id stands in when the manifest could not be read.
+  const qi=url.indexOf('?'), path=qi<0?url:url.slice(0,qi);
+  const name=path.slice(path.lastIndexOf('/')+1);
+  const files=(manifest && manifest.files) || null;
+  const v=(files && (files[name+'.gz'] || files[name])) || TC_BUILD_ID;
+  return url + (qi<0 ? '?' : '&') + 'v=' + encodeURIComponent(v);
+}
+// The manifest is tiny and must be current: asked for once per page load, never from the
+// HTTP cache (the service worker keeps the last good copy for offline). Unstamped builds
+// (local dev, file://, the tests) have no manifest and never ask.
+var _seedManifestP = null;
+function tcSeedManifest(){
+  if(!_tcStamped()) return null;
+  if(_seedManifestP) return _seedManifestP;
+  _seedManifestP = (async()=>{
+    try{
+      const ctrl = (typeof AbortController!=='undefined') ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(()=>ctrl.abort(), 4000) : null;
+      const r = await fetch('seeds/manifest.json', {cache:'no-cache', signal: ctrl?ctrl.signal:undefined});
+      if(timer) clearTimeout(timer);
+      if(!r || !r.ok) return null;
+      const m = await r.json();
+      return (m && m.files && typeof m.files==='object') ? m : null;
+    }catch(e){ return null; }
+  })();
+  return _seedManifestP;
 }
 async function fetchSeedJson(url){
-  url = _seedVersioned(String(url||''));
+  const _mp = tcSeedManifest();
+  url = _seedVersioned(String(url||''), _mp ? await _mp : null);
   // A query string (cache-busting revalidation) must ride AFTER the .gz extension.
   const _qi = url.indexOf('?');
   const _gzUrl = _qi < 0 ? url + '.gz' : url.slice(0, _qi) + '.gz' + url.slice(_qi);
@@ -34776,7 +34842,12 @@ if(document&&document.addEventListener) document.addEventListener('keydown', e=>
     catch(e){ _seedRawP = null; }
   }
   if(!hasEmbeddedProj && typeof syncProjSeasonFromSleeper==='function'){
-    await syncProjSeasonFromSleeper();
+    // A clock kept from a recent launch lets the first screen go ahead; the probe is still
+    // issued here, in the same tick, and settles up when it lands (tcStateSettle).
+    const _keptSig = (typeof tcStateAdoptKept==='function') ? tcStateAdoptKept() : null;
+    const _probe = syncProjSeasonFromSleeper(!!_keptSig);
+    if(_keptSig) Promise.resolve(_probe).then(()=>{ try{ tcStateSettle(_keptSig); }catch(e){} }).catch(()=>{});
+    else await _probe;
   }
   // If a seed was baked into this file (bake_seed.py), everything is already in memory —
   // no fetch, so it works when opened directly from a phone (file://) with no CORS issue.
@@ -36999,11 +37070,50 @@ async function sleeperFetch(url, opts){
 // seasonLoading guard) until that fetch resolved. On rejection we clear the promise so
 // a later call can retry.
 var _sleeperPlayersAt = 0;   // when the DB last landed (injury designations ride on it)
+// ── A small on-device store for data the app has already worked out ──────────
+// The Cache API holds megabytes without touching the localStorage session store. Absent on
+// file:// and in private modes that refuse it — every caller treats a miss as "not kept".
+var TC_LOCAL_CACHE = 'tc-local-v1';
+var TC_PLAYERS_KEY = 'sleeper-players', TC_PLAYERS_KEEP_MS = 7*24*60*60*1000;
+function _tcLocalUrl(key){ return './__tc_local/'+encodeURIComponent(key); }
+async function tcLocalGet(key){
+  try{
+    if(typeof caches==='undefined' || !caches || typeof caches.open!=='function') return null;
+    const c=await caches.open(TC_LOCAL_CACHE), hit=await c.match(_tcLocalUrl(key));
+    return hit ? await hit.json() : null;
+  }catch(e){ return null; }
+}
+async function tcLocalPut(key, value){
+  try{
+    if(typeof caches==='undefined' || !caches || typeof caches.open!=='function' || typeof Response==='undefined') return false;
+    const c=await caches.open(TC_LOCAL_CACHE);
+    await c.put(_tcLocalUrl(key), new Response(JSON.stringify(value), {headers:{'Content-Type':'application/json'}}));
+    return true;
+  }catch(e){ return false; }
+}
+async function tcLocalDel(key){
+  try{ if(typeof caches==='undefined' || !caches) return; const c=await caches.open(TC_LOCAL_CACHE); await c.delete(_tcLocalUrl(key)); }catch(e){}
+}
 async function loadSleeperPlayers(silent, force){
   if(sleeperPlayers && !force) return sleeperPlayers;
   if(sleeperPlayersPromise && !force) return sleeperPlayersPromise;   // a load is already running — reuse it
   if(!silent) toast('Fetching Sleeper player database…');
   sleeperPlayersPromise = (async()=>{
+    // The DB is 2.5MB on the wire and 15MB to parse, and it changes slowly. The slimmed copy
+    // from the last launch serves this one at once; a copy older than the staleness window
+    // is still shown, then replaced in the background once the app is up.
+    if(!force){
+      const kept = await tcLocalGet(TC_PLAYERS_KEY);
+      if(kept && kept.at && kept.slim && typeof kept.slim==='object' && (Date.now()-kept.at) < TC_PLAYERS_KEEP_MS && Object.keys(kept.slim).length>1000){
+        sleeperPlayers = kept.slim;
+        _sleeperPlayersAt = kept.at;
+        buildSleeperNameIndex();
+        if(typeof scrubGhostRosters==='function') scrubGhostRosters();
+        if(typeof window!=='undefined' && typeof window.setTimeout==='function')
+          window.setTimeout(()=>{ try{ refreshSleeperPlayersIfStale(); }catch(e){} }, 5000);
+        return kept.slim;
+      }
+    }
     const raw = await sleeperFetch(SLEEPER_PLAYERS_URL);
     const slim = {};
     for(const pid in raw){
@@ -37036,6 +37146,7 @@ async function loadSleeperPlayers(silent, force){
     // session (see scrubGhostRosters — this is the half of the race where the DB arrives
     // after the session restore).
     if(typeof scrubGhostRosters==='function') scrubGhostRosters();
+    tcLocalPut(TC_PLAYERS_KEY, {at:_sleeperPlayersAt, slim});
     return slim;
   })();
   try{
@@ -37252,8 +37363,17 @@ function assignQBSnapShares(qbs){
 // (The hosted path got away with it only because it calls this from an async continuation,
 // by which time the whole bundle has finished executing.)
 var _bgAdpRefreshed = false;
+var _bgAdpWaited = null, _bgAdpBusy = false;
 async function backgroundRefreshADP(){
   if(_bgAdpRefreshed) return;
+  // An 8MB payload to parse: it waits until the first screen is up and the live season has
+  // had its turn, so it never competes with them for the phone's one thread.
+  if(typeof window!=='undefined' && typeof window.setTimeout==='function'){
+    _bgAdpWaited = _bgAdpWaited || new Promise(r=>window.setTimeout(r, 8000));
+    await _bgAdpWaited;
+    if(_bgAdpRefreshed || _bgAdpBusy) return;
+  }
+  _bgAdpBusy = true;
   try{
     const rows = await sleeperFetch(SLEEPER_PROJ_URL(PROJ_SEASON));
     if(!Array.isArray(rows) || !rows.length) return;
@@ -37287,6 +37407,7 @@ async function backgroundRefreshADP(){
       toast(`ADP refreshed from Sleeper (${adpUpdated} players) ✓`,'ok');
     }
   }catch(e){ /* offline / CORS / file:// — keep the baked seed silently */ }
+  finally{ _bgAdpBusy = false; }
 }
 
 // Injury designations (and depth-chart/roster truth) come from the Sleeper player DB, which
@@ -37572,7 +37693,22 @@ function enterReference(season){
   afterSeasonSwitch();
   // fetch the team's record for that season (ESPN) in the background
   if(currentTeam) fetchTeamRecord(season,currentTeam);
-  if(typeof tcPrimeHistoricalStandings==='function') tcPrimeHistoricalStandings(season);
+  // A finished season's standings come from ESPN (32 records + 32 schedules). The season in
+  // progress already has both — this week's board carries every record and the season's
+  // results ride in the schedule — so the Live view used to fire 64 requests on every start
+  // for nothing. It asks only if the board has not arrived a few seconds in.
+  if(typeof tcPrimeHistoricalStandings==='function'){
+    const live = typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season);
+    if(!live) tcPrimeHistoricalStandings(season);
+    else if(typeof window!=='undefined' && typeof window.setTimeout==='function'){
+      window.setTimeout(()=>{
+        try{
+          const b=(typeof tcWeekBoard==='function') ? tcWeekBoard() : null;
+          if((!b || !Object.keys(b).length) && String(activeSeason)===String(season)) tcPrimeHistoricalStandings(season);
+        }catch(e){}
+      }, 6000);
+    }
+  }
 }
 
 // Build a seed from embedded HISTORY. New shape: player_id → { season: [ {team, pos,
@@ -38311,6 +38447,28 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
   // aggregate built from 3 of 9 weeks poisons everything downstream (pace said "3 gms played",
   // the Live view showed a third of a season), so: retry the misses with a pause, and if any
   // week STILL failed, return null — the caller keeps last good data and tries again later.
+  // The completed weeks never change, yet every launch used to pull and parse all of them
+  // (2MB apiece) to add them up again. Their sum is kept — in memory for the minute-by-minute
+  // refresh during games, on the device between launches — so a launch reads one saved sum
+  // and fetches only the week in progress.
+  const live = String(season)===String(TC_SEASON.year) && !(typeof tcTimeMachine==='function' && tcTimeMachine());
+  const doneWeeks = live ? weeks.filter(w=>_weekIsCompleted(season, w)) : [];
+  const openWeeks = weeks.filter(w=>doneWeeks.indexOf(w)<0);
+  const baseKey = `live-agg|${season}|${doneWeeks.length}`;
+  if(live && doneWeeks.length>=2 && openWeeks.every(w=>optional.has(w))){
+    let base = (_liveAggBase.key===baseKey) ? _liveAggBase.agg : null;
+    if(!base){
+      const kept = await tcLocalGet(baseKey);
+      if(kept && kept.v===_LIVE_AGG_V && kept.at && (Date.now()-kept.at)<_WEEK_UNSETTLED_TTL && kept.agg && Object.keys(kept.agg).length){ base=kept.agg; _liveAggBase={key:baseKey, agg:base}; }
+    }
+    if(base){
+      const cur = await fetchWeekRange(season, openWeeks, null);
+      const agg = {};
+      for(const pid in base){ const a=base[pid]; agg[pid]=Object.assign({}, a, {stats:Object.assign({}, a.stats)}); }
+      cur.forEach(rows=>_liveAggAdd(agg, rows));
+      return _liveAggRows(agg);
+    }
+  }
   let perWeek = await fetchWeekRange(season, weeks, null);
   // A failed pull of the week in progress is "nothing yet" — never a retry with a pause.
   weeks.forEach((w,i)=>{ if(optional.has(w) && !Array.isArray(perWeek[i])) perWeek[i]=[]; });
@@ -38324,21 +38482,42 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
   if(weeks.some(isMissing)) return null;
   if(!perWeek.some(rows=>Array.isArray(rows) && rows.length)) return null;
   const agg = {};
-  const SUM_SKIP = /^(pos_rank_|rank_|.*_ypr$|.*_ypt$|.*_ypa$|.*_ypc$|.*_lng$|.*_pct$|.*_rate$)/;
-  perWeek.forEach((rows, i)=>{
-    (Array.isArray(rows)?rows:[]).forEach(row=>{
-      const pid=row.player_id; if(!pid) return;
-      const st=row.stats||{}; if(!Object.keys(st).length) return;
-      const a = agg[pid] = agg[pid] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0 };
-      a.team=row.team||a.team; a.position=row.position||a.position; if(row.player) a.player=row.player;
-      for(const k in st){
-        const v=st[k]; if(typeof v!=='number' || !Number.isFinite(v)) continue;
-        if(SUM_SKIP.test(k)) continue;
-        a.stats[k]=(a.stats[k]||0)+v;
-      }
-      if((st.gp||0)>0) a._weeks++;   // played, not merely active on the roster
-    });
+  let saved = false;
+  weeks.forEach((w,i)=>{
+    // every completed week is in: keep their sum before the week in progress is added
+    if(!saved && live && doneWeeks.length>=2 && i===doneWeeks.length && openWeeks.every(x=>optional.has(x))
+       && doneWeeks.every((d,j)=>weeks[j]===d && Array.isArray(perWeek[j]) && perWeek[j].length)){
+      saved = true;
+      const keep = {};
+      for(const pid in agg){ const a=agg[pid]; keep[pid]=Object.assign({}, a, {stats:Object.assign({}, a.stats)}); }
+      _liveAggBase = {key:baseKey, agg:keep};
+      tcLocalPut(baseKey, {v:_LIVE_AGG_V, at:Date.now(), agg:keep});
+      if(doneWeeks.length>2) tcLocalDel(`live-agg|${season}|${doneWeeks.length-1}`);
+    }
+    _liveAggAdd(agg, perWeek[i]);
   });
+  return _liveAggRows(agg);
+}
+var _LIVE_AGG_V = 1;
+var _liveAggBase = { key:null, agg:null };
+const _LIVE_SUM_SKIP = /^(pos_rank_|rank_|.*_ypr$|.*_ypt$|.*_ypa$|.*_ypc$|.*_lng$|.*_pct$|.*_rate$)/;
+var _SUM_SKIP_MEMO = {};   // a few hundred stat names, tested a few hundred thousand times a build
+function _liveAggAdd(agg, rows){
+  (Array.isArray(rows)?rows:[]).forEach(row=>{
+    const pid=row.player_id; if(!pid) return;
+    const st=row.stats||{}; if(!Object.keys(st).length) return;
+    const a = agg[pid] = agg[pid] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0 };
+    a.team=row.team||a.team; a.position=row.position||a.position; if(row.player) a.player=row.player;
+    for(const k in st){
+      const v=st[k]; if(typeof v!=='number' || !Number.isFinite(v)) continue;
+      let skip=_SUM_SKIP_MEMO[k]; if(skip===undefined) skip=_SUM_SKIP_MEMO[k]=_LIVE_SUM_SKIP.test(k);
+      if(skip) continue;
+      a.stats[k]=(a.stats[k]||0)+v;
+    }
+    if((st.gp||0)>0) a._weeks++;   // played, not merely active on the roster
+  });
+}
+function _liveAggRows(agg){
   return Object.values(agg).map(a=>{ a.stats.gp=a._weeks; delete a._weeks; if(a.stats.rec>0) a.stats.rec_ypr=+(a.stats.rec_yd/a.stats.rec).toFixed(2); if(a.stats.rush_att>0) a.stats.rush_ypa=+(a.stats.rush_yd/a.stats.rush_att).toFixed(2); return a; });
 }
 // The truncated aggregate is the honest one whenever the sum of weeks is what's wanted —
@@ -38356,25 +38535,43 @@ function _weekIsCompleted(season, week){
   return week <= completedWeeks();
 }
 var _weekStatsAt = {};
+var _WEEK_UNSETTLED_TTL = 24*60*60*1000;
 var _WEEK_LIVE_TTL = 45*1000;   // the week in progress moves play by play
 async function fetchWeekStats(season, week, pos){
   const key = `${season}|${week}|${pos||''}`;
   if(_weekStatsMem[key] && (_weekIsCompleted(season, week) || (Date.now()-(_weekStatsAt[key]||0)) < _WEEK_LIVE_TTL)) return _weekStatsMem[key];
   const url = SLEEPER_WEEK_STATS_URL(season, week, pos);
-  let cache=null;
+  let cache=null, stale=null;
   if(_weekIsCompleted(season, week)){
     try{ if(typeof caches!=='undefined') cache = await caches.open(TC_WEEKS_CACHE); }catch(e){ cache=null; }
   }
   if(cache){
-    try{ const hit=await cache.match(url); if(hit){ const rows=await hit.json(); _weekStatsMem[key]=rows; return rows; } }catch(e){}
+    // A week's numbers still move for a few days after it ends (stat corrections). A copy
+    // saved once a LATER week had also finished is final; one saved sooner is good for a day.
+    try{
+      const hit=await cache.match(url);
+      if(hit){
+        const doneThen=Number(hit.headers.get('X-TC-Done')||0), at=Number(hit.headers.get('X-TC-At')||0);
+        const cur=String(season)===String(TC_SEASON.year);
+        const settled = !cur || doneThen>Number(week) || (!at && Number(week)<completedWeeks());
+        if(settled || (at && (Date.now()-at)<_WEEK_UNSETTLED_TTL)){ const rows=await hit.json(); _weekStatsMem[key]=rows; return rows; }
+        stale=hit;
+      }
+    }catch(e){}
   }
-  const rows = await sleeperFetch(url);
+  let rows;
+  try{ rows = await sleeperFetch(url); }
+  catch(e){
+    if(!stale) throw e;
+    try{ rows=await stale.json(); _weekStatsMem[key]=rows; return rows; }catch(_e){ throw e; }   // offline: yesterday's copy beats none
+  }
   // Only memoize real data: caching a failed/empty pull would freeze the failure for the
   // whole session (every retry would "succeed" with nothing).
   if(!(Array.isArray(rows) && rows.length)) return rows;
   _weekStatsMem[key]=rows; _weekStatsAt[key]=Date.now();
   if(cache && Array.isArray(rows) && rows.length){
-    try{ await cache.put(url, new Response(JSON.stringify(rows), {headers:{'Content-Type':'application/json'}})); }catch(e){}
+    try{ await cache.put(url, new Response(JSON.stringify(rows), {headers:{'Content-Type':'application/json', 'X-TC-At':String(Date.now()),
+      'X-TC-Done':String(String(season)===String(TC_SEASON.year) ? completedWeeks() : 99)}})); }catch(e){}
   }
   return rows;
 }

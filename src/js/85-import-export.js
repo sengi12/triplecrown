@@ -802,7 +802,12 @@ if(document&&document.addEventListener) document.addEventListener('keydown', e=>
     catch(e){ _seedRawP = null; }
   }
   if(!hasEmbeddedProj && typeof syncProjSeasonFromSleeper==='function'){
-    await syncProjSeasonFromSleeper();
+    // A clock kept from a recent launch lets the first screen go ahead; the probe is still
+    // issued here, in the same tick, and settles up when it lands (tcStateSettle).
+    const _keptSig = (typeof tcStateAdoptKept==='function') ? tcStateAdoptKept() : null;
+    const _probe = syncProjSeasonFromSleeper(!!_keptSig);
+    if(_keptSig) Promise.resolve(_probe).then(()=>{ try{ tcStateSettle(_keptSig); }catch(e){} }).catch(()=>{});
+    else await _probe;
   }
   // If a seed was baked into this file (bake_seed.py), everything is already in memory —
   // no fetch, so it works when opened directly from a phone (file://) with no CORS issue.

@@ -16,10 +16,19 @@
  * Everything else (Sleeper, ESPN, CDN scripts) is left alone — those are live data and must
  * not be served stale.
  *
- * CACHE_VERSION is bumped by the Pages workflow so a deploy cleanly retires old entries.
+ * Two caches with two lifetimes:
+ *   • the APP cache is named after the app's own content hash (tools/site_stamp.py), so it is
+ *     retired only when the app itself changes — not by the dozen seed refreshes a day.
+ *   • the SEED cache is permanent. The app asks for `seed?v=<content hash>` (from
+ *     seeds/manifest.json), so an entry can never be stale: it is served without touching the
+ *     network, and a new version of a file replaces the old one.
+ * Caches this worker does not own (the app's saved Sleeper weeks and player DB) are never
+ * touched — the old "delete every cache but mine" swept those away on every deploy.
  */
-const CACHE_VERSION = 'tc-__BUILD_ID__';
+const CACHE_VERSION = 'tc-app-__BUILD_ID__';
+const SEED_CACHE = 'tc-seeds-v1';
 const CORE = ['./', './index.html', './images/app-icon.png'];
+const NAV_PATIENCE_MS = 3000;   // a slow network gets this long before the saved app opens instead
 
 self.addEventListener('install', e=>{
   e.waitUntil(
@@ -29,10 +38,15 @@ self.addEventListener('install', e=>{
   );
 });
 
+// Mine to retire: earlier app caches (tc-app-<id>) and the commit-stamped ones before them
+// (tc-<12 hex>). Anything else belongs to the page.
+function isOldAppCache(k){
+  return k!==CACHE_VERSION && (/^tc-app-/.test(k) || /^tc-[0-9a-f]{12}$/.test(k) || k==='tc-__BUILD_ID__');
+}
 self.addEventListener('activate', e=>{
   e.waitUntil(
     caches.keys()
-      .then(keys=>Promise.all(keys.filter(k=>k!==CACHE_VERSION).map(k=>caches.delete(k))))
+      .then(keys=>Promise.all(keys.filter(isOldAppCache).map(k=>caches.delete(k))))
       .then(()=>self.clients.claim())
   );
 });
@@ -55,11 +69,38 @@ function cacheFirst(req, revalidate){
   });
 }
 
-function networkFirst(req){
-  return fetch(req).then(res=>{
-    if(res && res.ok){ const copy=res.clone(); caches.open(CACHE_VERSION).then(c=>c.put(req, copy)); }
+// A seed asked for by content hash: the cached copy IS the file. On a miss, fetch it, keep
+// it, and drop the versions of the same file it replaces.
+function seedByHash(req, url){
+  return caches.open(SEED_CACHE).then(c=>c.match(req).then(hit=>{
+    if(hit) return hit;
+    return fetch(req).then(res=>{
+      if(res && res.ok){
+        const copy=res.clone();
+        c.put(req, copy).then(()=>c.keys()).then(keys=>Promise.all(keys.filter(k=>{
+          try{ const u=new URL(k.url); return u.pathname===url.pathname && u.search!==url.search; }catch(e){ return false; }
+        }).map(k=>c.delete(k)))).catch(()=>{});
+      }
+      return res;
+    });
+  }));
+}
+
+// Network first; `patience` (ms) lets a saved copy answer when the network is slow rather
+// than only when it has failed outright — the late response still refreshes the cache.
+function networkFirst(req, cacheName, patience){
+  const net = fetch(req).then(res=>{
+    if(res && res.ok){ const copy=res.clone(); caches.open(cacheName).then(c=>c.put(req, copy)); }
     return res;
-  }).catch(()=>caches.match(req).then(hit=>hit || caches.match('./index.html')));
+  });
+  const saved = ()=>caches.match(req).then(hit=>hit || caches.match('./index.html'));
+  if(!patience) return net.catch(saved);
+  return new Promise((resolve, reject)=>{
+    let done=false;
+    const timer=setTimeout(()=>{ saved().then(hit=>{ if(hit && !done){ done=true; resolve(hit); } }); }, patience);
+    net.then(res=>{ clearTimeout(timer); if(!done){ done=true; resolve(res); } },
+             ()=>{ clearTimeout(timer); if(done) return; saved().then(hit=>{ done=true; hit ? resolve(hit) : reject(new TypeError('offline')); }); });
+  });
 }
 
 self.addEventListener('fetch', e=>{
@@ -71,9 +112,14 @@ self.addEventListener('fetch', e=>{
 
   const path = url.pathname;
   if(req.mode === 'navigate' || path.endsWith('/') || path.endsWith('/index.html')){
-    e.respondWith(networkFirst(req));
+    e.respondWith(networkFirst(req, CACHE_VERSION, NAV_PATIENCE_MS));
     return;
   }
-  if(path.indexOf('/seeds/') >= 0){ e.respondWith(cacheFirst(req, true)); return; }
+  if(path.indexOf('/seeds/') >= 0){
+    if(path.endsWith('/manifest.json')){ e.respondWith(networkFirst(req, SEED_CACHE, 0)); return; }   // which seeds are current: always ask
+    if(/[?&]v=[0-9a-f]{12}(&|$)/.test(url.search)){ e.respondWith(seedByHash(req, url)); return; }
+    e.respondWith(cacheFirst(req, true));
+    return;
+  }
   if(path.indexOf('/images/') >= 0){ e.respondWith(cacheFirst(req, false)); return; }
 });

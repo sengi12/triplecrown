@@ -276,13 +276,42 @@ function tcLatencyLog(path, mode, msFetch, msDecode, msParse, ok){
 // seed request cache-first on the first load after every deploy, so users got the new app
 // with yesterday's data once per release. Unstamped (local dev, file://) → no param.
 const TC_BUILD_ID = '__TC_BUILD_ID__';
-function _seedVersioned(url){
-  if(!TC_BUILD_ID || TC_BUILD_ID.indexOf('__')===0) return url;
+function _tcStamped(){ return !!TC_BUILD_ID && TC_BUILD_ID.indexOf('__')!==0; }
+function _seedVersioned(url, manifest){
+  if(!_tcStamped()) return url;
   if(/[?&]v=/.test(url)) return url;
-  return url + (url.indexOf('?')<0 ? '?' : '&') + 'v=' + encodeURIComponent(TC_BUILD_ID);
+  // Each seed carries its own version — a hash of its bytes, from seeds/manifest.json — so a
+  // file that did not change keeps its URL (and its place in the cache) across deploys. The
+  // app's build id stands in when the manifest could not be read.
+  const qi=url.indexOf('?'), path=qi<0?url:url.slice(0,qi);
+  const name=path.slice(path.lastIndexOf('/')+1);
+  const files=(manifest && manifest.files) || null;
+  const v=(files && (files[name+'.gz'] || files[name])) || TC_BUILD_ID;
+  return url + (qi<0 ? '?' : '&') + 'v=' + encodeURIComponent(v);
+}
+// The manifest is tiny and must be current: asked for once per page load, never from the
+// HTTP cache (the service worker keeps the last good copy for offline). Unstamped builds
+// (local dev, file://, the tests) have no manifest and never ask.
+var _seedManifestP = null;
+function tcSeedManifest(){
+  if(!_tcStamped()) return null;
+  if(_seedManifestP) return _seedManifestP;
+  _seedManifestP = (async()=>{
+    try{
+      const ctrl = (typeof AbortController!=='undefined') ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(()=>ctrl.abort(), 4000) : null;
+      const r = await fetch('seeds/manifest.json', {cache:'no-cache', signal: ctrl?ctrl.signal:undefined});
+      if(timer) clearTimeout(timer);
+      if(!r || !r.ok) return null;
+      const m = await r.json();
+      return (m && m.files && typeof m.files==='object') ? m : null;
+    }catch(e){ return null; }
+  })();
+  return _seedManifestP;
 }
 async function fetchSeedJson(url){
-  url = _seedVersioned(String(url||''));
+  const _mp = tcSeedManifest();
+  url = _seedVersioned(String(url||''), _mp ? await _mp : null);
   // A query string (cache-busting revalidation) must ride AFTER the .gz extension.
   const _qi = url.indexOf('?');
   const _gzUrl = _qi < 0 ? url + '.gz' : url.slice(0, _qi) + '.gz' + url.slice(_qi);

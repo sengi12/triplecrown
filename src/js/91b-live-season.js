@@ -161,6 +161,28 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
   // aggregate built from 3 of 9 weeks poisons everything downstream (pace said "3 gms played",
   // the Live view showed a third of a season), so: retry the misses with a pause, and if any
   // week STILL failed, return null — the caller keeps last good data and tries again later.
+  // The completed weeks never change, yet every launch used to pull and parse all of them
+  // (2MB apiece) to add them up again. Their sum is kept — in memory for the minute-by-minute
+  // refresh during games, on the device between launches — so a launch reads one saved sum
+  // and fetches only the week in progress.
+  const live = String(season)===String(TC_SEASON.year) && !(typeof tcTimeMachine==='function' && tcTimeMachine());
+  const doneWeeks = live ? weeks.filter(w=>_weekIsCompleted(season, w)) : [];
+  const openWeeks = weeks.filter(w=>doneWeeks.indexOf(w)<0);
+  const baseKey = `live-agg|${season}|${doneWeeks.length}`;
+  if(live && doneWeeks.length>=2 && openWeeks.every(w=>optional.has(w))){
+    let base = (_liveAggBase.key===baseKey) ? _liveAggBase.agg : null;
+    if(!base){
+      const kept = await tcLocalGet(baseKey);
+      if(kept && kept.v===_LIVE_AGG_V && kept.at && (Date.now()-kept.at)<_WEEK_UNSETTLED_TTL && kept.agg && Object.keys(kept.agg).length){ base=kept.agg; _liveAggBase={key:baseKey, agg:base}; }
+    }
+    if(base){
+      const cur = await fetchWeekRange(season, openWeeks, null);
+      const agg = {};
+      for(const pid in base){ const a=base[pid]; agg[pid]=Object.assign({}, a, {stats:Object.assign({}, a.stats)}); }
+      cur.forEach(rows=>_liveAggAdd(agg, rows));
+      return _liveAggRows(agg);
+    }
+  }
   let perWeek = await fetchWeekRange(season, weeks, null);
   // A failed pull of the week in progress is "nothing yet" — never a retry with a pause.
   weeks.forEach((w,i)=>{ if(optional.has(w) && !Array.isArray(perWeek[i])) perWeek[i]=[]; });
@@ -174,21 +196,42 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
   if(weeks.some(isMissing)) return null;
   if(!perWeek.some(rows=>Array.isArray(rows) && rows.length)) return null;
   const agg = {};
-  const SUM_SKIP = /^(pos_rank_|rank_|.*_ypr$|.*_ypt$|.*_ypa$|.*_ypc$|.*_lng$|.*_pct$|.*_rate$)/;
-  perWeek.forEach((rows, i)=>{
-    (Array.isArray(rows)?rows:[]).forEach(row=>{
-      const pid=row.player_id; if(!pid) return;
-      const st=row.stats||{}; if(!Object.keys(st).length) return;
-      const a = agg[pid] = agg[pid] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0 };
-      a.team=row.team||a.team; a.position=row.position||a.position; if(row.player) a.player=row.player;
-      for(const k in st){
-        const v=st[k]; if(typeof v!=='number' || !Number.isFinite(v)) continue;
-        if(SUM_SKIP.test(k)) continue;
-        a.stats[k]=(a.stats[k]||0)+v;
-      }
-      if((st.gp||0)>0) a._weeks++;   // played, not merely active on the roster
-    });
+  let saved = false;
+  weeks.forEach((w,i)=>{
+    // every completed week is in: keep their sum before the week in progress is added
+    if(!saved && live && doneWeeks.length>=2 && i===doneWeeks.length && openWeeks.every(x=>optional.has(x))
+       && doneWeeks.every((d,j)=>weeks[j]===d && Array.isArray(perWeek[j]) && perWeek[j].length)){
+      saved = true;
+      const keep = {};
+      for(const pid in agg){ const a=agg[pid]; keep[pid]=Object.assign({}, a, {stats:Object.assign({}, a.stats)}); }
+      _liveAggBase = {key:baseKey, agg:keep};
+      tcLocalPut(baseKey, {v:_LIVE_AGG_V, at:Date.now(), agg:keep});
+      if(doneWeeks.length>2) tcLocalDel(`live-agg|${season}|${doneWeeks.length-1}`);
+    }
+    _liveAggAdd(agg, perWeek[i]);
   });
+  return _liveAggRows(agg);
+}
+var _LIVE_AGG_V = 1;
+var _liveAggBase = { key:null, agg:null };
+const _LIVE_SUM_SKIP = /^(pos_rank_|rank_|.*_ypr$|.*_ypt$|.*_ypa$|.*_ypc$|.*_lng$|.*_pct$|.*_rate$)/;
+var _SUM_SKIP_MEMO = {};   // a few hundred stat names, tested a few hundred thousand times a build
+function _liveAggAdd(agg, rows){
+  (Array.isArray(rows)?rows:[]).forEach(row=>{
+    const pid=row.player_id; if(!pid) return;
+    const st=row.stats||{}; if(!Object.keys(st).length) return;
+    const a = agg[pid] = agg[pid] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0 };
+    a.team=row.team||a.team; a.position=row.position||a.position; if(row.player) a.player=row.player;
+    for(const k in st){
+      const v=st[k]; if(typeof v!=='number' || !Number.isFinite(v)) continue;
+      let skip=_SUM_SKIP_MEMO[k]; if(skip===undefined) skip=_SUM_SKIP_MEMO[k]=_LIVE_SUM_SKIP.test(k);
+      if(skip) continue;
+      a.stats[k]=(a.stats[k]||0)+v;
+    }
+    if((st.gp||0)>0) a._weeks++;   // played, not merely active on the roster
+  });
+}
+function _liveAggRows(agg){
   return Object.values(agg).map(a=>{ a.stats.gp=a._weeks; delete a._weeks; if(a.stats.rec>0) a.stats.rec_ypr=+(a.stats.rec_yd/a.stats.rec).toFixed(2); if(a.stats.rush_att>0) a.stats.rush_ypa=+(a.stats.rush_yd/a.stats.rush_att).toFixed(2); return a; });
 }
 // The truncated aggregate is the honest one whenever the sum of weeks is what's wanted —
@@ -206,25 +249,43 @@ function _weekIsCompleted(season, week){
   return week <= completedWeeks();
 }
 var _weekStatsAt = {};
+var _WEEK_UNSETTLED_TTL = 24*60*60*1000;
 var _WEEK_LIVE_TTL = 45*1000;   // the week in progress moves play by play
 async function fetchWeekStats(season, week, pos){
   const key = `${season}|${week}|${pos||''}`;
   if(_weekStatsMem[key] && (_weekIsCompleted(season, week) || (Date.now()-(_weekStatsAt[key]||0)) < _WEEK_LIVE_TTL)) return _weekStatsMem[key];
   const url = SLEEPER_WEEK_STATS_URL(season, week, pos);
-  let cache=null;
+  let cache=null, stale=null;
   if(_weekIsCompleted(season, week)){
     try{ if(typeof caches!=='undefined') cache = await caches.open(TC_WEEKS_CACHE); }catch(e){ cache=null; }
   }
   if(cache){
-    try{ const hit=await cache.match(url); if(hit){ const rows=await hit.json(); _weekStatsMem[key]=rows; return rows; } }catch(e){}
+    // A week's numbers still move for a few days after it ends (stat corrections). A copy
+    // saved once a LATER week had also finished is final; one saved sooner is good for a day.
+    try{
+      const hit=await cache.match(url);
+      if(hit){
+        const doneThen=Number(hit.headers.get('X-TC-Done')||0), at=Number(hit.headers.get('X-TC-At')||0);
+        const cur=String(season)===String(TC_SEASON.year);
+        const settled = !cur || doneThen>Number(week) || (!at && Number(week)<completedWeeks());
+        if(settled || (at && (Date.now()-at)<_WEEK_UNSETTLED_TTL)){ const rows=await hit.json(); _weekStatsMem[key]=rows; return rows; }
+        stale=hit;
+      }
+    }catch(e){}
   }
-  const rows = await sleeperFetch(url);
+  let rows;
+  try{ rows = await sleeperFetch(url); }
+  catch(e){
+    if(!stale) throw e;
+    try{ rows=await stale.json(); _weekStatsMem[key]=rows; return rows; }catch(_e){ throw e; }   // offline: yesterday's copy beats none
+  }
   // Only memoize real data: caching a failed/empty pull would freeze the failure for the
   // whole session (every retry would "succeed" with nothing).
   if(!(Array.isArray(rows) && rows.length)) return rows;
   _weekStatsMem[key]=rows; _weekStatsAt[key]=Date.now();
   if(cache && Array.isArray(rows) && rows.length){
-    try{ await cache.put(url, new Response(JSON.stringify(rows), {headers:{'Content-Type':'application/json'}})); }catch(e){}
+    try{ await cache.put(url, new Response(JSON.stringify(rows), {headers:{'Content-Type':'application/json', 'X-TC-At':String(Date.now()),
+      'X-TC-Done':String(String(season)===String(TC_SEASON.year) ? completedWeeks() : 99)}})); }catch(e){}
   }
   return rows;
 }

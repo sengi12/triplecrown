@@ -282,6 +282,7 @@ run_js_test test_ktc           "KeepTradeCut player-card link: slug lookup, URL 
 run_js_test test_ktc_game      "Keep Trade Cut game deltas enforce KEEP > TRADE > CUT ordering"
 run_js_test test_tc_season      "TC_SEASON: month-aware fallback, full state parsing (phase+week), seed adoption precedence, started/completed truth table"
 run_js_test test_seed_season_adopt "Seed loaders adopt the seed's own season + state block (2030 seed labels itself 2030)"
+run_js_test test_startup_cache  "Startup: the player DB and the completed weeks' sum kept on the device, seeds asked for by content hash, the first screen on the last launch's NFL clock"
 run_js_test test_live_season    "Live current-season stats: raw keys survive into HISTORY, working set untouched, once-per-completed-week guard"
 run_js_test test_pace_baseline  "Kickoff snapshot: freeze-once, wrong-year/reference guards, quota degradation, late frozenWeek"
 run_js_test test_pace_view      "Pace view: stint summing, badge thresholds, index vs frozen baseline, cache key varies by mode+epoch"
@@ -310,7 +311,7 @@ run_js_test test_mcp_worker     "Cloudflare MCP worker: the bake, Streamable HTT
 echo ""
 PYBUILD="$DIR/../build_seed.py"
 if [ -f "$DIR/test_flacco_split.py" ] && [ -f "$PYBUILD" ]; then
-  for pyt in test_live_adv_metrics test_flacco_split test_bake test_coord test_afc_nfc test_hc_hist test_hc_tables test_role_parse test_wiki_table test_ecr_py test_ecr_extract test_otc_extract test_sharp_pull test_sos_pull test_roster_moves test_roster_truth test_sumer_pull test_ktc_pull test_ktc_shape test_seed_refresh test_seed_cache test_sidecar_guard test_ol_pipeline test_state_block test_cfb_classes test_combine_prospect test_tc_projections test_market_archive test_inseason_truncate test_inseason_snaps test_def_pass_rush_rate test_draft_sim test_draft_history test_draft_playbook test_draft_corpus test_trade_corpus test_manager_profile test_weekly_charts test_cfb_ol_unit test_tc_mcp test_ol_team_fallbacks test_tendencies test_identity test_team_success_rate test_coaching_charting; do
+  for pyt in test_live_adv_metrics test_flacco_split test_bake test_coord test_afc_nfc test_hc_hist test_hc_tables test_role_parse test_wiki_table test_ecr_py test_ecr_extract test_otc_extract test_sharp_pull test_sos_pull test_roster_moves test_roster_truth test_sumer_pull test_ktc_pull test_ktc_shape test_seed_refresh test_seed_cache test_sidecar_guard test_ol_pipeline test_state_block test_cfb_classes test_combine_prospect test_tc_projections test_market_archive test_inseason_truncate test_inseason_snaps test_def_pass_rush_rate test_draft_sim test_draft_history test_draft_playbook test_draft_corpus test_trade_corpus test_manager_profile test_weekly_charts test_cfb_ol_unit test_tc_mcp test_ol_team_fallbacks test_tendencies test_identity test_team_success_rate test_coaching_charting test_site_stamp; do
     [ -f "$DIR/${pyt}.py" ] && run_py_test "$pyt"
   done
 else

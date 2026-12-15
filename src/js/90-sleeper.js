@@ -45,11 +45,50 @@ async function sleeperFetch(url, opts){
 // seasonLoading guard) until that fetch resolved. On rejection we clear the promise so
 // a later call can retry.
 var _sleeperPlayersAt = 0;   // when the DB last landed (injury designations ride on it)
+// ── A small on-device store for data the app has already worked out ──────────
+// The Cache API holds megabytes without touching the localStorage session store. Absent on
+// file:// and in private modes that refuse it — every caller treats a miss as "not kept".
+var TC_LOCAL_CACHE = 'tc-local-v1';
+var TC_PLAYERS_KEY = 'sleeper-players', TC_PLAYERS_KEEP_MS = 7*24*60*60*1000;
+function _tcLocalUrl(key){ return './__tc_local/'+encodeURIComponent(key); }
+async function tcLocalGet(key){
+  try{
+    if(typeof caches==='undefined' || !caches || typeof caches.open!=='function') return null;
+    const c=await caches.open(TC_LOCAL_CACHE), hit=await c.match(_tcLocalUrl(key));
+    return hit ? await hit.json() : null;
+  }catch(e){ return null; }
+}
+async function tcLocalPut(key, value){
+  try{
+    if(typeof caches==='undefined' || !caches || typeof caches.open!=='function' || typeof Response==='undefined') return false;
+    const c=await caches.open(TC_LOCAL_CACHE);
+    await c.put(_tcLocalUrl(key), new Response(JSON.stringify(value), {headers:{'Content-Type':'application/json'}}));
+    return true;
+  }catch(e){ return false; }
+}
+async function tcLocalDel(key){
+  try{ if(typeof caches==='undefined' || !caches) return; const c=await caches.open(TC_LOCAL_CACHE); await c.delete(_tcLocalUrl(key)); }catch(e){}
+}
 async function loadSleeperPlayers(silent, force){
   if(sleeperPlayers && !force) return sleeperPlayers;
   if(sleeperPlayersPromise && !force) return sleeperPlayersPromise;   // a load is already running — reuse it
   if(!silent) toast('Fetching Sleeper player database…');
   sleeperPlayersPromise = (async()=>{
+    // The DB is 2.5MB on the wire and 15MB to parse, and it changes slowly. The slimmed copy
+    // from the last launch serves this one at once; a copy older than the staleness window
+    // is still shown, then replaced in the background once the app is up.
+    if(!force){
+      const kept = await tcLocalGet(TC_PLAYERS_KEY);
+      if(kept && kept.at && kept.slim && typeof kept.slim==='object' && (Date.now()-kept.at) < TC_PLAYERS_KEEP_MS && Object.keys(kept.slim).length>1000){
+        sleeperPlayers = kept.slim;
+        _sleeperPlayersAt = kept.at;
+        buildSleeperNameIndex();
+        if(typeof scrubGhostRosters==='function') scrubGhostRosters();
+        if(typeof window!=='undefined' && typeof window.setTimeout==='function')
+          window.setTimeout(()=>{ try{ refreshSleeperPlayersIfStale(); }catch(e){} }, 5000);
+        return kept.slim;
+      }
+    }
     const raw = await sleeperFetch(SLEEPER_PLAYERS_URL);
     const slim = {};
     for(const pid in raw){
@@ -82,6 +121,7 @@ async function loadSleeperPlayers(silent, force){
     // session (see scrubGhostRosters — this is the half of the race where the DB arrives
     // after the session restore).
     if(typeof scrubGhostRosters==='function') scrubGhostRosters();
+    tcLocalPut(TC_PLAYERS_KEY, {at:_sleeperPlayersAt, slim});
     return slim;
   })();
   try{
@@ -298,8 +338,17 @@ function assignQBSnapShares(qbs){
 // (The hosted path got away with it only because it calls this from an async continuation,
 // by which time the whole bundle has finished executing.)
 var _bgAdpRefreshed = false;
+var _bgAdpWaited = null, _bgAdpBusy = false;
 async function backgroundRefreshADP(){
   if(_bgAdpRefreshed) return;
+  // An 8MB payload to parse: it waits until the first screen is up and the live season has
+  // had its turn, so it never competes with them for the phone's one thread.
+  if(typeof window!=='undefined' && typeof window.setTimeout==='function'){
+    _bgAdpWaited = _bgAdpWaited || new Promise(r=>window.setTimeout(r, 8000));
+    await _bgAdpWaited;
+    if(_bgAdpRefreshed || _bgAdpBusy) return;
+  }
+  _bgAdpBusy = true;
   try{
     const rows = await sleeperFetch(SLEEPER_PROJ_URL(PROJ_SEASON));
     if(!Array.isArray(rows) || !rows.length) return;
@@ -333,6 +382,7 @@ async function backgroundRefreshADP(){
       toast(`ADP refreshed from Sleeper (${adpUpdated} players) ✓`,'ok');
     }
   }catch(e){ /* offline / CORS / file:// — keep the baked seed silently */ }
+  finally{ _bgAdpBusy = false; }
 }
 
 // Injury designations (and depth-chart/roster truth) come from the Sleeper player DB, which
@@ -618,7 +668,22 @@ function enterReference(season){
   afterSeasonSwitch();
   // fetch the team's record for that season (ESPN) in the background
   if(currentTeam) fetchTeamRecord(season,currentTeam);
-  if(typeof tcPrimeHistoricalStandings==='function') tcPrimeHistoricalStandings(season);
+  // A finished season's standings come from ESPN (32 records + 32 schedules). The season in
+  // progress already has both — this week's board carries every record and the season's
+  // results ride in the schedule — so the Live view used to fire 64 requests on every start
+  // for nothing. It asks only if the board has not arrived a few seconds in.
+  if(typeof tcPrimeHistoricalStandings==='function'){
+    const live = typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season);
+    if(!live) tcPrimeHistoricalStandings(season);
+    else if(typeof window!=='undefined' && typeof window.setTimeout==='function'){
+      window.setTimeout(()=>{
+        try{
+          const b=(typeof tcWeekBoard==='function') ? tcWeekBoard() : null;
+          if((!b || !Object.keys(b).length) && String(activeSeason)===String(season)) tcPrimeHistoricalStandings(season);
+        }catch(e){}
+      }, 6000);
+    }
+  }
 }
 
 // Build a seed from embedded HISTORY. New shape: player_id → { season: [ {team, pos,

@@ -49,12 +49,7 @@ jobs:
           du -sh _site/mcp
           cp manifest.webmanifest _site/manifest.webmanifest
           cp native-auth.html _site/native-auth.html      # the phone sign-in's return page
-          # Stamp the service worker's cache name with this commit so a deploy retires the old
-          # cache instead of serving yesterday's index.html forever.
-          sed "s/__BUILD_ID__/${GITHUB_SHA::12}/" sw.js > _site/sw.js
-          # The app stamps the same id onto seed URLs (?v=) so a deploy never serves the
-          # previous seed out of the service-worker or HTTP cache.
-          sed -i "s/__TC_BUILD_ID__/${GITHUB_SHA::12}/" _site/index.html
+          cp sw.js _site/sw.js
           touch _site/.nojekyll
           du -sh _site
 
@@ -66,6 +61,13 @@ jobs:
           set -o pipefail
           python3 tools/minify_site.py _site/index.html
           du -sh _site
+
+      # Last, once every file is final: the app gets an id from its OWN bytes (not the commit)
+      # and each seed its own version in seeds/manifest.json — so a seed refresh leaves
+      # index.html and the service worker byte-identical and a returning visitor downloads
+      # only the seeds that changed. See tools/site_stamp.py.
+      - name: Stamp app id and seed versions
+        run: python3 tools/site_stamp.py _site
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
