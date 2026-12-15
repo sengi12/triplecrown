@@ -468,7 +468,7 @@ function aggregateWeeksByTeam(weekly){
     const b=byTeam[team]||(byTeam[team]={team,games_played:0,games_started:0,starter_games:0,
       off:0,tmoff:0,starterOff:0,starterTm:0,stats:{}});
     const off=s.off_snp||0, tmoff=s.tm_off_snp||0, gp=s.gp||0;
-    const hasSnapData = ('off_snp' in s) && ('tm_off_snp' in s) && tmoff>0;
+    const hasSnapData = tmoff>0;   // the team's snaps logged and none of his: active, not under center
     const wkSnap = hasSnapData ? off/tmoff : 0;
     b.off+=off; b.tmoff+=tmoff; b.games_started+=s.gs||0;
     // Count as a starter game if snap share exceeds threshold, OR if snap data is missing

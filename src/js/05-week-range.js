@@ -395,6 +395,19 @@ function sumWeeklyRange(weekly, team, fromWk, toWk, weeks){
 
 // QB version of sumWeeklyRange: passing + rushing totals over the requested window, restricted
 // to the same team so a traded player's split doesn't blend multiple rosters together.
+// Did a quarterback lead the offense that week? Half the team's snaps or more — the same
+// line the seed builder draws for past seasons. Mop-up duty (Flacco at 8% of the snaps
+// behind Burrow) is an appearance, not a game; a week Sleeper logged without snap counts
+// counts if he played; a week with the team's snaps logged and none of his own does not.
+// Everything he did still adds to the totals.
+var TC_QB_START_SNAP = 0.50;
+function tcQbStarted(st){
+  if(!st || !((st.gp||0)>0)) return false;
+  // the team's snaps are logged but none are his: he was active, not under center
+  const tm=Number(st.tm_off_snp), off=Number(st.off_snp)||0;
+  if(!(tm>0)) return true;
+  return off/tm >= TC_QB_START_SNAP;
+}
 function sumWeeklyRangeQB(weekly, team, fromWk, toWk, weeks){
   const out = {pass_yards:0, pass_att:0, pass_td:0, comp:0, pass_int:0,
                rush_att:0, rush_yards:0, rush_td:0, games_played:0};
@@ -405,7 +418,7 @@ function sumWeeklyRangeQB(weekly, team, fromWk, toWk, weeks){
     const row = weekly[wk];
     if(!row || typeof row!=='object' || row.team!==team) continue;
     const s = row.stats||{};
-    if(s.gp) out.games_played += s.gp;
+    if(tcQbStarted(s)) out.games_played += 1;
     out.pass_yards += s.pass_yd||0;
     out.pass_att   += s.pass_att||0;
     out.pass_td    += s.pass_td||0;

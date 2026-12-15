@@ -17,6 +17,7 @@ const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
   TC_SEASON, versioned:_seedVersioned, manifest:tcSeedManifest, get:tcLocalGet, put:tcLocalPut,
   setFetch:(f)=>{ sleeperFetch=f; }, players:loadSleeperPlayers, clearPlayers:()=>{ sleeperPlayers=null; sleeperPlayersPromise=null; }, playersAt:()=>_sleeperPlayersAt,
+  started:tcQbStarted, sumQ:sumWeeklyRangeQB,
   rows:liveSeasonRowsThroughWeek, records:liveSeasonRecordsFromRows, fold:_foldPlayerStints, season:(s)=>{ activeSeason=s; }, setPlayers:(p)=>{ sleeperPlayers=p; }, weekStats:fetchWeekStats, forget:()=>{ _weekStatsMem={}; _weekStatsAt={}; }, forgetBase:()=>{ _liveAggBase={key:null,agg:null}; },
   keep:tcStateKeep, adopt:tcStateAdoptKept, sig:tcStateSig, settle:tcStateSettle, applyState:_tcApplySleeperState, setBuild:null };`)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
@@ -73,7 +74,7 @@ chk(wkPulls.slice().sort().join()==='1,2,3,4' && f['1'].stats.rec===10 && f['1']
     'the first build pulls every week: counting stats add up, rates are recomputed, ranks are left out, games are weeks played');
 await new Promise(r=>setTimeout(r,5));
 const base=await app.get('live-agg|2026|3');
-chk(base && base.v===2 && base.agg['1|CIN'].stats.rec===3 && base.agg['1|CIN']._weeks===2 && base.agg['1|KC'].stats.rec===3 && base.agg['1|KC']._last===3 && base.at>0, 'the sum of the three completed weeks is saved per player and club (before the week in progress was added)');
+chk(base && base.v===3 && base.agg['1|CIN'].stats.rec===3 && base.agg['1|CIN']._weeks===2 && base.agg['1|KC'].stats.rec===3 && base.agg['1|KC']._last===3 && base.at>0, 'the sum of the three completed weeks is saved per player and club (before the week in progress was added)');
 wkPulls=[]; app.forget(); app.forgetBase();
 const second=await app.rows('2026', 4, {optional:[4]});
 chk(wkPulls.join()==='4' && JSON.stringify(byId(second))===JSON.stringify(f), 'next launch: only the week in progress is fetched, and the season comes out identical');
@@ -97,6 +98,29 @@ chk(stn.filter(r=>r.player_id==='2').length===1, 'a player who never moved is on
 chk(f['1'].team==='CIN' && first.filter(r=>r.player_id==='1').length===1, 'asked by player (the leaders): one season line, under the club he was last on');
 const recs=app.records(stn).filter(r=>r.pid==='1');
 chk(recs.length===2 && recs.map(r=>r.team).sort().join()==='CIN,KC', 'both stints become history records, so each club\'s page shows its own share');
+console.log('=== a quarterback\'s games are the games he led ===');
+chk(app.started({gp:1, off_snp:60, tm_off_snp:64})===true && app.started({gp:1, off_snp:32, tm_off_snp:64})===true, 'half the snaps or more is a start');
+chk(app.started({gp:1, off_snp:6, tm_off_snp:75})===false && app.started({gp:1, tm_off_snp:64})===false, 'mop-up duty is not — nor a week he was active with the team\'s snaps logged and none his own');
+chk(app.started({gp:1})===true && app.started({off_snp:60, tm_off_snp:64})===false && app.started(null)===false, 'no snap counts that week: it counts if he played; no game, no start');
+const qbRows=(w)=>[{player_id:'qb1', team:'CIN', position:'QB', stats:{gp:1, off_snp:60, tm_off_snp:64, pass_att:35, pass_yd:280}},
+                   {player_id:'qb2', team:'CIN', position:'QB', stats:(w===2||w===4)?{gp:1, off_snp:4, tm_off_snp:64, pass_att:w===4?1:0}:{tm_off_snp:64}},
+                   {player_id:'wr9', team:'CIN', position:'WR', stats:{gp:1, off_snp:10, tm_off_snp:64, rec:1}}];
+app.setFetch(async(u)=>{ const m=/stats\/nfl\/2026\/(\d+)/.exec(u); if(!m) throw new Error('no net'); return qbRows(+m[1]); });
+for(const k in STORES['tc-sleeper-weeks-v1']||{}) delete STORES['tc-sleeper-weeks-v1'][k];
+for(const k in STORES['tc-local-v1']||{}) if(/live-agg/.test(k)) delete STORES['tc-local-v1'][k];
+app.forget(); app.forgetBase();
+const qr=byId(await app.rows('2026', 4, {optional:[4], byTeam:true}));
+chk(qr.qb1.stats.gp===4 && qr.qb1.stats.gp_app===4 && qr.qb1.stats.pass_att===140, 'the starter: four games led, four appearances');
+chk(qr.qb2.stats.gp===0 && qr.qb2.stats.gp_app===2 && qr.qb2.stats.pass_att===1, 'the backup who mopped up twice: no games led, two appearances, his one pass still counted');
+chk(qr.wr9.stats.gp===4 && qr.wr9.stats.gp_app===undefined, 'everyone else: games are games played, whatever the snap share');
+app.forget(); app.forgetBase();
+const qr2=byId(await app.rows('2026', 4, {optional:[4], byTeam:true}));
+chk(qr2.qb1.stats.gp===4 && qr2.qb2.stats.gp===0 && qr2.qb2.stats.gp_app===2, 'and the same from the kept sum on the next launch');
+chk(app.sumQ({1:{team:'CIN',stats:{gp:1,off_snp:60,tm_off_snp:64,pass_yd:200}},2:{team:'CIN',stats:{gp:1,off_snp:3,tm_off_snp:64,pass_yd:9}}},'CIN',1,2).games_played===1 && app.sumQ({1:{team:'CIN',stats:{gp:1,off_snp:60,tm_off_snp:64,pass_yd:200}},2:{team:'CIN',stats:{gp:1,off_snp:3,tm_off_snp:64,pass_yd:9}}},'CIN',1,2).pass_yards===209, 'a week window counts games the same way, and still adds every yard');
+app.setFetch(async(u)=>{ const m=/stats\/nfl\/2026\/(\d+)/.exec(u); if(!m) throw new Error('no net'); wkPulls.push(+m[1]); return wkRows(+m[1]); });
+for(const k in STORES['tc-local-v1']||{}) if(/live-agg/.test(k)) delete STORES['tc-local-v1'][k];
+app.forget(); app.forgetBase();
+
 console.log('=== the league-wide rankings fold the stints back into one line ===');
 const mk=(team,games,yds)=>({name:'Mover',player_id:'77',team,pos:'WR',games,receiving_yards:yds,receptions:yds/10,receiving_targets:yds/5,receiving_tds:1,rushing_yards:0,rushing_tds:0,rushing_attempts:0,passing_yards:0,passing_tds:0,passing_attempts:0,passing_completions:0,interceptions_thrown:0,fumbles_lost:0});
 const L=[mk('IND',8,350), {name:'Stay',player_id:'78',team:'IND',pos:'WR',games:13,receiving_yards:900}, mk('SF',5,240), {name:'No Id',player_id:null,team:'SF',pos:'WR',games:1,receiving_yards:5}];

@@ -781,6 +781,19 @@ function sumWeeklyRange(weekly, team, fromWk, toWk, weeks){
 
 // QB version of sumWeeklyRange: passing + rushing totals over the requested window, restricted
 // to the same team so a traded player's split doesn't blend multiple rosters together.
+// Did a quarterback lead the offense that week? Half the team's snaps or more — the same
+// line the seed builder draws for past seasons. Mop-up duty (Flacco at 8% of the snaps
+// behind Burrow) is an appearance, not a game; a week Sleeper logged without snap counts
+// counts if he played; a week with the team's snaps logged and none of his own does not.
+// Everything he did still adds to the totals.
+var TC_QB_START_SNAP = 0.50;
+function tcQbStarted(st){
+  if(!st || !((st.gp||0)>0)) return false;
+  // the team's snaps are logged but none are his: he was active, not under center
+  const tm=Number(st.tm_off_snp), off=Number(st.off_snp)||0;
+  if(!(tm>0)) return true;
+  return off/tm >= TC_QB_START_SNAP;
+}
 function sumWeeklyRangeQB(weekly, team, fromWk, toWk, weeks){
   const out = {pass_yards:0, pass_att:0, pass_td:0, comp:0, pass_int:0,
                rush_att:0, rush_yards:0, rush_td:0, games_played:0};
@@ -791,7 +804,7 @@ function sumWeeklyRangeQB(weekly, team, fromWk, toWk, weeks){
     const row = weekly[wk];
     if(!row || typeof row!=='object' || row.team!==team) continue;
     const s = row.stats||{};
-    if(s.gp) out.games_played += s.gp;
+    if(tcQbStarted(s)) out.games_played += 1;
     out.pass_yards += s.pass_yd||0;
     out.pass_att   += s.pass_att||0;
     out.pass_td    += s.pass_td||0;
@@ -8265,7 +8278,7 @@ function renderPassing(team,state){
           <span class="clickable-player" onclick="${pcardOnclick(q.player_id||q.name,'QB',currentTeam||'')}">${imgTag(hsPack(q),'player-headshot')}</span>
           <div class="snap-info" style="flex:1">
             <div style="font-size:12px;font-weight:700"><span class="clickable-player" onclick="${pcardOnclick(q.player_id||q.name,'QB',currentTeam||'')}">${escHtml(q.name)}</span>${typeof tcOwnerPill==='function'?tcOwnerPill(q.player_id,q.name):''}${typeof tcInjuryTagBtn==='function'?tcInjuryTagBtn(q.player_id):''}${weekFilterPaceButton(state,q.player_id,'qb')}${qbFptsTag(q)}
-              ${activeSeason!=='proj'&&q.games_played?`<span style="font-size:9px;color:var(--muted);font-weight:500">· actually played ${Math.round(q.games_played)}</span>`
+              ${activeSeason!=='proj'&&q.games_played?`<span style="font-size:9px;color:var(--muted);font-weight:500">· started ${Math.round(q.games_played)}</span>`
                 : ''}</div>
             <div style="font-size:10px;color:var(--muted)" id="wl-sub-${i}">${gms} games · ${perGame(q,'passing_yards').toFixed(1)} pass yds/gm</div>
           </div>
@@ -8284,15 +8297,23 @@ function renderPassing(team,state){
         })()}`;
       };
   let workloadCard;
-  if(!isSplit && !roomOpen){
-    // One projected starter: a minimized line — his name, his starts, and the way in.
-    const st=starters[0]?starters[0].q:qbs[0];
+  // A real season: however many quarterbacks started (Atlanta has used five), the card opens
+  // on the one with the most starts and the rest wait behind "QB room". The projection keeps
+  // a real committee open, because there the split is what is being edited.
+  const isRealSeason = activeSeason!=='proj';
+  if((!isSplit || isRealSeason) && !roomOpen){
+    // One starter shown: a minimized line — his name, his starts, and the way in.
+    const lead = starters.slice().sort((a,b)=>(b.q.games||0)-(a.q.games||0))[0];
+    const st=lead?lead.q:qbs[0];
+    const otherStarters=Math.max(0, starters.length-1);
     workloadCard=`<div class="card qb-wl-min">
       <div class="qb-wl-minrow tc-collapse-head" onclick="toggleQbRoom('${team}')" role="button" aria-expanded="false">
         <span class="clickable-player" onclick="event.stopPropagation();${pcardOnclick(st.player_id||st.name,'QB',currentTeam||'')}">${imgTag(hsPack(st),'player-headshot')}</span>
         <div class="qb-wl-mininfo">
           <span class="qb-wl-name"><b>${escHtml(st.name)}</b>${typeof tcInjuryTagBtn==='function'?tcInjuryTagBtn(st.player_id):''}</span>
-          <span class="qb-wl-games">${Math.round(st.games||0)} games projected</span>
+          <span class="qb-wl-games">${isRealSeason
+            ? `${Math.round(st.games||0)} start${Math.round(st.games||0)===1?'':'s'}${otherStarters?` · ${otherStarters} other QB${otherStarters===1?'':'s'} started`:''}`
+            : `${Math.round(st.games||0)} games projected`}</span>
         </div>
         <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();toggleQbRoom('${team}')" title="See the full QB room and split starts">QB room${qbs.length>1?` (${qbs.length})`:''} ▸</button>
       </div>
@@ -8301,7 +8322,7 @@ function renderPassing(team,state){
     const shown = roomOpen ? qbs.map((q,i)=>({q,i})) : starters;
     const benchToggle = (!roomOpen && benchQbs.length)
       ? `<button class="qb-room-toggle" onclick="toggleQbRoom('${team}')">▾ Full QB room (${benchQbs.length} more)</button>`
-      : (roomOpen ? `<button class="qb-room-toggle" onclick="toggleQbRoom('${team}')">▴ ${isSplit?'Starters only':'Collapse'}</button>` : '');
+      : (roomOpen ? `<button class="qb-room-toggle" onclick="toggleQbRoom('${team}')">▴ ${(isSplit && !isRealSeason)?'Starters only':'Collapse'}</button>` : '');
     workloadCard=`<div class="card">
       <div class="card-title tc-collapse-head" onclick="toggleQbRoom('${team}')" role="button" aria-expanded="true" title="Collapse">QB Workload ${isSplit?'<span class="split-badge">SPLIT SQUAD</span>':''}<span class="tc-collapse-caret" style="margin-left:auto">▾</span></div>
       ${shown.map(x=>qbWlRow(x.q,x.i)).join('')}
@@ -8333,7 +8354,7 @@ function renderPassing(team,state){
       <span class="pos-badge pos-QB">QB${idx+1}</span>
       <div class="player-name-block"><div class="player-name clickable-player" onclick="${pcardOnclick(qb.player_id||qb.name,'QB',currentTeam||'')}">${escHtml(qb.name)}${typeof tcOwnerPill==='function'?tcOwnerPill(qb.player_id,qb.name):''}${typeof tcInjuryTagBtn==='function'?tcInjuryTagBtn(qb.player_id):''}</div>
         ${weekFilterPaceButton(state,qb.player_id,'qb')}${qbFptsTag(qb)}
-        <div class="player-sub">${(()=>{const e=ecrEntry({name:qb.name});return e&&e.rank_ecr!=null?`ECR ${e.rank_ecr}`:'';})()}${(()=>{const e=ecrEntry({name:qb.name});return e&&e.rank_ecr!=null?' · ':'';})()}<span id="qb-games-sub">${games}</span> games projected</div></div></div>
+        <div class="player-sub">${(()=>{const e=ecrEntry({name:qb.name});return e&&e.rank_ecr!=null?`ECR ${e.rank_ecr}`:'';})()}${(()=>{const e=ecrEntry({name:qb.name});return e&&e.rank_ecr!=null?' · ':'';})()}<span id="qb-games-sub">${games}</span> ${activeSeason!=='proj'?'starts':'games projected'}</div></div></div>
     <div class="tc-pool-line">Totals across <b>${games} games</b>
       ${(typeof tcInfoBtn==='function')?tcInfoBtn('qbgames','How games scaling works'):''}</div>
     ${sRow('py','Passing Yards',Math.round(qb.passing_yards),Math.round(seed.passing_yards||4000),0,7500,50,undefined,false,{
@@ -30759,7 +30780,7 @@ function aggregateWeeksByTeam(weekly){
     const b=byTeam[team]||(byTeam[team]={team,games_played:0,games_started:0,starter_games:0,
       off:0,tmoff:0,starterOff:0,starterTm:0,stats:{}});
     const off=s.off_snp||0, tmoff=s.tm_off_snp||0, gp=s.gp||0;
-    const hasSnapData = ('off_snp' in s) && ('tm_off_snp' in s) && tmoff>0;
+    const hasSnapData = tmoff>0;   // the team's snaps logged and none of his: active, not under center
     const wkSnap = hasSnapData ? off/tmoff : 0;
     b.off+=off; b.tmoff+=tmoff; b.games_started+=s.gs||0;
     // Count as a starter game if snap share exceeds threshold, OR if snap data is missing
@@ -31766,7 +31787,7 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
   });
   return _liveAggRows(agg, byTeam);
 }
-var _LIVE_AGG_V = 2;   // 2: summed per player AND team
+var _LIVE_AGG_V = 3;   // 2: summed per player AND team · 3: quarterback starts
 var _liveAggBase = { key:null, agg:null };
 const _LIVE_SUM_SKIP = /^(pos_rank_|rank_|.*_ypr$|.*_ypt$|.*_ypa$|.*_ypc$|.*_lng$|.*_pct$|.*_rate$)/;
 var _SUM_SKIP_MEMO = {};   // a few hundred stat names, tested a few hundred thousand times a build
@@ -31778,7 +31799,7 @@ function _liveAggAdd(agg, rows, week){
     const pid=row.player_id; if(!pid) return;
     const st=row.stats||{}; if(!Object.keys(st).length) return;
     const key=pid+'|'+(row.team||'');
-    const a = agg[key] = agg[key] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0, _last:0 };
+    const a = agg[key] = agg[key] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0, _starts:0, _last:0 };
     a.position=row.position||a.position; if(row.player) a.player=row.player;
     if(week!=null && Number(week)>=a._last) a._last=Number(week);
     for(const k in st){
@@ -31788,6 +31809,7 @@ function _liveAggAdd(agg, rows, week){
       a.stats[k]=(a.stats[k]||0)+v;
     }
     if((st.gp||0)>0) a._weeks++;   // played, not merely active on the roster
+    if(tcQbStarted(st)) a._starts=(a._starts||0)+1;   // led the offense (read for quarterbacks only)
   });
 }
 // byTeam: one row per stint (the team pages). Otherwise one row per player — the stints
@@ -31800,12 +31822,18 @@ function _liveAggRows(agg, byTeam){
       const m=byPid[a.player_id];
       if(!m){ byPid[a.player_id]=a; return; }
       for(const k in a.stats) m.stats[k]=(m.stats[k]||0)+a.stats[k];
-      m._weeks+=a._weeks; m._last=a._last;
+      m._weeks+=a._weeks; m._starts=(m._starts||0)+(a._starts||0); m._last=a._last;
       if(a.team) m.team=a.team; if(a.position) m.position=a.position; if(a.player) m.player=a.player;
     });
     list=Object.values(byPid);
   }
-  return list.map(a=>{ a.stats.gp=a._weeks; delete a._weeks; delete a._last; if(a.stats.rec>0) a.stats.rec_ypr=+(a.stats.rec_yd/a.stats.rec).toFixed(2); if(a.stats.rush_att>0) a.stats.rush_ypa=+(a.stats.rush_yd/a.stats.rush_att).toFixed(2); return a; });
+  return list.map(a=>{
+    // A quarterback's games are the games he led: a backup's four mop-up appearances are not
+    // four games. The appearances stay beside it (gp_app).
+    const qb=String(a.position||(a.player&&a.player.position)||'').toUpperCase()==='QB';
+    a.stats.gp = qb ? (a._starts||0) : a._weeks;
+    if(qb) a.stats.gp_app=a._weeks;
+    delete a._weeks; delete a._starts; delete a._last; if(a.stats.rec>0) a.stats.rec_ypr=+(a.stats.rec_yd/a.stats.rec).toFixed(2); if(a.stats.rush_att>0) a.stats.rush_ypa=+(a.stats.rush_yd/a.stats.rush_att).toFixed(2); return a; });
 }
 // The truncated aggregate is the honest one whenever the sum of weeks is what's wanted —
 // use it for the frozen build; live seasons still use the single aggregate endpoint.

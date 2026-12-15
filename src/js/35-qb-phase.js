@@ -67,7 +67,7 @@ function renderPassing(team,state){
           <span class="clickable-player" onclick="${pcardOnclick(q.player_id||q.name,'QB',currentTeam||'')}">${imgTag(hsPack(q),'player-headshot')}</span>
           <div class="snap-info" style="flex:1">
             <div style="font-size:12px;font-weight:700"><span class="clickable-player" onclick="${pcardOnclick(q.player_id||q.name,'QB',currentTeam||'')}">${escHtml(q.name)}</span>${typeof tcOwnerPill==='function'?tcOwnerPill(q.player_id,q.name):''}${typeof tcInjuryTagBtn==='function'?tcInjuryTagBtn(q.player_id):''}${weekFilterPaceButton(state,q.player_id,'qb')}${qbFptsTag(q)}
-              ${activeSeason!=='proj'&&q.games_played?`<span style="font-size:9px;color:var(--muted);font-weight:500">· actually played ${Math.round(q.games_played)}</span>`
+              ${activeSeason!=='proj'&&q.games_played?`<span style="font-size:9px;color:var(--muted);font-weight:500">· started ${Math.round(q.games_played)}</span>`
                 : ''}</div>
             <div style="font-size:10px;color:var(--muted)" id="wl-sub-${i}">${gms} games · ${perGame(q,'passing_yards').toFixed(1)} pass yds/gm</div>
           </div>
@@ -86,15 +86,23 @@ function renderPassing(team,state){
         })()}`;
       };
   let workloadCard;
-  if(!isSplit && !roomOpen){
-    // One projected starter: a minimized line — his name, his starts, and the way in.
-    const st=starters[0]?starters[0].q:qbs[0];
+  // A real season: however many quarterbacks started (Atlanta has used five), the card opens
+  // on the one with the most starts and the rest wait behind "QB room". The projection keeps
+  // a real committee open, because there the split is what is being edited.
+  const isRealSeason = activeSeason!=='proj';
+  if((!isSplit || isRealSeason) && !roomOpen){
+    // One starter shown: a minimized line — his name, his starts, and the way in.
+    const lead = starters.slice().sort((a,b)=>(b.q.games||0)-(a.q.games||0))[0];
+    const st=lead?lead.q:qbs[0];
+    const otherStarters=Math.max(0, starters.length-1);
     workloadCard=`<div class="card qb-wl-min">
       <div class="qb-wl-minrow tc-collapse-head" onclick="toggleQbRoom('${team}')" role="button" aria-expanded="false">
         <span class="clickable-player" onclick="event.stopPropagation();${pcardOnclick(st.player_id||st.name,'QB',currentTeam||'')}">${imgTag(hsPack(st),'player-headshot')}</span>
         <div class="qb-wl-mininfo">
           <span class="qb-wl-name"><b>${escHtml(st.name)}</b>${typeof tcInjuryTagBtn==='function'?tcInjuryTagBtn(st.player_id):''}</span>
-          <span class="qb-wl-games">${Math.round(st.games||0)} games projected</span>
+          <span class="qb-wl-games">${isRealSeason
+            ? `${Math.round(st.games||0)} start${Math.round(st.games||0)===1?'':'s'}${otherStarters?` · ${otherStarters} other QB${otherStarters===1?'':'s'} started`:''}`
+            : `${Math.round(st.games||0)} games projected`}</span>
         </div>
         <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();toggleQbRoom('${team}')" title="See the full QB room and split starts">QB room${qbs.length>1?` (${qbs.length})`:''} ▸</button>
       </div>
@@ -103,7 +111,7 @@ function renderPassing(team,state){
     const shown = roomOpen ? qbs.map((q,i)=>({q,i})) : starters;
     const benchToggle = (!roomOpen && benchQbs.length)
       ? `<button class="qb-room-toggle" onclick="toggleQbRoom('${team}')">▾ Full QB room (${benchQbs.length} more)</button>`
-      : (roomOpen ? `<button class="qb-room-toggle" onclick="toggleQbRoom('${team}')">▴ ${isSplit?'Starters only':'Collapse'}</button>` : '');
+      : (roomOpen ? `<button class="qb-room-toggle" onclick="toggleQbRoom('${team}')">▴ ${(isSplit && !isRealSeason)?'Starters only':'Collapse'}</button>` : '');
     workloadCard=`<div class="card">
       <div class="card-title tc-collapse-head" onclick="toggleQbRoom('${team}')" role="button" aria-expanded="true" title="Collapse">QB Workload ${isSplit?'<span class="split-badge">SPLIT SQUAD</span>':''}<span class="tc-collapse-caret" style="margin-left:auto">▾</span></div>
       ${shown.map(x=>qbWlRow(x.q,x.i)).join('')}
@@ -135,7 +143,7 @@ function renderPassing(team,state){
       <span class="pos-badge pos-QB">QB${idx+1}</span>
       <div class="player-name-block"><div class="player-name clickable-player" onclick="${pcardOnclick(qb.player_id||qb.name,'QB',currentTeam||'')}">${escHtml(qb.name)}${typeof tcOwnerPill==='function'?tcOwnerPill(qb.player_id,qb.name):''}${typeof tcInjuryTagBtn==='function'?tcInjuryTagBtn(qb.player_id):''}</div>
         ${weekFilterPaceButton(state,qb.player_id,'qb')}${qbFptsTag(qb)}
-        <div class="player-sub">${(()=>{const e=ecrEntry({name:qb.name});return e&&e.rank_ecr!=null?`ECR ${e.rank_ecr}`:'';})()}${(()=>{const e=ecrEntry({name:qb.name});return e&&e.rank_ecr!=null?' · ':'';})()}<span id="qb-games-sub">${games}</span> games projected</div></div></div>
+        <div class="player-sub">${(()=>{const e=ecrEntry({name:qb.name});return e&&e.rank_ecr!=null?`ECR ${e.rank_ecr}`:'';})()}${(()=>{const e=ecrEntry({name:qb.name});return e&&e.rank_ecr!=null?' · ':'';})()}<span id="qb-games-sub">${games}</span> ${activeSeason!=='proj'?'starts':'games projected'}</div></div></div>
     <div class="tc-pool-line">Totals across <b>${games} games</b>
       ${(typeof tcInfoBtn==='function')?tcInfoBtn('qbgames','How games scaling works'):''}</div>
     ${sRow('py','Passing Yards',Math.round(qb.passing_yards),Math.round(seed.passing_yards||4000),0,7500,50,undefined,false,{

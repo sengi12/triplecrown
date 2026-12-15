@@ -214,7 +214,7 @@ async function liveSeasonRowsThroughWeek(season, maxWeek, opts){
   });
   return _liveAggRows(agg, byTeam);
 }
-var _LIVE_AGG_V = 2;   // 2: summed per player AND team
+var _LIVE_AGG_V = 3;   // 2: summed per player AND team · 3: quarterback starts
 var _liveAggBase = { key:null, agg:null };
 const _LIVE_SUM_SKIP = /^(pos_rank_|rank_|.*_ypr$|.*_ypt$|.*_ypa$|.*_ypc$|.*_lng$|.*_pct$|.*_rate$)/;
 var _SUM_SKIP_MEMO = {};   // a few hundred stat names, tested a few hundred thousand times a build
@@ -226,7 +226,7 @@ function _liveAggAdd(agg, rows, week){
     const pid=row.player_id; if(!pid) return;
     const st=row.stats||{}; if(!Object.keys(st).length) return;
     const key=pid+'|'+(row.team||'');
-    const a = agg[key] = agg[key] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0, _last:0 };
+    const a = agg[key] = agg[key] || { player_id:pid, player:row.player, team:row.team, position:row.position, stats:{}, _weeks:0, _starts:0, _last:0 };
     a.position=row.position||a.position; if(row.player) a.player=row.player;
     if(week!=null && Number(week)>=a._last) a._last=Number(week);
     for(const k in st){
@@ -236,6 +236,7 @@ function _liveAggAdd(agg, rows, week){
       a.stats[k]=(a.stats[k]||0)+v;
     }
     if((st.gp||0)>0) a._weeks++;   // played, not merely active on the roster
+    if(tcQbStarted(st)) a._starts=(a._starts||0)+1;   // led the offense (read for quarterbacks only)
   });
 }
 // byTeam: one row per stint (the team pages). Otherwise one row per player — the stints
@@ -248,12 +249,18 @@ function _liveAggRows(agg, byTeam){
       const m=byPid[a.player_id];
       if(!m){ byPid[a.player_id]=a; return; }
       for(const k in a.stats) m.stats[k]=(m.stats[k]||0)+a.stats[k];
-      m._weeks+=a._weeks; m._last=a._last;
+      m._weeks+=a._weeks; m._starts=(m._starts||0)+(a._starts||0); m._last=a._last;
       if(a.team) m.team=a.team; if(a.position) m.position=a.position; if(a.player) m.player=a.player;
     });
     list=Object.values(byPid);
   }
-  return list.map(a=>{ a.stats.gp=a._weeks; delete a._weeks; delete a._last; if(a.stats.rec>0) a.stats.rec_ypr=+(a.stats.rec_yd/a.stats.rec).toFixed(2); if(a.stats.rush_att>0) a.stats.rush_ypa=+(a.stats.rush_yd/a.stats.rush_att).toFixed(2); return a; });
+  return list.map(a=>{
+    // A quarterback's games are the games he led: a backup's four mop-up appearances are not
+    // four games. The appearances stay beside it (gp_app).
+    const qb=String(a.position||(a.player&&a.player.position)||'').toUpperCase()==='QB';
+    a.stats.gp = qb ? (a._starts||0) : a._weeks;
+    if(qb) a.stats.gp_app=a._weeks;
+    delete a._weeks; delete a._starts; delete a._last; if(a.stats.rec>0) a.stats.rec_ypr=+(a.stats.rec_yd/a.stats.rec).toFixed(2); if(a.stats.rush_att>0) a.stats.rush_ypa=+(a.stats.rush_yd/a.stats.rush_att).toFixed(2); return a; });
 }
 // The truncated aggregate is the honest one whenever the sum of weeks is what's wanted —
 // use it for the frozen build; live seasons still use the single aggregate endpoint.

@@ -2802,7 +2802,7 @@ def aggregate_weeks_by_team(weekly, season):
         off = s.get("off_snp", 0) or 0
         tm_off = s.get("tm_off_snp", 0) or 0
         gp = s.get("gp", 0) or 0
-        has_snap_data = ("off_snp" in s) and ("tm_off_snp" in s) and tm_off > 0
+        has_snap_data = tm_off > 0   # the team's snaps logged and none of his: active, not under center
         week_snap = (off / tm_off) if has_snap_data else 0.0
         # always accumulate full snap totals (for an overall snap% reference)
         b["off_snaps"] += off
