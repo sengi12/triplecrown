@@ -975,7 +975,8 @@ def main():
     # market_model / trade_values are carried artifacts refreshed by their own workflow gates
     # (draft_corpus / trade_corpus), not build_seed sources — the seed just bakes whatever is
     # on disk. The workflow forwards the same --force string here, so accept and drop them.
-    forced -= {"market_model", "trade_values"}
+    # "prospects" likewise: the weekly prospect board has its own step and its own clock.
+    forced -= {"market_model", "trade_values", "prospects"}
     unknown = forced - set(SOURCES)
     if unknown:
         log(f"unknown source(s): {', '.join(sorted(unknown))}")
