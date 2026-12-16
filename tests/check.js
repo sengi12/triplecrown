@@ -12462,7 +12462,7 @@ async function pcardSelectSeason(pid, season, posc){
       // years_exp lied, or he truly sat the year out — grey the tab so the card
       // remembers, and say so instead of rendering an empty table.
       const tab=document.getElementById('pcst_'+season);
-      if(tab){ if(tab.classList) tab.classList.add('empty'); tab.title='No games this season'; }
+      if(tab){ if(tab.classList) tab.classList.add('no-games'); tab.title='No games this season'; }
       bodyEl.innerHTML = `<div class="pcard-loading">No games in ${escHtml(String(season))}.</div>`;
       return;
     }
