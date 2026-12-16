@@ -67,7 +67,7 @@ app.setHistSeasons(['2025','2024']);
 weeklyFetches=[];
 await app.pcardSelectSeason('soph','2024','WR');
 await new Promise(r=>setTimeout(r,20));
-chk(mkEl('pcst_2024').classList.contains('empty'), 'years_exp lied → the tab remembers');
+chk(mkEl('pcst_2024').classList.contains('no-games'), 'years_exp lied → the tab remembers');
 chk(/No games in 2024/.test(mkEl('pcardSeasonBody').innerHTML), 'and the body says so plainly');
 
 console.log('\n=== future + missed rows keep the opponent logo ===');
@@ -158,6 +158,13 @@ const v=app._ttView(jsnNode, 2);
 chk(v.tgt===6 && /PIT/.test(v.label), 'selecting a game narrows the view to that game');
 chk(app._ttView(jsnNode, null).label==='Season to date', 'no selection = season to date');
 
+// the year chips are one size on every card: a no-games season must not pick up the app's
+// generic .empty block (34px padding made that chip, and its whole row, four times as tall),
+// and the phone's "2026 ▾" button must stay hidden on a wide screen
+const _css=require('fs').readFileSync(require('path').join(__dirname,'..','src','css','10-player-card.css'),'utf8');
+chk(!/\.pcard-season-tab\.empty\b/.test(_css) && /\.pcard-season-tab\.no-games\{/.test(_css), 'a no-games season is styled by its own class, not the generic .empty block');
+chk(/\.pcard-season-pick \.pcard-season-btn\{display:none;\}/.test(_css), 'the phone season button out-ranks .rt-gp-btn, so it is hidden on a wide screen');
+chk(/\.pcard-season-tabs\{[^}]*align-items:flex-start;align-content:flex-start/.test(_css), 'a wrapped strip keeps every chip its own height');
 console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);
 process.exit(pass===total?0:1);
 })();
