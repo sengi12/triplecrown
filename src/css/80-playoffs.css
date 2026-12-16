@@ -196,3 +196,16 @@
 .pb-pos-EDGE,.pb-pos-DT,.pb-pos-DE{color:#c084fc;}.pb-pos-CB,.pb-pos-S{color:#22d3ee;}.pb-pos-LB{color:#fb923c;}
 .pb-fits{margin-top:8px;font-size:12px;color:var(--text);}
 .pb-fits span{color:var(--muted);}
+
+/* prospect cards: tappable board rows with a headshot, and the card's board strip */
+.pb-row{cursor:pointer;}
+.pb-row:hover td{background:var(--hover,rgba(127,127,127,.08));}
+.pb-name{position:relative;}
+.pb-shot{width:30px;height:22px;object-fit:cover;object-position:top;border-radius:4px;float:left;margin:2px 8px 0 0;background:rgba(127,127,127,.12);}
+.pb-fit{cursor:pointer;text-decoration:underline;text-underline-offset:2px;}
+.pbc-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;margin:0 0 12px;}
+.pbc-tile{border:1px solid var(--border);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0;}
+.pbc-tile label{font-size:10px;letter-spacing:.06em;color:var(--muted);font-weight:700;}
+.pbc-tile b{font-size:18px;line-height:1.2;}
+.pbc-tile small{font-size:11px;color:var(--muted);line-height:1.25;}
+.pbc-def{margin-top:12px;}

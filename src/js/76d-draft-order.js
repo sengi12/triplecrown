@@ -277,7 +277,7 @@ function nflDraftNeedPop(ev){
   const i=txt.indexOf(': ');
   const lab=(el.textContent||'').trim();
   const fits=(typeof prospectsForNeed==='function') ? prospectsForNeed(lab, 3) : [];
-  const fitHtml=fits.length ? `<div class="pb-fits"><b>Top of the board at ${escHtml(lab)}:</b> ${fits.map(p=>`${escHtml(p.name)} <span>(${escHtml(p.college||'')}, #${p.rank})</span>`).join(' · ')}</div>` : '';
+  const fitHtml=fits.length ? `<div class="pb-fits"><b>Top of the board at ${escHtml(lab)}:</b> ${fits.map(p=>`<a class="pb-fit" onclick="openProspectCard('${escAttr(p.id)}')">${escHtml(p.name)}</a> <span>(${escHtml(p.college||'')}, #${p.rank})</span>`).join(' · ')}</div>` : '';
   tcPopShow(ev, 'need:'+txt.slice(0,40), i>0 ? txt.slice(0,i) : 'Team need',
     `${escHtml(i>0 ? txt.slice(i+2) : txt)}${fitHtml}<div class="tc-est-foot">TripleCrown's own projection from this season's play and next year's contracts, not a scouting consensus.</div>`);
 }
@@ -359,9 +359,9 @@ function renderProspectBoard(draftYear){
       p.level==='FCS' ? 'Below FBS: the score is scaled down for the level of competition' : (p.sched!=null ? `Schedule: ${ordinal(Math.max(1,p.sched))} percentile of FBS slates on this board` : '')].filter(Boolean).join('\n');
     const stats=cols ? cols.map(([k,,d])=>`<td class="do-num">${fmt((p.stats||{})[k], d)}</td>`).join('')
       : `<td class="pb-best">${top ? `${escHtml((typeof CFB!=='undefined' && CFB && CFB.labels && CFB.labels[top])||top)} <b>${Math.round(p.pct[top])}</b>` : ''}</td>`;
-    return `<tr title="${escAttr(tip)}">
+    return `<tr class="pb-row" title="${escAttr(tip)}" onclick="openProspectCard('${escAttr(p.id)}')">
       <td class="do-pick">${pos==='ALL' ? p.rank : p.pos_rank}</td>
-      <td class="pb-name"><b>${escHtml(p.name)}</b><span class="pb-sub">${escHtml(p.college||'')}${p.level==='FCS'?' · FCS':''}${p.scout_rank?` · <span class="pb-scout">${escHtml((B.scout&&B.scout.source)||'')} #${p.scout_rank}</span>`:''}</span></td>
+      <td class="pb-name">${_pbShot(p.id)}<b>${escHtml(p.name)}</b><span class="pb-sub">${escHtml(p.college||'')}${p.level==='FCS'?' · FCS':''}${p.scout_rank?` · <span class="pb-scout">${escHtml((B.scout&&B.scout.source)||'')} #${p.scout_rank}</span>`:''}</span></td>
       <td class="do-num"><span class="pb-pos pb-pos-${p.pos}">${p.pos}</span></td>
       <td class="do-num do-wide">${PB_YEAR[p.year]||'—'}</td><td class="do-num do-wide">${_pbHt(p.ht)}${p.wt?` · ${p.wt}`:''}</td>
       ${stats}<td class="do-num"><span class="sr-badge ${_pbScoreCls(p.score)}">${Math.round(p.score)}</span></td></tr>`;
@@ -383,19 +383,120 @@ function _pbScoutHTML(B, toggle){
   const list=B.scout.players.filter(p=>_pbPosMatch(p, pos));
   const cap=_pbAll ? list.length : Math.min(list.length, 32);
   const chips=PB_SCOUT_POS.map(k=>`<button class="sr-cat pb-chip ${pos===k?'active':''}" onclick="prospectBoardPos('${k}')">${k}</button>`).join('');
-  const rows=list.slice(0,cap).map(p=>`<tr>
+  const graded=B.scout.players.some(p=>p.grade!=null);
+  const rows=list.slice(0,cap).map(p=>`<tr class="pb-row" onclick="openProspectCard('${escAttr(p.id)}')">
       <td class="do-pick">${p.rank}</td>
-      <td class="pb-name"><b>${escHtml(p.name)}</b><span class="pb-sub">${escHtml(p.college||'')}</span></td>
+      <td class="pb-name">${_pbShot(p.id)}<b>${escHtml(p.name)}</b><span class="pb-sub">${escHtml(p.college||'')}</span></td>
       <td class="do-num"><span class="pb-pos pb-pos-${escAttr(p.pos||'')}">${escHtml(p.pos||'')}</span>${p.pos_rank?`<span class="pb-posrk">${p.pos_rank}</span>`:''}</td>
       <td class="do-num do-wide">${_pbHt(p.ht)}${p.wt?` · ${p.wt}`:''}</td>
+      ${graded?`<td class="do-num">${p.grade!=null?`<b>${p.grade}</b>`:'<span class="do-muted">—</span>'}</td>`:''}
       <td class="do-num">${p.score!=null ? `<span class="sr-badge ${_pbScoreCls(p.score)}" title="TripleCrown production score — ${ordinal(p.prod_rank)} at ${escAttr(p.pos)} on our board">${Math.round(p.score)}</span>` : '<span class="do-muted">—</span>'}</td></tr>`).join('');
   const more=list.length>32 ? `<button class="btn-ghost pb-more" onclick="prospectBoardMore()">${_pbAll?'Show the top 32':`Show all ${list.length}`}</button>` : '';
   return `<div id="pbBoard" class="pb-board">
     <div class="po-head pb-head"><b>${escHtml(String(B.class))} prospect board</b><span>${escHtml(src)}'s top ${B.scout.players.length}, every position${B.built?` · updated ${escHtml(B.built)}`:''}</span></div>
     ${toggle}<div class="pb-chips">${chips}</div>
     <div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
-    <table class="sr-league-table do-table pb-table"><thead><tr><th>RK</th><th class="do-th-team">PLAYER</th><th>POS · RK</th><th class="do-wide">HT · WT</th><th>TC SCORE</th></tr></thead>
-    <tbody>${rows || `<tr><td colspan="5" class="do-muted" style="text-align:center;padding:16px">Nobody at this position in the top ${B.scout.players.length} yet.</td></tr>`}</tbody></table></div>${more}
+    <table class="sr-league-table do-table pb-table"><thead><tr><th>RK</th><th class="do-th-team">PLAYER</th><th>POS · RK</th><th class="do-wide">HT · WT</th>${graded?`<th title="${escAttr(src)}'s scouting grade">GRADE</th>`:''}<th>TC SCORE</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="6" class="do-muted" style="text-align:center;padding:16px">Nobody at this position in the top ${B.scout.players.length} yet.</td></tr>`}</tbody></table></div>${more}
     <div class="la-note la-note-min">The ranking, position rank and measurements are <b>${escHtml(src)}'s</b> board for the ${escHtml(String(B.class))} draft, re-read weekly. <b>TC score</b> is TripleCrown's own production score for the same player (QB, RB, WR and TE only — see the Production score tab for how it is built); a dash means a position we cannot score from college play-by-play, or a season short of a starter's workload.</div>
   </div>`;
+}
+
+// ── Prospect player cards ────────────────────────────────────────────────────
+// Every row on either board opens the same player card the rest of the app uses. A prospect
+// is not in Sleeper's player map, so he is added to it under `cfb<ESPN college id>` — a
+// prefix no Sleeper id can collide with — the first time his card is asked for. From there
+// the ordinary card does the work: ESPN's college headshot and game logs (the id is ESPN's
+// own), and the College panel off the profile prospectProfile() builds in the seed's shape.
+const PB_DEF_POS = ['EDGE','DE','DT','NT','DL','LB','OLB','ILB','CB','S','FS','SS','DB'];
+function prospectPid(id){ return 'cfb'+String(id); }
+function prospectIdOf(pid){ const m=/^cfb(\d+)$/.exec(String(pid==null?'':pid)); return m ? m[1] : null; }
+function isProspectPid(pid){ return !!prospectIdOf(pid); }
+function _pbShot(id){ return `<img class="pb-shot" src="${ESPN_HEADSHOT('college-football', id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`; }
+// {prod, scout}: his row on the production board and on the scouting board (either may be absent).
+function prospectRec(idOrPid){
+  if(!PROSPECTS) return null;
+  const id=prospectIdOf(idOrPid) || String(idOrPid);
+  if(!PROSPECTS._byId){
+    const m={};
+    (PROSPECTS.players||[]).forEach(p=>{ (m[String(p.id)]=m[String(p.id)]||{}).prod=p; });
+    ((PROSPECTS.scout&&PROSPECTS.scout.players)||[]).forEach(p=>{ (m[String(p.id)]=m[String(p.id)]||{}).scout=p; });
+    Object.defineProperty(PROSPECTS, '_byId', {value:m, enumerable:false});
+  }
+  return PROSPECTS._byId[id] || null;
+}
+// Make sure the card machinery can find him. Returns his pid, or '' when he is on no board.
+function prospectEnsure(idOrPid){
+  const r=prospectRec(idOrPid); if(!r) return '';
+  const a=r.scout||{}, b=r.prod||{};
+  const id=String(a.id||b.id), pid=prospectPid(id);
+  if(!/^\d+$/.test(id)) return '';
+  if(typeof sleeperPlayers==='undefined' || !sleeperPlayers) return '';
+  if(!sleeperPlayers[pid]) sleeperPlayers[pid]={ player_id:pid, name:a.name||b.name, pos:a.pos||b.pos, team:'',
+    height:(a.ht||b.ht)||null, weight:(a.wt||b.wt)||null, college:a.college||b.college||'', age:null,
+    prospect:true, cfb_id:id, draft_class:PROSPECTS.class, class_year:PB_YEAR[b.year||a.year]||'' };
+  return pid;
+}
+function openProspectCard(id){
+  const pid=prospectEnsure(id);
+  if(!pid){ if(typeof toast==='function') toast('No card for that prospect yet','err'); return; }
+  openPlayerCard(pid, sleeperPlayers[pid].pos, '');
+}
+// The seed's college-profile shape (see renderCfbProspect), from the board's rows.
+function prospectProfile(pid){
+  const r=prospectRec(pid); if(!r) return null;
+  const a=r.scout||{}, b=r.prod||{}, B=PROSPECTS;
+  const yr=String(B.season);
+  return { name:a.name||b.name, pos:a.pos||b.pos, athlete_id:prospectIdOf(pid), college:b.college||a.college||'',
+    conf:b.conf||'', final:b.seasons?yr:null, rep:b.seasons?yr:null, class:B.class, board:true,
+    pct:b.pct||{}, seasons:b.seasons||{}, prospect:b.prospect||null,
+    ref_txt:'players who reached the NFL', scout_src:(B.scout&&B.scout.source)||'',
+    ol_unit:a.ol_unit||null, def_unit:a.def_unit||null };
+}
+function prospectHeroLine(pid){
+  const r=prospectRec(pid); if(!r) return '';
+  const a=r.scout, B=PROSPECTS;
+  const bits=[`${escHtml(String(B.class))} draft`];
+  if(a) bits.push(`<span class="muted">${escHtml(B.scout.source)}</span> #${a.rank}`);
+  return `<span class="pcard-hero-draft-line"><span class="pcard-draft-lbl">PROSPECT</span><span>${bits.join(' · ')}</span></span>`;
+}
+// The strip at the top of a prospect's card: where each board has him.
+function renderProspectPanel(pid){
+  const r=prospectRec(pid); if(!r) return '';
+  const a=r.scout, b=r.prod, B=PROSPECTS, src=(B.scout&&B.scout.source)||'Scouting';
+  const tile=(lab, val, sub)=>`<div class="pbc-tile"><label>${lab}</label><b>${val}</b><small>${sub||''}</small></div>`;
+  const pos=escHtml((a||b).pos||'');
+  const tiles=[
+    a ? tile(`${escHtml(src)} RANK`, `#${a.rank}`, a.pos_rank ? `${pos} ${a.pos_rank}` : 'overall') : tile(`${escHtml(src)} RANK`, '—', `outside the top ${((B.scout&&B.scout.players)||[]).length||100}`),
+    (a && a.grade!=null) ? tile(`${escHtml(src)} GRADE`, a.grade, 'scouting grade') : '',
+    b ? tile('TC SCORE', `<span class="sr-badge ${_pbScoreCls(b.score)}">${Math.round(b.score)}</span>`, `${pos} ${b.pos_rank} on production`)
+      : tile('TC SCORE', '—', PB_PROD_POS.includes((a||{}).pos) ? 'below the volume floor' : 'skill positions only'),
+    (b && b.level) ? tile('LEVEL', b.level==='P4'?'Power 4':b.level==='G5'?'Group of 5':'FCS', b.sched!=null ? `schedule ${ordinal(Math.max(1,b.sched))} pct` : escHtml(b.conf||'')) : '',
+  ].join('');
+  return `<div class="pbc-strip">${tiles}</div>`;
+}
+// Unit context for the players play-by-play cannot see: the line a lineman blocked on, the
+// defense a defender played on (src/cfb/ol_unit.py, def_unit.py).
+const PB_DEF_COLS=[['epa','EPA/play',3],['succ','Success %',1],['ly','Line yds',2],['stuff','Stuff %',1],['sack','Sack %',1],['pass_epa','EPA/dropback',3],['comp','Comp %',1],['expl','20+ pass %',1]];
+function renderProspectUnits(pid){
+  const prof=prospectProfile(pid); if(!prof) return '';
+  let out='';
+  if(prof.ol_unit && typeof renderPcardOlCollege==='function') out+=renderPcardOlCollege(pid);
+  const du=prof.def_unit;
+  if(du && Array.isArray(du.seasons) && du.seasons.length){
+    const rows=du.seasons.slice().sort((x,y)=>y.season-x.season);
+    const pctCls=(v)=>(typeof _cfbPctClass==='function') ? _cfbPctClass(v) : '';
+    const cell=(r,c)=>{
+      const v=r[c[0]], pct=(r.pct && r.pct[c[0]]!=null) ? Number(r.pct[c[0]]) : null;
+      return `<td class="pcard-cell olc-cc ${pct!=null?pctCls(pct):''}" title="${escAttr(c[1])} allowed${pct!=null?` · ${pct}th percentile of ${escAttr(r.pool||'FBS')} defenses that season`:''}">${v==null?'–':Number(v).toFixed(c[2])}${pct!=null?`<small class="olc-cc-pct">${pct}</small>`:''}</td>`;
+    };
+    const pools=[...new Set(rows.map(r=>r.pool||'FBS'))].join(' / ');
+    out+=`<div class="olc-college pbc-def">
+      <div class="olc-team-head">College defense context <span class="olc-college-sub">${escHtml(prof.college||rows[0].team)}</span></div>
+      <div class="olc-college-note">College play-by-play names the ball carrier, never the tackler or the man in coverage, so these are his <b>defense's</b> numbers in the seasons he was on the roster (what it allowed on non-garbage-time snaps), with the ${escHtml(pools)} percentile beside each — higher is better for the defense. Context for where he played, not a grade of him; his own tackles, sacks and interceptions are in the game logs below.</div>
+      <div class="pcard-table-wrap"><table class="pcard-table olc-college-table"><thead><tr><th>Season</th><th>Team</th><th>Plays</th>${PB_DEF_COLS.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r=>`<tr><td class="pcard-wk">${r.season}</td><td class="olc-cc-team">${escHtml(r.team)}${r.conf?` <small>${escHtml(r.conf)}</small>`:''}</td><td class="pcard-cell">${r.plays!=null?r.plays:'–'}</td>${PB_DEF_COLS.map(c=>cell(r,c)).join('')}</tr>`).join('')}</tbody></table></div>
+    </div>`;
+  }
+  return out;
 }

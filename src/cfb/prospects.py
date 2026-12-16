@@ -111,7 +111,20 @@ def build(season, ref, verbose=True):
     if os.path.exists(path) and time.time() - os.path.getmtime(path) > STALE_DAYS * 86400:
         os.remove(path)
     blocks = cfbfastr.build_season(season, pool)
+    # Earlier seasons, for the card's season table (the score reads this season only). The
+    # refresh workflow has these cached; a season that cannot be read is simply left out.
+    history = {}
+    for yr in (season - 2, season - 1):
+        try:
+            for aid, blk in cfbfastr.build_season(yr, pool).items():
+                history.setdefault(aid, {})[str(yr)] = {k: v for k, v in blk.items() if k != "log"}
+        except Exception as e:
+            if verbose:
+                print(f"  college {yr} unavailable for the season tables ({type(e).__name__})")
+        _unit_tables(yr)
+        cfbfastr._PBP_CACHE.pop(yr, None)
     df = cfbfastr.load_pbp(season)
+    _unit_tables(season)
     through = int(df["week"].max()) if len(df) else None
     rows = []
     for aid, block in blocks.items():
@@ -134,7 +147,8 @@ def build(season, ref, verbose=True):
                      "conf": block.get("conf"), "year": p["year"], "ht": p["ht"], "wt": p["wt"],
                      "games": block.get("games"), "opp_elo": block.get("opp_elo"),
                      "raw": round(sv / sw, 1), "pct": pct,
-                     "stats": {k: v for k, v in block.items() if k not in ("log", "team", "conf", "games", "opp_elo")}})
+                     "stats": {k: v for k, v in block.items() if k not in ("log", "team", "conf", "games", "opp_elo")},
+                     "seasons": dict(history.get(aid, {}), **{str(season): {k: v for k, v in block.items() if k != "log"}})})
     # Level of competition. Opponent Elo is only trustworthy between FBS teams (an FCS slate
     # reads as strong as the Big Ten's), so the level comes from the conference: the power
     # conferences count in full, the rest of FBS a little less, FCS and below a lot less. Inside
@@ -160,6 +174,56 @@ def build(season, ref, verbose=True):
     for i, r in enumerate(out["players"]):
         r["rank"] = i + 1
     return out
+
+
+# ── Unit context for linemen and defenders ───────────────────────────────────
+# College play-by-play attributes nothing to a blocker or a defender, so the cards of the
+# scouting board's linemen and defenders carry what rookie linemen's cards already do: how
+# the UNIT he played on did, season by season (ol_unit.py, def_unit.py).
+_UNITS = {}          # season → {"ol": {team: row}, "def": {team: row}, "teams": {athlete_id: team}}
+OL_SCOUT = ("OT", "OG", "C", "G", "T", "OL", "IOL")
+
+
+def _unit_tables(season):
+    """Stash one season's unit tables and who was on which roster. Fail-soft: a season that
+    cannot be read just leaves those cards without that year's row."""
+    try:
+        import pandas as pd
+        from src.cfb import ol_unit, def_unit
+        ros = pd.read_parquet(link._cache_remote(link.ROSTER_URL.format(season=season), f"cfb roster {season}"),
+                              columns=["athlete_id", "team", "year"])
+        ros = ros[ros["athlete_id"].notna()]
+        _UNITS[int(season)] = {
+            "ol": ol_unit.team_units(season), "def": def_unit.team_units(season),
+            "teams": dict(zip(ros["athlete_id"].astype("int64").astype(str), ros["team"])),
+            "years": {str(int(a)): int(y) for a, y in zip(ros["athlete_id"], ros["year"]) if y == y and y},
+        }
+        ol_unit._UNITS.pop(season, None)
+        def_unit._UNITS.pop(season, None)
+    except Exception as e:
+        print(f"  unit context for {season} unavailable ({type(e).__name__}: {e})")
+
+
+def attach_units(board):
+    """Give each ranked lineman / defender the unit rows for the seasons he was on a roster."""
+    from src.cfb import ol_unit, def_unit
+    for sp in (board.get("scout") or {}).get("players", []):
+        pos = sp.get("pos")
+        kind = "ol" if pos in OL_SCOUT else "def" if pos in def_unit.DEF_POSITIONS else None
+        latest = max(_UNITS) if _UNITS else None
+        if latest and sp["id"] in _UNITS[latest]["years"]:
+            sp["year"] = _UNITS[latest]["years"][sp["id"]]
+        if not kind:
+            continue
+        rows = []
+        for season in sorted(_UNITS):
+            team = _UNITS[season]["teams"].get(sp["id"])
+            row = _UNITS[season][kind].get(str(team)) if team else None
+            if row:
+                rows.append({"season": season, "team": str(team), **row})
+        if rows:
+            sp[kind + "_unit"] = {"schema": ol_unit.SCHEMA if kind == "ol" else def_unit.SCHEMA, "seasons": rows}
+    return board
 
 
 # ── The scouting board ───────────────────────────────────────────────────────
@@ -217,6 +281,12 @@ def scouting_board(draft_year, verbose=True):
                     "college": colleges.get((a.get("college") or {}).get("$ref")),
                     "ht": int(a["height"]) if a.get("height") else None,
                     "wt": int(a["weight"]) if a.get("weight") else None})
+        # ESPN grades the class nearer the draft; until then the attribute is empty.
+        try:
+            if at.get("grade") not in (None, "", 0, "0"):
+                out[-1]["grade"] = round(float(at["grade"]), 1)
+        except (TypeError, ValueError):
+            pass
     out.sort(key=lambda r: r["rank"])
     if verbose:
         print(f"  scouting board: {len(out)} ranked prospects from ESPN for {draft_year}")
@@ -244,4 +314,32 @@ def attach_scouting(board, scout):
             if not sp.get("college"):
                 sp["college"] = mine.get("college")
     board["scout"] = {"source": "ESPN", "players": scout}
+    attach_units(board)
+    _project_hits(board)
     return board
+
+
+def _project_hits(board):
+    """The rookie cards' fantasy-relevance model, run early: draft capital is its strongest
+    input, and before the draft the best stand-in is where the scouting board has him. Only
+    for players that board ranks — without a rank there is no draft slot to assume. Age and
+    testing are unknown until the combine, so the model fills them with its training medians;
+    the row is marked projected and the card says so."""
+    try:
+        from src.cfb import combine
+    except Exception:
+        return
+    for p in board["players"]:
+        rank = p.get("scout_rank")
+        if not rank:
+            continue
+        try:
+            prof = {"pos": p["pos"], "final": str(board["season"]), "seasons": p.get("seasons") or {}}
+            extras = combine.college_extras(prof, 0)
+            prob = combine.score(p["pos"], rank, None, None, p.get("wt"), None, None, extras)
+            if prob is None:
+                continue
+            p["prospect"] = {"pick": rank, "projected": True, "age": None, "stats": {}, "pct": {},
+                             "prob": prob, "pctl": combine.pctl_of(p["pos"], prob), "x": extras}
+        except Exception:
+            continue

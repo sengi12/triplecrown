@@ -56,6 +56,8 @@ function ensureCfbLogs(){
 
 // ── Lookup ───────────────────────────────────────────────────────────────────
 function cfbProfile(pid){
+  // A draft prospect's profile comes from the prospect board, in the same shape.
+  if(typeof isProspectPid==='function' && isProspectPid(pid)) return prospectProfile(pid);
   const players = CFB && CFB.players;
   if(!players) return null;
   return players[String(pid)] || null;
@@ -251,7 +253,7 @@ function renderCfbProspect(pid){
   const labels = CFB.labels || {};
   const pct = prof.pct || {};
   const cls = (CFB.reference && CFB.reference.classes) || [];
-  const refTxt = cls.length===2 ? `${cls[0]}–${cls[1]} draft classes` : 'past draft classes';
+  const refTxt = prof.ref_txt || (cls.length===2 ? `${cls[0]}–${cls[1]} draft classes` : 'past draft classes');
   const base = _cfbNoteBase(prof, pid);
   const finalSeason = (prof.seasons && prof.final && prof.seasons[prof.final]) || {};
   // The percentiles rank the REPRESENTATIVE season (seed's `rep`: the most recent one that
@@ -294,13 +296,13 @@ function renderCfbProspect(pid){
   // Veterans carry their draft class (profiles exist for every projected player drafted
   // since 2015, not only rookies), so the panel says whose college career this is.
   const clsTxt = prof.class ? `${prof.class} draft class` : '';
-  const metaBits = [prof.college, prof.conf, prof.final ? `final season ${prof.final}` : '', clsTxt]
+  const metaBits = [prof.college, prof.conf, prof.final ? (prof.board ? `${prof.final} season` : `final season ${prof.final}`) : '', clsTxt]
     .filter(Boolean);
   const metaTxt = metaBits.join(' · ');
   const metaInner = [
     prof.college ? escHtml(prof.college) : '',
     prof.conf ? `<span class="cfb-meta-sep">·</span>${escHtml(prof.conf)}` : '',
-    prof.final ? `<span class="cfb-meta-sep">·</span>final season ${escHtml(prof.final)}` : '',
+    prof.final ? `<span class="cfb-meta-sep">·</span>${prof.board?'':'final season '}${escHtml(prof.final)}${prof.board?' season':''}` : '',
     clsTxt ? `<span class="cfb-meta-sep">·</span>${escHtml(clsTxt)}` : '',
   ].join('');
   const metaTagged = (typeof noteWrapHtml==='function' && metaTxt)
@@ -321,13 +323,13 @@ function renderCfbProspect(pid){
       const pp = Math.round(pro.prob*100);
       const ptl = pro.pctl!=null ? pro.pctl : pp;
       const cls2 = _cfbPctClass(ptl);
-      const pickTxt = pro.pick!=null ? `pick ${pro.pick}` : 'undrafted';
+      const pickTxt = pro.projected ? `projected from ${prof.scout_src||'the scouting board'} rank ${pro.pick}` : (pro.pick!=null ? `pick ${pro.pick}` : 'undrafted');
       // Veterans keep the row for glance-comparison, framed honestly as their PRE-NFL read.
       const curCls = Number(CFB['class'])||null;
       const vet = prof.class && curCls && Number(prof.class) < curCls;
       // One word everywhere — the ⓘ owns the explanation, the bar owns the row.
       const relLabel = `PROSPECT${vet?` <span class="cfb-rel-vet">pre-NFL · '${String(prof.class).slice(2)}</span>`:''}`;
-      const relInner = `<div class="cfb-rel-row" title="Calibrated probability of a top-12 (QB/TE) / top-24 (RB/WR) PPR season within 3 years — from draft capital, age and athletic testing">
+      const relInner = `<div class="cfb-rel-row" title="${pro.projected?`PROJECTED — assumes he is drafted where ${escAttr(prof.scout_src||'the scouting board')} ranks him (#${pro.pick}); age and testing are unknown until the spring. `:''}Calibrated probability of a top-12 (QB/TE) / top-24 (RB/WR) PPR season within 3 years — from draft capital, age and athletic testing">
         <div class="cfb-rel-label">${relLabel} ${(typeof tcInfoBtn==='function')?tcInfoBtn('prospect','How this number is built'):''}</div>
         <div class="cfb-bar-track cfb-rel-track"><div class="cfb-bar-fill ${cls2}" style="width:${Math.max(3,ptl)}%"></div></div>
         <div class="cfb-rel-val ${cls2}" title="${pp}% calibrated hit probability">${(typeof noteWrapHtml==='function')?noteWrapHtml(`${_cfbOrdinal(ptl)}`, Object.assign({}, base, {
@@ -343,6 +345,7 @@ function renderCfbProspect(pid){
         Object.assign({}, base, { statKey:`combine_${k}`, context:`NFL combine · percentile vs 2000+ ${prof.pos}s` })))
       .join('');
     if(rows) combineRows = `<div class="cfb-sec-label">COMBINE${pro.pick!=null?` · <span class="cfb-sec-pick">Pick ${pro.pick}</span>`:''}</div><div class="cfb-bars">${rows}</div>`;
+    else if(pro.projected) combineRows = `<div class="cfb-sec-label cfb-sec-empty">Prospect grade assumes a pick near his ${escHtml(prof.scout_src||'scouting')} rank (#${pro.pick}) · age and combine testing arrive in the spring</div>`;
     else if(pro.prob!=null) combineRows = `<div class="cfb-sec-label cfb-sec-empty">No combine testing on record</div>`;
   }
 

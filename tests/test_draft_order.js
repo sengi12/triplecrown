@@ -8,6 +8,7 @@ const app=new Function(code+`return {
   order:nflDraftOrder, needs:nflDraftNeeds, render:renderNflDraftOrder, traded:NFL_DRAFT_TRADED_R1, tabs:SOS_CHART_TABS,
   advTab, tabNow:advTabNow, catTabs:renderCategoryTabs,
   board:renderProspectBoard, boardPos:(k)=>{ _pbPos=k; _pbAll=false; }, boardAll:(b)=>{ _pbAll=b; }, boardView:(v)=>{ _pbView=v; }, fits:prospectsForNeed, setBoard:(b)=>{ PROSPECTS=b; _prospectsTried=true; },
+  pro:{pid:prospectPid, idOf:prospectIdOf, is:isProspectPid, ensure:prospectEnsure, profile:prospectProfile, panel:renderProspectPanel, units:renderProspectUnits, hero:prospectHeroLine, cfbProfile, college:renderCfbProspect, espnId:resolveEspnAthleteId, shell:renderPlayerCardShell, players:()=>sleeperPlayers, setCfb:(c)=>{ CFB=c; }},
   load:(season, csv)=>{ _weeklyOppBySeason[String(season)]=_parseWeeklySchedule(csv, String(season)); _nflpoMemo={}; _nfldoMemo={}; },
   set:(o)=>{ if(o.nv) NFLVERSE=o.nv; if(o.contracts) CONTRACTS=o.contracts; if(o.players) sleeperPlayers=o.players; if(o.year){ TC_SEASON.year=o.year; } _nfldnMemo={}; },
   divs:SIDEBAR_DIVISIONS, sos:()=>{ SOS={BUF:{rank:1}}; },
@@ -153,6 +154,54 @@ chk(/Tackle One/.test(bh) && /Guard One/.test(bh) && !/Edge One/.test(bh), 'OL g
 app.boardView('prod'); app.boardPos('ALL'); bh=app.board('2027');
 chk(/Production score<\/button>/.test(bh) && /ESPN #3/.test(bh) && /production<\/b> board/.test(bh), 'the production tab is one tap away and shows the scouting rank where there is one');
 chk(app.fits('EDGE',3).map(p=>p.name).join()==='Edge One,Edge Two' && app.fits('OL',1)[0].name==='Tackle One' && app.fits('QB',3).length===0, 'a need can name the best of the board at its position');
+
+console.log('=== prospect player cards ===');
+(async()=>{})();
+{
+  const P=app.pro;
+  app.set({players:{'4034':{player_id:'4034',name:'Somebody Else',pos:'WR',team:'BUF'}}});
+  sc[0].def_unit={schema:'cfb_def_unit_v1', seasons:[{season:2026, team:'Alpha', conf:'SEC', pool:'FBS', plays:600, epa:-0.16, succ:34.5, ly:2.55, stuff:23.3, sack:7.9, pass_epa:-0.2, comp:55.1, expl:6.2, pct:{epa:96, succ:98, ly:92, stuff:93, sack:88, pass_epa:95, comp:90, expl:91}}]};
+  sc[1].ol_unit={schema:'cfb_ol_unit_v1', seasons:[{season:2026, team:'Beta', conf:'Big 12', pool:'FBS', rushes:300, dropbacks:280, ly:3.5, stuff:16.2, tfl:10.1, power:71, sack:7.4, opp_elo:1600, pct:{ly:96, stuff:62, tfl:31, power:49, sack:33}}]};
+  sc[0].year=3; sc[0].ht=75; sc[0].wt=250;
+  bd.players[1].seasons={'2025':{games:12, tgt:90, rec:60, rec_yds:900, team:'Alpha'}, '2026':{games:13, tgt:120, rec:80, rec_yds:1300, team:'Alpha'}};
+  bd.players[1].prospect={pick:3, projected:true, age:null, stats:{}, pct:{}, prob:.41, pctl:97, x:{}};
+  app.setBoard(bd); app.boardView(null); app.boardPos('ALL');
+  bh=app.board('2027');
+  chk((bh.match(/class="pb-row" onclick="openProspectCard\('/g)||[]).length===6 && /headshots\/college-football\/players\/full\/s0\.png/.test(bh), 'every scouting row opens a card and carries the college headshot');
+  app.boardView('prod'); chk(/class="pb-row"[^>]*onclick="openProspectCard\('2'\)"/.test(app.board('2027')), 'production rows open one too'); app.boardView(null);
+  chk(P.pid('123')==='cfb123' && P.idOf('cfb123')==='123' && P.is('cfb123') && !P.is('123') && !P.is('BUF') && !P.is(null), 'a prospect id is prefixed so it cannot collide with a Sleeper id');
+  const pid=P.ensure('s0');
+  chk(pid==='' , 'an id that is not an ESPN number is not turned into a card');
+  sc[0].id='900'; sc[1].id='901'; app.setBoard(Object.assign({}, bd));
+  const e=P.ensure('900'), me=P.players()['cfb900'];
+  chk(e==='cfb900' && me && me.name==='Edge One' && me.pos==='EDGE' && me.prospect===true && me.cfb_id==='900' && me.team==='' && me.height===75 && me.weight===250 && me.class_year==='Jr' && me.draft_class===2027, 'he is added to the player map with his size, school and class');
+  chk(P.players()['4034'].name==='Somebody Else' && P.ensure('31337')==='', 'real players are untouched, and somebody on neither board gets no card');
+  chk(P.ensure('cfb2')==='cfb2' && P.players()['cfb2'].pos==='WR', 'a production-board player resolves by pid as well');
+  const prof=P.cfbProfile('cfb2');
+  chk(prof && prof.pos==='WR' && prof.board===true && prof.final==='2026' && prof.rep==='2026' && prof.class===2027 && Object.keys(prof.seasons).join()==='2025,2026' && prof.prospect.projected===true && prof.scout_src==='ESPN', 'the card reads his profile in the seed\'s college shape');
+  chk(P.cfbProfile('4034')===null || P.cfbProfile('4034')===undefined || !P.cfbProfile('4034'), 'a real player still reads the seed');
+  const panel=P.panel('cfb2');
+  chk(/ESPN RANK/.test(panel) && /#3/.test(panel) && /TC SCORE/.test(panel) && /on production/.test(panel), 'the strip shows where each board has him');
+  chk(/skill positions only/.test(P.panel('cfb900')) && !/GRADE/.test(P.panel('cfb900')), 'a defender has a rank and no production score; no grade until the source publishes one');
+  sc[0].grade=93.5; chk(/ESPN GRADE/.test(P.panel('cfb900')) && /93\.5/.test(P.panel('cfb900')), 'the scouting grade shows once it is published');
+  bh=app.board('2027'); chk(/>GRADE<\/th>/.test(bh) && /<b>93\.5<\/b>/.test(bh), 'and the board grows a grade column'); delete sc[0].grade;
+  const du=P.units('cfb900');
+  chk(/College defense context/.test(du) && /defense's<\/b> numbers/.test(du) && /-0\.160/.test(du) && /96th percentile of FBS defenses/.test(du) && /not a grade of him/.test(du), 'a defender gets his defense\'s numbers, labelled as the unit\'s');
+  P.ensure('901'); const ou=P.units('cfb901');
+  chk(/College line context/.test(ou) && /unit's<\/b> numbers/.test(ou) && !/defense context/.test(ou), 'a lineman gets his line\'s, the same panel rookie linemen have');
+  chk(P.units('cfb2')==='', 'a skill player has neither');
+  chk(/PROSPECT/.test(P.hero('cfb900')) && /2027 draft/.test(P.hero('cfb900')) && /#1/.test(P.hero('cfb900')), 'the hero says which draft and where he is ranked');
+  P.setCfb({headline:{WR:['dominator','epa_play']}, labels:{dominator:'Dominator', epa_play:'EPA/play'}, reference:{classes:[2018,2025]}, players:{}, class:2026});
+  const cp=P.college('cfb2');
+  chk(/College production/.test(cp) && /players who reached the NFL/.test(cp) && /2026 season/.test(cp) && !/final season/.test(cp), 'the College panel renders for him, against the right pool');
+  chk(/data-note-player-name="Player WR 2"/.test(cp) && /data-note-player-id="cfb2"/.test(cp), 'a note on his card is filed under his name');
+  chk(/PROJECTED — assumes he is drafted where ESPN ranks him \(#3\)/.test(cp) && /age and combine testing arrive in the spring/.test(cp) && !/undrafted/.test(cp), 'the prospect grade is marked as projected from the rank');
+  P.espnId('cfb900', 'Edge One', 'college-football').then(a=>P.espnId('cfb900','Edge One','nfl').then(n=>{
+    chk(a==='900' && n===null, 'his college game logs come straight off the id; no by-name NFL lookup');
+    finish();
+  }));
+}
+function finish(){
 delete bd.scout; app.setBoard(bd); app.boardView(null);
 chk(/production<\/b> board/.test(app.board('2027')) && !/pb-views/.test(app.board('2027')), 'no scouting board published: the production board stands alone');
 app.set({year:2026});
@@ -166,3 +215,4 @@ chk(app.tabNow()==='draft', 'advTab(draft) lands on it');
 chk(/advTab\('draft'\)/.test(app.catTabs()), 'and the tab row offers it');
 console.log(`\nRESULT: ${pass}/${total} passed`);
 process.exit(pass===total?0:1);
+}

@@ -75,6 +75,9 @@ async function searchEspnAthleteId(nm, wantLeagueId){
 // college name search when there's no NFL record to follow.
 async function resolveEspnAthleteId(pid, name, league){
   const lg = league || 'nfl';
+  // A draft prospect's id IS his ESPN college id, and he has no NFL record to look up.
+  const proId = (typeof prospectIdOf==='function') ? prospectIdOf(pid) : null;
+  if(proId) return lg==='college-football' ? proId : null;
   const ck = `${pid}:${lg}`;
   if(espnAthleteIdCache[ck]!=null) return espnAthleteIdCache[ck] || null;
   const p = sleeperPlayers && sleeperPlayers[pid];
@@ -273,8 +276,12 @@ async function loadEspnCardData(pid, posc, body, opts){
   const _tcRec = (league==='college-football' && typeof tcModelRec==='function') ? tcModelRec(pid) : null;
   const tcRow = (_tcRec && _tcRec.tc && _tcRec.tc.in && _tcRec.tc.in.rk && typeof renderTcModel==='function')
     ? renderTcModel(pid) : '';
-  const prospect = tcRow + ((league==='college-football' && typeof renderCfbProspect==='function')
-    ? renderCfbProspect(pid) : '');
+  const isPro = typeof isProspectPid==='function' && isProspectPid(pid);
+  const prospect = tcRow + (isPro ? renderProspectPanel(pid) : '') + ((league==='college-football' && typeof renderCfbProspect==='function')
+    ? renderCfbProspect(pid) : '') + (isPro ? renderProspectUnits(pid) : '');
+  // A lineman has no box score: ESPN's game log for him is empty, so his card is the unit
+  // context alone rather than that plus a "no game data" footnote.
+  if(isPro && pcardState && pcardState.isOl && prospect){ body.innerHTML = prospect; return; }
   body.innerHTML = prospect
     ? prospect + `<div class="pcard-loading">Loading college game logs…</div>`
     : `<div class="pcard-loading">Loading ${league==='nfl'?'':'college '}game logs…</div>`;
