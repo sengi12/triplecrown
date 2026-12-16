@@ -160,3 +160,88 @@ def build(season, ref, verbose=True):
     for i, r in enumerate(out["players"]):
         r["rank"] = i + 1
     return out
+
+
+# ── The scouting board ───────────────────────────────────────────────────────
+# ESPN publishes its ranked board for the coming draft on the same public API the app already
+# reads for game data: overall rank, position rank, measurements — every position, linemen and
+# defenders included, which the production board cannot do. Its athlete id is the same number
+# as the college data's, so the two boards join exactly. Only the facts are taken (rank, name,
+# position, school, size); ESPN's written scouting reports are theirs and are not copied.
+ESPN_DRAFT = "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/{year}/draft/athletes"
+
+
+def _get_json(url, timeout=25):
+    import json
+    import urllib.request
+    req = urllib.request.Request(url.replace("http://", "https://"), headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def scouting_board(draft_year, verbose=True):
+    """[{id, rank, pos_rank, name, pos, college, ht, wt}] in rank order, or [] when ESPN has
+    not published one (or cannot be reached — the production board stands on its own)."""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        refs, page = [], 1
+        while page <= 12:
+            d = _get_json(f"{ESPN_DRAFT.format(year=draft_year)}?limit=100&page={page}")
+            refs += [i["$ref"] for i in d.get("items", []) if i.get("$ref")]
+            if page >= (d.get("pageCount") or 1):
+                break
+            page += 1
+        with ThreadPoolExecutor(6) as ex:
+            athletes = list(ex.map(_get_json, refs))
+        colleges = {}
+        for a in athletes:
+            ref = (a.get("college") or {}).get("$ref")
+            if ref and ref not in colleges:
+                colleges[ref] = None
+        with ThreadPoolExecutor(6) as ex:
+            for ref, c in zip(list(colleges), ex.map(lambda u: _try(_get_json, u), list(colleges))):
+                colleges[ref] = (c or {}).get("name") or (c or {}).get("shortName")
+    except Exception as e:
+        if verbose:
+            print(f"  scouting board unavailable ({type(e).__name__}: {e})")
+        return []
+    out = []
+    for a in athletes:
+        at = {x.get("name"): x.get("value") for x in a.get("attributes") or []}
+        if not at.get("overall") or not a.get("displayName"):
+            continue
+        cid = ((a.get("athlete") or {}).get("$ref") or "").split("/athletes/")[-1].split("?")[0]
+        out.append({"id": cid or str(a.get("id")), "rank": int(at["overall"]),
+                    "pos_rank": int(at["rank"]) if at.get("rank") else None,
+                    "name": a["displayName"], "pos": (a.get("position") or {}).get("abbreviation"),
+                    "college": colleges.get((a.get("college") or {}).get("$ref")),
+                    "ht": int(a["height"]) if a.get("height") else None,
+                    "wt": int(a["weight"]) if a.get("weight") else None})
+    out.sort(key=lambda r: r["rank"])
+    if verbose:
+        print(f"  scouting board: {len(out)} ranked prospects from ESPN for {draft_year}")
+    return out
+
+
+def _try(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None
+
+
+def attach_scouting(board, scout):
+    """Join the two boards on the athlete id, both ways."""
+    if not scout:
+        return board
+    by_id = {p["id"]: p for p in board["players"]}
+    for sp in scout:
+        mine = by_id.get(sp["id"])
+        if mine:
+            mine["scout_rank"] = sp["rank"]
+            sp["score"] = mine["score"]
+            sp["prod_rank"] = mine["pos_rank"]
+            if not sp.get("college"):
+                sp["college"] = mine.get("college")
+    board["scout"] = {"source": "ESPN", "players": scout}
+    return board
