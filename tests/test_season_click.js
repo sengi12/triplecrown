@@ -43,4 +43,9 @@ app.setHistory({burrow:{'2025':{team:'CIN',pos:'QB',name:'Joe Burrow',games_play
   else console.log('FAIL: cached season re-entry blocked');
 
   console.log(`RESULT: ${pass}/${total} `+(pass===total?'PASS':'FAIL'));
+  // Leave now. This test parks a request that never answers (the players download), and
+  // without an exit the process lived on for as long as the app kept re-arming timers around
+  // it: twenty seconds on a good day, and it is the likeliest suite to have sat until the
+  // refresh workflow's forty-minute limit.
+  process.exit(pass===total?0:1);
 })();

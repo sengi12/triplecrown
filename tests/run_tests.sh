@@ -343,8 +343,25 @@ while [ "$i" -lt "${#Q_NAME[@]}" ]; do
 done > "$RUN_TMP/jobs"
 echo "  (${#Q_NAME[@]} suites, $TEST_JOBS at a time)"
 # One line per job: index, interpreter, file. No path here may hold a space.
-RUN_TMP="$RUN_TMP" xargs -P "$TEST_JOBS" -L 1 sh -c \
-  '"$2" "$3" > "$RUN_TMP/$1.out" 2>&1; echo $? > "$RUN_TMP/$1.rc"' _ < "$RUN_TMP/jobs"
+# Every suite runs under a time limit. One that never exits (it happened once in CI: the same
+# commit had passed an hour earlier) used to sit there until the workflow's 40-minute step
+# timeout killed the whole run without naming it. Now it is stopped, given ONE more go (a hang
+# that does not repeat is a flake, not a red build), and if it hangs again it fails by name.
+TEST_TIMEOUT="${TEST_TIMEOUT:-300}"
+TIMEOUT_BIN=$(command -v timeout || command -v gtimeout || true)
+RUN_TMP="$RUN_TMP" TEST_TIMEOUT="$TEST_TIMEOUT" TIMEOUT_BIN="$TIMEOUT_BIN" xargs -P "$TEST_JOBS" -L 1 sh -c '
+  run() { if [ -n "$TIMEOUT_BIN" ]; then "$TIMEOUT_BIN" -k 10 "$TEST_TIMEOUT" "$2" "$3"; else "$2" "$3"; fi > "$RUN_TMP/$1.out" 2>&1; }
+  run "$@"; rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "$3: no exit after ${TEST_TIMEOUT}s, trying once more" > "$RUN_TMP/$1.retry"
+    run "$@"; rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+      echo "FAIL: timed out — the suite did not exit within ${TEST_TIMEOUT}s, twice" >> "$RUN_TMP/$1.out"
+    fi
+  fi
+  echo "$rc" > "$RUN_TMP/$1.rc"' _ < "$RUN_TMP/jobs"
+# Say which suites needed the second go, so a recurring one gets noticed before it turns red.
+for r in "$RUN_TMP"/*.retry; do [ -f "$r" ] && echo "  ⚠ $(cat "$r")"; done
 
 PY_HEADER=0
 i=0
