@@ -2694,6 +2694,8 @@ function decodeFantasy(c){
           }
           const dec={columns:cols, players:basePlayers};
           if(refs.length) dec.refinements=refTables;
+          if(blk.routes_estimated) dec.routes_estimated=true;
+          if(blk.routes_calibrated) dec.routes_calibrated=blk.routes_calibrated;
           p2[pos]=dec;
         }
         n2.players=p2;
@@ -10447,6 +10449,10 @@ function advSumerData(){
       const t=pl[pos];
       if(!(t&&t.columns)) return;
       const entry={columns:t.columns, players:t.players, pct_cols:_nflversePct(t.columns)};
+      // in-season routes are an estimate (no charted routes until the season is over): keep the
+      // seed's flag, or the ≈ marker never shows on the rankings page
+      if(t.routes_estimated) entry.routes_estimated=true;
+      if(t.routes_calibrated) entry.routes_calibrated=t.routes_calibrated;
       if(t.refinements){
         entry.refinements={};
         for(const r in t.refinements){
@@ -10510,7 +10516,8 @@ function sumerTableFor(pos){
   if(sumerRefinement && base.refinements && base.refinements[sumerRefinement]){
     const r=base.refinements[sumerRefinement];
     return {columns:r.columns||base.columns, pct_cols:r.pct_cols||base.pct_cols,
-            players:r.players, refinements:base.refinements};
+            players:r.players, refinements:base.refinements,
+            routes_estimated:base.routes_estimated, routes_calibrated:base.routes_calibrated};
   }
   return base;
 }

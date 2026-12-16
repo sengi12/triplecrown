@@ -211,6 +211,9 @@ def _decode_fantasy(c):
                 dec = {"columns": cols, "players": base_players}
                 if refs:
                     dec["refinements"] = ref_tables
+                for flag in ("routes_estimated", "routes_calibrated"):
+                    if blk.get(flag):
+                        dec[flag] = blk[flag]
                 p2[pos] = dec
             n2["players"] = p2
         if v2 and isinstance(node.get("rb_fan"), dict) and "players" in node["rb_fan"]:
