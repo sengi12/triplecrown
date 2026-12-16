@@ -1401,6 +1401,13 @@ tr.rank-starred:hover{background:rgba(210,153,34,.12);}
 .sr-league-seasons{margin:6px 0 0;flex-wrap:wrap;}
 .sr-td-spark{display:block;margin:2px auto 0;line-height:0;}
 .sr-td-spark .sr-spark{width:48px;height:13px;}
+
+/* the ≈ on an estimated stat is a button: tap it for how the number was worked out */
+.sr-est[data-est]{cursor:pointer;padding:3px 5px;margin:-3px -3px -3px 1px;border-radius:6px;}
+.sr-est-title[data-est]{margin:0 0 0 8px;padding:1px 5px;}
+.sr-est[data-est]:hover{background:rgba(255,255,255,.08);}
+.tc-est-foot{margin-top:8px;font-size:11px;color:var(--muted);}
+@media (pointer:coarse){ .sr-est[data-est]:not(.sr-est-title){padding:7px 8px;margin:-7px -6px -7px -1px;font-size:12px;} }
 /* ── Leaders: the right-hand sidebar (desktop) — this week's top fantasy finishes ── */
 .sidebar.leaders{border-right:none;border-left:1px solid var(--border);padding:8px 0;}
 .sidebar.leaders[hidden]{display:none;}
@@ -11056,6 +11063,17 @@ function tcInfoPop(ev, key){
   const body=(typeof info.body==='function')?info.body():info.body;
   tcPopShow(ev, key, info.title||'', body||'', `tcInfoPop(event,'${key}')`);
 }
+// An estimated stat's marker: a ≈ that says so and, tapped, says how it was estimated. Hover
+// titles do nothing on a phone, so every "estimated" note in the app goes through this.
+function tcEstMark(note, cls){
+  const n=String(note||'Estimated.');
+  return `<span class="sr-est${cls?' '+cls:''}" role="button" tabindex="0" data-est="${escAttr(n)}" title="${escAttr(n)}" aria-label="Estimated: how" onclick="tcEstPop(event)">≈</span>`;
+}
+function tcEstPop(ev){
+  const el=ev && (ev.currentTarget || ev.target);
+  const note=(el && el.dataset && el.dataset.est) || 'Estimated.';
+  tcPopShow(ev, 'est:'+note.length+':'+note.slice(0,24), 'Estimated stat', `${escHtml(note)}<div class="tc-est-foot">≈ marks a number worked out from other data rather than charted directly.</div>`);
+}
 // Any popover in the info popover's clothes: a title, a body, placed by the tap, closed by a
 // tap anywhere else or the same control again. `key` tells a repeat tap apart from a new one.
 function tcPopShow(ev, key, title, bodyHtml, closeCall){
@@ -17373,7 +17391,18 @@ function sumerColumnsForFilter(){
 // charted participation file publishes after the post-season — the header says so.
 const _SUMER_ROUTE_COLS=['Routes Run','Targets/Route Run','YPRR'];
 function _sumerEstCols(tables){
-  return (tables||[]).some(t=>t && t.routes_estimated) ? new Set(_SUMER_ROUTE_COLS) : null;
+  if(!(tables||[]).some(t=>t && t.routes_estimated)) return null;
+  const est=new Set(_SUMER_ROUTE_COLS);
+  const cal=(tables||[]).map(t=>t && t.routes_calibrated).find(Boolean);
+  est.note = sumerRoutesNote(cal);
+  return est;
+}
+// How the in-season routes number is made, in the words the ≈ popover shows.
+function sumerRoutesNote(cal){
+  return 'Routes run is not published during the season: the play-by-play that lists who was on the field for each dropback comes out after the playoffs. Until then it is estimated from each player\'s offensive snaps and how often his team dropped back that week'
+    + (cal ? `, then corrected for role using the ${cal} season, where the true number is known: a tight end who is rarely thrown to is mostly in to block, a third-down back is mostly out in a route. Tested on a full season it lands within about 5% for wide receivers and 8% for tight ends and backs. `
+           : '. It runs high for blocking tight ends. ')
+    + 'Targets per route and yards per route are built on it, so they carry the same uncertainty. The estimate is replaced by the charted numbers once they publish.';
 }
 // Look up one player's value for a Sumer column label (indexes into their position's table),
 // so ALL/FLEX views can read a common column from each player's own position row.
@@ -29882,7 +29911,7 @@ function renderTeamAdvanced(team){
     // An estimated table (or columns): a ≈ beside the title / the value, the method on hover.
     const est=baseTbl.estimated||null;
     const estCols=est && Array.isArray(est.cols) ? new Set(est.cols) : null;
-    const estMark=(col)=> (est && (!estCols || estCols.has(col))) ? `<span class="sr-est" title="${escAttr(est.note||'Estimated')}">≈</span>` : '';
+    const estMark=(col)=> (est && (!estCols || estCols.has(col))) ? tcEstMark(est.note||'Estimated') : '';
     if(!row) return `<div class="sr-card"><div class="sr-card-title">${tbl.title||key}</div>
       <div class="sr-empty">No data for ${teamDisplayName(useTeam)}</div></div>`;
     const displayCols = (key==='offensive_line_pass')
@@ -29914,7 +29943,7 @@ function renderTeamAdvanced(team){
     const projBadge = (key==='offensive_line_pass' || key==='offensive_line_run')
       ? (liveOlSeason ? _advCurrentOlBadge(useTeam, key==='offensive_line_pass'?'pass':'run') : _advProjOlBadge(useTeam, key==='offensive_line_pass'?'pass':'run'))
       : '';
-    const estBadge=(est && !estCols) ? `<span class="sr-est sr-est-title" title="${escAttr(est.note||'Estimated')}">≈ est.</span>` : '';
+    const estBadge=(est && !estCols) ? `<span class="sr-est sr-est-title" role="button" tabindex="0" data-est="${escAttr(est.note||'Estimated')}" title="${escAttr(est.note||'Estimated')}" onclick="tcEstPop(event)">≈ est.</span>` : '';
     const lagBtn = _advPfrLagInfoBtn(key, advTeamSeason(), useTeam);
     return `<div class="sr-card">
       <div class="sr-card-title">${tbl.title||key}${estBadge}${projBadge}${lagBtn}</div>
@@ -30237,7 +30266,7 @@ function renderSharpLeague(){
   }
   const baseTbl=SRC[sharpTable];
   // a table that only the post-season charting can fill: the tabs stay, the note says when
-  const tabsHtml=(cur)=>keys.map(k=>`<button class="sr-tab ${k===cur?'active':''}" onclick="setSharpTable('${k}')">${SRC[k].title||k}${SRC[k].estimated?'<span class="sr-est" title="'+escAttr((SRC[k].estimated.note)||'Estimated')+'">≈</span>':''}</button>`).join('');
+  const tabsHtml=(cur)=>keys.map(k=>`<button class="sr-tab ${k===cur?'active':''}" onclick="setSharpTable('${k}')">${SRC[k].title||k}${SRC[k].estimated?tcEstMark(SRC[k].estimated.note||'Estimated'):''}</button>`).join('');
   if(baseTbl.pending){
     host.innerHTML = headerBar + leagueWeekRange + renderCategoryTabs() + `<div class="sr-league-tabs">${tabsHtml(sharpTable)}</div><div class="sr-desc">${escHtml(baseTbl.pending)}</div>`;
     return;
@@ -32163,7 +32192,7 @@ function renderRankings(){
         ${advActive
           ? sumerView.cols.map((label,ci)=>{const key='sumer:'+label;const on=rankSortKey===key;
               const est=!!(sumerView.est && sumerView.est.has(label));
-              return `<th onclick="rankSort('sumer:${label.replace(/'/g,"\\'")}')" class="grp-adv${ci===0?' grp-start':''}" data-rc-adv="${escAttr(label)}" style="${on?'color:var(--accent)':''}" title="${est?escAttr(label+' ≈ estimated from snap counts × dropback rate until charted routes publish after the season'):label}"><div class="th-stack">${sumerHead(label)}${est?'<span class="th-est">≈</span>':''}${on?(rankSortDir<0?' ↓':' ↑'):''}</div></th>`;}).join('')
+              return `<th onclick="rankSort('sumer:${label.replace(/'/g,"\\'")}')" class="grp-adv${ci===0?' grp-start':''}" data-rc-adv="${escAttr(label)}" style="${on?'color:var(--accent)':''}" title="${escAttr(label)}"><div class="th-stack">${sumerHead(label)}${est?tcEstMark(sumerView.est.note, 'th-est'):''}${on?(rankSortDir<0?' ↓':' ↑'):''}</div></th>`;}).join('')
           : [
         statGroupsVisible.includes('rush')?`${th('rushing_attempts','RUSH','ATT','grp-rush',true)}${th('rushing_yards','RUSH','YDS','grp-rush-mid')}${th('ypc','YPC','','grp-rush-mid')}${th('rushing_tds','RUSH','TDS','grp-rush-end')}`:'',
         statGroupsVisible.includes('rec')?`${th('receiving_targets','TGTS','','grp-rec',true)}${th('receptions','REC','','grp-rec-mid')}${th('receiving_yards','REC','YDS','grp-rec-mid')}${th('receiving_tds','REC','TDS','grp-rec-end')}`:'',

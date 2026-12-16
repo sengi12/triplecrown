@@ -232,7 +232,7 @@ function renderSharpLeague(){
   }
   const baseTbl=SRC[sharpTable];
   // a table that only the post-season charting can fill: the tabs stay, the note says when
-  const tabsHtml=(cur)=>keys.map(k=>`<button class="sr-tab ${k===cur?'active':''}" onclick="setSharpTable('${k}')">${SRC[k].title||k}${SRC[k].estimated?'<span class="sr-est" title="'+escAttr((SRC[k].estimated.note)||'Estimated')+'">≈</span>':''}</button>`).join('');
+  const tabsHtml=(cur)=>keys.map(k=>`<button class="sr-tab ${k===cur?'active':''}" onclick="setSharpTable('${k}')">${SRC[k].title||k}${SRC[k].estimated?tcEstMark(SRC[k].estimated.note||'Estimated'):''}</button>`).join('');
   if(baseTbl.pending){
     host.innerHTML = headerBar + leagueWeekRange + renderCategoryTabs() + `<div class="sr-league-tabs">${tabsHtml(sharpTable)}</div><div class="sr-desc">${escHtml(baseTbl.pending)}</div>`;
     return;

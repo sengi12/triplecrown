@@ -149,6 +149,17 @@ function tcInfoPop(ev, key){
   const body=(typeof info.body==='function')?info.body():info.body;
   tcPopShow(ev, key, info.title||'', body||'', `tcInfoPop(event,'${key}')`);
 }
+// An estimated stat's marker: a ≈ that says so and, tapped, says how it was estimated. Hover
+// titles do nothing on a phone, so every "estimated" note in the app goes through this.
+function tcEstMark(note, cls){
+  const n=String(note||'Estimated.');
+  return `<span class="sr-est${cls?' '+cls:''}" role="button" tabindex="0" data-est="${escAttr(n)}" title="${escAttr(n)}" aria-label="Estimated: how" onclick="tcEstPop(event)">≈</span>`;
+}
+function tcEstPop(ev){
+  const el=ev && (ev.currentTarget || ev.target);
+  const note=(el && el.dataset && el.dataset.est) || 'Estimated.';
+  tcPopShow(ev, 'est:'+note.length+':'+note.slice(0,24), 'Estimated stat', `${escHtml(note)}<div class="tc-est-foot">≈ marks a number worked out from other data rather than charted directly.</div>`);
+}
 // Any popover in the info popover's clothes: a title, a body, placed by the tap, closed by a
 // tap anywhere else or the same control again. `key` tells a repeat tap apart from a new one.
 function tcPopShow(ev, key, title, bodyHtml, closeCall){

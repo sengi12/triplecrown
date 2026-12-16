@@ -219,7 +219,18 @@ function sumerColumnsForFilter(){
 // charted participation file publishes after the post-season — the header says so.
 const _SUMER_ROUTE_COLS=['Routes Run','Targets/Route Run','YPRR'];
 function _sumerEstCols(tables){
-  return (tables||[]).some(t=>t && t.routes_estimated) ? new Set(_SUMER_ROUTE_COLS) : null;
+  if(!(tables||[]).some(t=>t && t.routes_estimated)) return null;
+  const est=new Set(_SUMER_ROUTE_COLS);
+  const cal=(tables||[]).map(t=>t && t.routes_calibrated).find(Boolean);
+  est.note = sumerRoutesNote(cal);
+  return est;
+}
+// How the in-season routes number is made, in the words the ≈ popover shows.
+function sumerRoutesNote(cal){
+  return 'Routes run is not published during the season: the play-by-play that lists who was on the field for each dropback comes out after the playoffs. Until then it is estimated from each player\'s offensive snaps and how often his team dropped back that week'
+    + (cal ? `, then corrected for role using the ${cal} season, where the true number is known: a tight end who is rarely thrown to is mostly in to block, a third-down back is mostly out in a route. Tested on a full season it lands within about 5% for wide receivers and 8% for tight ends and backs. `
+           : '. It runs high for blocking tight ends. ')
+    + 'Targets per route and yards per route are built on it, so they carry the same uncertainty. The estimate is replaced by the charted numbers once they publish.';
 }
 // Look up one player's value for a Sumer column label (indexes into their position's table),
 // so ALL/FLEX views can read a common column from each player's own position row.

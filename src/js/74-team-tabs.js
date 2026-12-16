@@ -1183,7 +1183,7 @@ function renderTeamAdvanced(team){
     // An estimated table (or columns): a ≈ beside the title / the value, the method on hover.
     const est=baseTbl.estimated||null;
     const estCols=est && Array.isArray(est.cols) ? new Set(est.cols) : null;
-    const estMark=(col)=> (est && (!estCols || estCols.has(col))) ? `<span class="sr-est" title="${escAttr(est.note||'Estimated')}">≈</span>` : '';
+    const estMark=(col)=> (est && (!estCols || estCols.has(col))) ? tcEstMark(est.note||'Estimated') : '';
     if(!row) return `<div class="sr-card"><div class="sr-card-title">${tbl.title||key}</div>
       <div class="sr-empty">No data for ${teamDisplayName(useTeam)}</div></div>`;
     const displayCols = (key==='offensive_line_pass')
@@ -1215,7 +1215,7 @@ function renderTeamAdvanced(team){
     const projBadge = (key==='offensive_line_pass' || key==='offensive_line_run')
       ? (liveOlSeason ? _advCurrentOlBadge(useTeam, key==='offensive_line_pass'?'pass':'run') : _advProjOlBadge(useTeam, key==='offensive_line_pass'?'pass':'run'))
       : '';
-    const estBadge=(est && !estCols) ? `<span class="sr-est sr-est-title" title="${escAttr(est.note||'Estimated')}">≈ est.</span>` : '';
+    const estBadge=(est && !estCols) ? `<span class="sr-est sr-est-title" role="button" tabindex="0" data-est="${escAttr(est.note||'Estimated')}" title="${escAttr(est.note||'Estimated')}" onclick="tcEstPop(event)">≈ est.</span>` : '';
     const lagBtn = _advPfrLagInfoBtn(key, advTeamSeason(), useTeam);
     return `<div class="sr-card">
       <div class="sr-card-title">${tbl.title||key}${estBadge}${projBadge}${lagBtn}</div>
