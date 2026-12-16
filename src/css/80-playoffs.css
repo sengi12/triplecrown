@@ -131,3 +131,49 @@
 .bk-more[open] summary::after{content:" ▴";}
 .bk-more[open] summary{margin-bottom:5px;}
 .bk-champ{flex:0.8 1 0;}
+
+/* ── Projected draft order (76d-draft-order.js) ── */
+.do-table{font-size:13px;}
+.do-table th{font-size:10.5px;letter-spacing:.06em;color:var(--accent);padding:9px 10px;text-align:center;white-space:nowrap;}
+.do-table th.do-th-team,.do-table th.do-th-l{text-align:left;}
+.do-table td{padding:7px 10px;border-top:1px solid var(--border);white-space:nowrap;vertical-align:middle;}
+.do-pick{width:38px;text-align:center;font-weight:900;color:var(--text);font-variant-numeric:tabular-nums;}
+.do-team{min-width:190px;}
+.do-team-in{display:inline-flex;align-items:center;gap:9px;cursor:pointer;}
+.do-team-in:hover .do-name{color:var(--accent);}
+.do-logo{width:24px;height:24px;object-fit:contain;flex:0 0 auto;}
+.do-logo-sm{width:18px;height:18px;}
+.do-name{font-weight:700;color:var(--text);}
+.do-traded .do-name{color:var(--muted);font-weight:600;}
+.do-own{display:inline-flex;align-items:center;gap:5px;margin-left:8px;color:var(--accent);font-size:12px;}
+.do-arrow{font-weight:900;}
+.do-tb{margin-left:8px;font-size:9px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);border:1px solid var(--border);border-radius:6px;padding:1px 5px;cursor:help;}
+.do-num{text-align:center;font-variant-numeric:tabular-nums;color:var(--text);}
+.do-shade{background:rgba(255,255,255,.025);}
+.do-streak{color:var(--muted);}
+.do-streak.do-cold{color:var(--danger,#f87171);font-weight:700;}
+.do-streak.do-hot{color:var(--success,#4ade80);font-weight:700;}
+.do-sep td{background:var(--surface2);text-align:center;font-size:10px;font-weight:900;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);padding:6px 10px;}
+.do-sep td span{letter-spacing:0;text-transform:none;font-weight:600;opacity:.8;margin-left:8px;}
+.do-needs{white-space:nowrap;}
+.do-need{display:inline-block;min-width:34px;text-align:center;margin-right:5px;padding:3px 8px;border-radius:8px;font-size:11px;font-weight:800;
+  color:var(--text);background:var(--surface2);border:1px solid var(--border);cursor:pointer;}
+.do-need-1{color:#000;background:var(--accent);border-color:var(--accent);}
+.do-muted{color:var(--muted);}
+.do-name-code{display:none;}
+@media (max-width:760px){
+  .do-table{font-size:12px;}
+  .do-table td,.do-table th{padding:7px 7px;}
+  .do-team{min-width:0;}
+  /* a phone shows the five columns that fit: pick, club, record, SOS, needs */
+  .do-table .do-wide{display:none;}
+  .do-name-full{display:none;}
+  .do-name-code{display:inline;}
+  .do-own{margin-left:5px;gap:3px;}
+  .do-tb{display:none;}
+  .do-need{margin-right:2px;min-width:28px;padding:5px 5px;font-size:10.5px;}
+  .do-table td.do-pick{width:26px;padding-left:4px;padding-right:2px;}
+  .do-sep td span{display:block;margin:2px 0 0;}
+  .do-logo{width:20px;height:20px;}
+  .do-need{padding:5px 8px;}
+}

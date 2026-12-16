@@ -356,14 +356,15 @@ function renderSharpLeague(){
 // The Advanced view's pages, as one flat row: the two families of team-stat tables, then the
 // three league pictures. (Schedule, Power Score and Playoffs used to be a chart toggle inside a
 // "Strength of Schedule" category — three taps down from a page that was itself hard to find.)
+const SOS_CHART_TABS = ['sos','power','playoffs','draft'];
 function advTabNow(){
   if(sharpTable!=='__sos__') return sharpCategory==='defense' ? 'defense' : 'offense';
-  return (_sosChartTab==='power' || _sosChartTab==='playoffs') ? _sosChartTab : 'sos';
+  return SOS_CHART_TABS.includes(_sosChartTab) ? _sosChartTab : 'sos';
 }
 function advTab(k){
   if(k==='offense' || k==='defense'){ setSharpCategory(k); return; }
   sharpTable='__sos__'; sharpSortCol=null; sharpSortDir=1;
-  _sosChartTab = (k==='power' || k==='playoffs') ? k : 'sos';
+  _sosChartTab = SOS_CHART_TABS.includes(k) ? k : 'sos';
   renderSharpLeague();
 }
 function renderCategoryTabs(){
@@ -380,6 +381,7 @@ function renderCategoryTabs(){
     out+=btn('sos','Schedule','Strength of schedule');
     out+=btn('power','Power Score','Power score, week by week');
     if(typeof renderNflPlayoffPicture==='function') out+=btn('playoffs','Playoffs','The playoff picture and bracket');
+    if(typeof renderNflDraftOrder==='function') out+=btn('draft','Draft Order','Next spring\'s first round if the season ended today, with each club\'s needs');
   }
   out+='</div>';
   return out;
@@ -405,7 +407,7 @@ function showAdvancedView(){
 // (easiest at top-left → hardest at bottom-right, split by the league-average line),
 // plus the full sortable table beneath it.
 function renderSOSView(){
-  const entries=Object.keys(SOS).map(code=>({code, ...SOS[code]})).filter(e=>e.rank!=null||SOS[code].opp_win_total!=null);
+  const entries=Object.keys(SOS).map(code=>({code, ...SOS[code]})).filter(e=>e.rank!=null||e.opp_win_total!=null);
   const n=entries.length||32;
 
   // Opponent win-total sum drives OUR ranking. Prefer the value baked into the seed; only when it
@@ -521,12 +523,14 @@ function renderSOSView(){
   const powerChart=(power && traj) ? renderPowerTrendChart(power, traj) : '';
   // ...and the playoff picture (76b-nfl-playoffs.js), which needs only the season's results.
   const poOn=(typeof renderNflPlayoffPicture==='function');
-  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : 'sos';
+  const doOn=(typeof renderNflDraftOrder==='function');
+  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : 'sos';
   const chartTabs = (powerChart || poOn) ? `<div class="sr-league-tabs pw-tabs">
       <button class="sr-tab ${tabNow==='sos'?'active':''}" onclick="sosChartTab('sos')">Strength of Schedule</button>
       ${powerChart?`<button class="sr-tab ${tabNow==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button>`:''}
-      ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}</div>` : '';
-  const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : `<div class="card sos-card">${chart}</div>`;
+      ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}
+      ${doOn?`<button class="sr-tab ${tabNow==='draft'?'active':''}" onclick="sosChartTab('draft')">Draft Order</button>`:''}</div>` : '';
+  const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : `<div class="card sos-card">${chart}</div>`;
   return `${chartCard}
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto;margin-top:12px">
       <table class="sr-league-table sos-table"><thead><tr>
@@ -542,7 +546,7 @@ function renderSOSView(){
 // scales to the card, on a phone it keeps its size inside a scrolling frame so 32 teams
 // over 18 weeks stay legible.
 var _sosPowerFocus = null, _sosChartTab = 'sos';
-function sosChartTab(t){ _sosChartTab = (t==='power' || t==='playoffs') ? t : 'sos'; renderSharpLeague(); }
+function sosChartTab(t){ _sosChartTab = SOS_CHART_TABS.includes(t) ? t : 'sos'; renderSharpLeague(); }
 // Straight to the league's Power Score through the season, this team's line lit — from the
 // badge on a team page, instead of Team → Adv Metrics → League → SOS → Power Score.
 function sosOpenPower(team){
