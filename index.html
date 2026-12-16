@@ -6093,6 +6093,12 @@ button.la-cliff:hover{filter:brightness(1.25);}
 .pb-best b{color:var(--text);}
 .pb-more{margin:10px 2px 0;}
 @media (max-width:760px){ .pb-name{min-width:120px;} .pb-best{white-space:normal;min-width:110px;} }
+.pb-views{margin:0 2px 10px;}
+.pb-scout{color:var(--accent);font-weight:700;}
+.pb-posrk{margin-left:4px;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums;}
+.pb-pos-EDGE,.pb-pos-DT,.pb-pos-DE{color:#c084fc;}.pb-pos-CB,.pb-pos-S{color:#22d3ee;}.pb-pos-LB{color:#fb923c;}
+.pb-fits{margin-top:8px;font-size:12px;color:var(--text);}
+.pb-fits span{color:var(--muted);}
 /* ─────────────────────────────────────────────────────────────────────────────
    Supabase Auth + Projections Manager styles
    ───────────────────────────────────────────────────────────────────────────── */
@@ -31642,8 +31648,11 @@ function nflDraftNeedPop(ev){
   const el=ev && (ev.currentTarget||ev.target); if(!el || typeof tcPopShow!=='function') return;
   const txt=(el.getAttribute && el.getAttribute('data-est'))||'';
   const i=txt.indexOf(': ');
+  const lab=(el.textContent||'').trim();
+  const fits=(typeof prospectsForNeed==='function') ? prospectsForNeed(lab, 3) : [];
+  const fitHtml=fits.length ? `<div class="pb-fits"><b>Top of the board at ${escHtml(lab)}:</b> ${fits.map(p=>`${escHtml(p.name)} <span>(${escHtml(p.college||'')}, #${p.rank})</span>`).join(' · ')}</div>` : '';
   tcPopShow(ev, 'need:'+txt.slice(0,40), i>0 ? txt.slice(0,i) : 'Team need',
-    `${escHtml(i>0 ? txt.slice(i+2) : txt)}<div class="tc-est-foot">TripleCrown's own projection from this season's play and next year's contracts, not a scouting consensus.</div>`);
+    `${escHtml(i>0 ? txt.slice(i+2) : txt)}${fitHtml}<div class="tc-est-foot">TripleCrown's own projection from this season's play and next year's contracts, not a scouting consensus.</div>`);
 }
 
 // ── The prospect board ───────────────────────────────────────────────────────
@@ -31675,12 +31684,27 @@ const PB_STATS = {
 };
 PB_STATS.TE=PB_STATS.WR;
 const PB_YEAR = {1:'Fr', 2:'So', 3:'Jr', 4:'Sr', 5:'Sr+', 6:'Sr+'};
-function prospectBoardPos(p){ _pbPos=['QB','RB','WR','TE'].includes(p) ? p : 'ALL'; _pbAll=false; _pbRepaint(); }
+// Two boards on one card: ESPN's ranking (every position, when published) and our production
+// score (QB/RB/WR/TE). The scouting board leads when it exists; each row shows the other's view.
+var _pbView = null;      // 'scout' | 'prod' — null = scout when there is one
+const PB_SCOUT_POS = ['ALL','QB','RB','WR','TE','OL','DT','EDGE','LB','CB','S'];
+const PB_PROD_POS = ['ALL','QB','RB','WR','TE'];
+const PB_OL = ['OT','OG','C','G','T','OL'];
+function _pbHasScout(){ return !!(PROSPECTS && PROSPECTS.scout && (PROSPECTS.scout.players||[]).length); }
+function _pbViewNow(){ return (_pbView==='prod' || !_pbHasScout()) ? 'prod' : 'scout'; }
+function _pbPosMatch(p, pos){ return pos==='ALL' || p.pos===pos || (pos==='OL' && PB_OL.includes(p.pos)) || (pos==='S' && (p.pos==='FS'||p.pos==='SS')) || (pos==='LB' && (p.pos==='ILB'||p.pos==='OLB')); }
+function prospectBoardView(v){ _pbView=(v==='prod') ? 'prod' : 'scout'; if(!(_pbViewNow()==='scout' ? PB_SCOUT_POS : PB_PROD_POS).includes(_pbPos)) _pbPos='ALL'; _pbAll=false; _pbRepaint(); }
+function prospectBoardPos(p){ _pbPos=(_pbViewNow()==='scout' ? PB_SCOUT_POS : PB_PROD_POS).includes(p) ? p : 'ALL'; _pbAll=false; _pbRepaint(); }
 function prospectBoardMore(){ _pbAll=!_pbAll; _pbRepaint(); }
 function _pbRepaint(){
   const el=(typeof document!=='undefined') ? document.getElementById('pbBoard') : null;
   if(el && PROSPECTS) el.outerHTML=renderProspectBoard(String(PROSPECTS.class));
   else if(typeof renderSharpLeague==='function') renderSharpLeague();
+}
+// The best prospects on the scouting board at a need's position (for the need popover).
+function prospectsForNeed(label, n){
+  if(!_pbHasScout()) return [];
+  return PROSPECTS.scout.players.filter(p=>_pbPosMatch(p, label)).slice(0, n||3);
 }
 function _pbHt(inches){ return inches ? `${Math.floor(inches/12)}'${inches%12}"` : ''; }
 function _pbScoreCls(v){ return v>=80 ? 'sr-good' : v>=65 ? 'sr-okhi' : v>=50 ? 'sr-oklo' : 'sr-bad'; }
@@ -31692,6 +31716,9 @@ function renderProspectBoard(draftYear){
   }
   const B=PROSPECTS;
   if(String(B.class)!==String(draftYear)) return '';          // a board for another draft is not this page's
+  const view=_pbViewNow();
+  const toggle=_pbHasScout() ? `<div class="sr-league-tabs pb-views"><button class="sr-tab ${view==='scout'?'active':''}" onclick="prospectBoardView('scout')">${escHtml(B.scout.source)} ranking</button><button class="sr-tab ${view==='prod'?'active':''}" onclick="prospectBoardView('prod')">Production score</button></div>` : '';
+  if(view==='scout') return _pbScoutHTML(B, toggle);
   const pos=_pbPos;
   const list=B.players.filter(p=>pos==='ALL' || p.pos===pos);
   const cap=_pbAll ? list.length : Math.min(list.length, 25);
@@ -31707,7 +31734,7 @@ function renderProspectBoard(draftYear){
       : `<td class="pb-best">${top ? `${escHtml((typeof CFB!=='undefined' && CFB && CFB.labels && CFB.labels[top])||top)} <b>${Math.round(p.pct[top])}</b>` : ''}</td>`;
     return `<tr title="${escAttr(tip)}">
       <td class="do-pick">${pos==='ALL' ? p.rank : p.pos_rank}</td>
-      <td class="pb-name"><b>${escHtml(p.name)}</b><span class="pb-sub">${escHtml(p.college||'')}${p.level==='FCS'?' · FCS':''}</span></td>
+      <td class="pb-name"><b>${escHtml(p.name)}</b><span class="pb-sub">${escHtml(p.college||'')}${p.level==='FCS'?' · FCS':''}${p.scout_rank?` · <span class="pb-scout">${escHtml((B.scout&&B.scout.source)||'')} #${p.scout_rank}</span>`:''}</span></td>
       <td class="do-num"><span class="pb-pos pb-pos-${p.pos}">${p.pos}</span></td>
       <td class="do-num do-wide">${PB_YEAR[p.year]||'—'}</td><td class="do-num do-wide">${_pbHt(p.ht)}${p.wt?` · ${p.wt}`:''}</td>
       ${stats}<td class="do-num"><span class="sr-badge ${_pbScoreCls(p.score)}">${Math.round(p.score)}</span></td></tr>`;
@@ -31716,11 +31743,33 @@ function renderProspectBoard(draftYear){
   const more=list.length>25 ? `<button class="btn-ghost pb-more" onclick="prospectBoardMore()">${_pbAll?'Show the top 25':`Show all ${list.length}`}</button>` : '';
   return `<div id="pbBoard" class="pb-board">
     <div class="po-head pb-head"><b>${escHtml(String(B.class))} prospect board</b><span>QB · RB · WR · TE on ${escHtml(String(B.season))} college production${B.through_week?` · through week ${B.through_week}`:''}</span></div>
-    <div class="pb-chips">${chips}</div>
+    ${toggle}<div class="pb-chips">${chips}</div>
     <div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
     <table class="sr-league-table do-table pb-table"><thead><tr><th>${pos==='ALL'?'RK':'POS RK'}</th><th class="do-th-team">PLAYER</th><th>POS</th><th class="do-wide">YR</th><th class="do-wide">HT · WT</th>${statTh}<th>SCORE</th></tr></thead>
     <tbody>${rows}</tbody></table></div>${more}
     <div class="la-note la-note-min">A <b>production</b> board, built by TripleCrown from this season's college play-by-play: each player's numbers are percentiles against the final college seasons of players who reached the NFL, weighted toward efficiency, then scaled for the level of competition (power conference, rest of FBS, FCS). It does not know size-speed testing, film or scouting grades, so it will miss players the league loves for traits. Draft-eligible players only (three years out of high school), with a starter's workload. Offensive linemen and defenders are not here: college play-by-play does not credit a snap to them. Rebuilt weekly${B.built?`, last on ${escHtml(B.built)}`:''}. Hover a row for every percentile.</div>
+  </div>`;
+}
+
+function _pbScoutHTML(B, toggle){
+  const pos=_pbPos, src=B.scout.source;
+  const list=B.scout.players.filter(p=>_pbPosMatch(p, pos));
+  const cap=_pbAll ? list.length : Math.min(list.length, 32);
+  const chips=PB_SCOUT_POS.map(k=>`<button class="sr-cat pb-chip ${pos===k?'active':''}" onclick="prospectBoardPos('${k}')">${k}</button>`).join('');
+  const rows=list.slice(0,cap).map(p=>`<tr>
+      <td class="do-pick">${p.rank}</td>
+      <td class="pb-name"><b>${escHtml(p.name)}</b><span class="pb-sub">${escHtml(p.college||'')}</span></td>
+      <td class="do-num"><span class="pb-pos pb-pos-${escAttr(p.pos||'')}">${escHtml(p.pos||'')}</span>${p.pos_rank?`<span class="pb-posrk">${p.pos_rank}</span>`:''}</td>
+      <td class="do-num do-wide">${_pbHt(p.ht)}${p.wt?` · ${p.wt}`:''}</td>
+      <td class="do-num">${p.score!=null ? `<span class="sr-badge ${_pbScoreCls(p.score)}" title="TripleCrown production score — ${ordinal(p.prod_rank)} at ${escAttr(p.pos)} on our board">${Math.round(p.score)}</span>` : '<span class="do-muted">—</span>'}</td></tr>`).join('');
+  const more=list.length>32 ? `<button class="btn-ghost pb-more" onclick="prospectBoardMore()">${_pbAll?'Show the top 32':`Show all ${list.length}`}</button>` : '';
+  return `<div id="pbBoard" class="pb-board">
+    <div class="po-head pb-head"><b>${escHtml(String(B.class))} prospect board</b><span>${escHtml(src)}'s top ${B.scout.players.length}, every position${B.built?` · updated ${escHtml(B.built)}`:''}</span></div>
+    ${toggle}<div class="pb-chips">${chips}</div>
+    <div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
+    <table class="sr-league-table do-table pb-table"><thead><tr><th>RK</th><th class="do-th-team">PLAYER</th><th>POS · RK</th><th class="do-wide">HT · WT</th><th>TC SCORE</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="5" class="do-muted" style="text-align:center;padding:16px">Nobody at this position in the top ${B.scout.players.length} yet.</td></tr>`}</tbody></table></div>${more}
+    <div class="la-note la-note-min">The ranking, position rank and measurements are <b>${escHtml(src)}'s</b> board for the ${escHtml(String(B.class))} draft, re-read weekly. <b>TC score</b> is TripleCrown's own production score for the same player (QB, RB, WR and TE only — see the Production score tab for how it is built); a dash means a position we cannot score from college play-by-play, or a season short of a starter's workload.</div>
   </div>`;
 }
 // TC Rating cache, keyed on the board array's IDENTITY: a rebuilt board is a new

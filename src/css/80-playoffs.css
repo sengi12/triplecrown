@@ -190,3 +190,9 @@
 .pb-best b{color:var(--text);}
 .pb-more{margin:10px 2px 0;}
 @media (max-width:760px){ .pb-name{min-width:120px;} .pb-best{white-space:normal;min-width:110px;} }
+.pb-views{margin:0 2px 10px;}
+.pb-scout{color:var(--accent);font-weight:700;}
+.pb-posrk{margin-left:4px;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums;}
+.pb-pos-EDGE,.pb-pos-DT,.pb-pos-DE{color:#c084fc;}.pb-pos-CB,.pb-pos-S{color:#22d3ee;}.pb-pos-LB{color:#fb923c;}
+.pb-fits{margin-top:8px;font-size:12px;color:var(--text);}
+.pb-fits span{color:var(--muted);}

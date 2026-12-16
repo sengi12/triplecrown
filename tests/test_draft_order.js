@@ -7,7 +7,7 @@ const code=fs.readFileSync(path.join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
   order:nflDraftOrder, needs:nflDraftNeeds, render:renderNflDraftOrder, traded:NFL_DRAFT_TRADED_R1, tabs:SOS_CHART_TABS,
   advTab, tabNow:advTabNow, catTabs:renderCategoryTabs,
-  board:renderProspectBoard, boardPos:(k)=>{ _pbPos=k; _pbAll=false; }, boardAll:(b)=>{ _pbAll=b; }, setBoard:(b)=>{ PROSPECTS=b; _prospectsTried=true; },
+  board:renderProspectBoard, boardPos:(k)=>{ _pbPos=k; _pbAll=false; }, boardAll:(b)=>{ _pbAll=b; }, boardView:(v)=>{ _pbView=v; }, fits:prospectsForNeed, setBoard:(b)=>{ PROSPECTS=b; _prospectsTried=true; },
   load:(season, csv)=>{ _weeklyOppBySeason[String(season)]=_parseWeeklySchedule(csv, String(season)); _nflpoMemo={}; _nfldoMemo={}; },
   set:(o)=>{ if(o.nv) NFLVERSE=o.nv; if(o.contracts) CONTRACTS=o.contracts; if(o.players) sleeperPlayers=o.players; if(o.year){ TC_SEASON.year=o.year; } _nfldnMemo={}; },
   divs:SIDEBAR_DIVISIONS, sos:()=>{ SOS={BUF:{rank:1}}; },
@@ -139,6 +139,22 @@ app.boardPos('ALL'); bh=app.board('2027');
 chk(/Montana · FCS/.test(bh) && /scaled down for the level of competition/.test(bh), 'a small-school player is marked and the hover says his score is scaled');
 chk(/production<\/b> board/.test(bh) && /does not know size-speed testing, film or scouting grades/.test(bh) && /Offensive linemen and defenders are not here/.test(bh), 'the note says what the board is and what it cannot see');
 chk(app.board('2028')==='', 'a board for a different draft is not shown');
+// with a scouting board: it leads, every position, our score beside it
+const sc=[['Edge One','EDGE'],['Tackle One','OT'],['Player WR 2','WR'],['Corner One','CB'],['Guard One','OG'],['Edge Two','EDGE']].map(([name,pos],i)=>({id:pos==='WR'?'2':'s'+i, rank:i+1, pos_rank:1, name, pos, college:'Texas', ht:76, wt:250}));
+sc[2].score=93; sc[2].prod_rank=1;
+bd.scout={source:'ESPN', players:sc}; bd.players[1].scout_rank=3;
+app.setBoard(bd); app.boardView(null); app.boardPos('ALL');
+bh=app.board('2027');
+chk(/ESPN's top 6, every position/.test(bh) && /Edge One/.test(bh) && /Tackle One/.test(bh), 'a published scouting board leads, linemen and defenders included');
+chk(/TC SCORE/.test(bh) && /TripleCrown production score — 1st at WR/.test(bh) && (bh.match(/class="do-muted">—/g)||[]).length===5, 'our production score sits beside the players we can score; a dash for the rest');
+chk(/ESPN's<\/b> board/.test(bh), 'the note says whose ranking it is');
+app.boardPos('OL'); bh=app.board('2027');
+chk(/Tackle One/.test(bh) && /Guard One/.test(bh) && !/Edge One/.test(bh), 'OL gathers tackles, guards and centres');
+app.boardView('prod'); app.boardPos('ALL'); bh=app.board('2027');
+chk(/Production score<\/button>/.test(bh) && /ESPN #3/.test(bh) && /production<\/b> board/.test(bh), 'the production tab is one tap away and shows the scouting rank where there is one');
+chk(app.fits('EDGE',3).map(p=>p.name).join()==='Edge One,Edge Two' && app.fits('OL',1)[0].name==='Tackle One' && app.fits('QB',3).length===0, 'a need can name the best of the board at its position');
+delete bd.scout; app.setBoard(bd); app.boardView(null);
+chk(/production<\/b> board/.test(app.board('2027')) && !/pb-views/.test(app.board('2027')), 'no scouting board published: the production board stands alone');
 app.set({year:2026});
 season(2026, [['BUF','MIA'],['HOU','TEN'],['MIA','TEN',null]]);
 chk(/id="pbBoard"/.test(app.render('2026')), 'the board sits on the Draft Order page');

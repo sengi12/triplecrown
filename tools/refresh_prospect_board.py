@@ -13,7 +13,9 @@ WHAT IT DOES
        points (src.cfb.prospects.reference_from_profiles).
     3. Downloads this college season's rosters and play-by-play (cfbfastR, free, on GitHub),
        scores every draft-eligible skill player, keeps the best at each position.
-    4. Writes seeds/triplecrown_seed.prospects.json (+ .gz).
+    4. Adds ESPN's ranked board for the same draft when it is published (every position;
+       rank, name, school and size only), joined to ours on the athlete id.
+    5. Writes seeds/triplecrown_seed.prospects.json (+ .gz).
 
 Usage:
     python tools/refresh_prospect_board.py            # weekly: no-op when fresh
@@ -85,6 +87,7 @@ def main():
     for p in board["players"]:
         st = p.pop("stats", {})
         p["stats"] = {k: st[k] for k in SHOW[p["pos"]] if st.get(k) is not None}
+    prospects.attach_scouting(board, prospects.scouting_board(board["class"]))
     n = len(board["players"])
     by = {}
     for p in board["players"]:
