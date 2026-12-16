@@ -367,6 +367,9 @@ def _encode_fantasy(seed, ol_round=3):
                         row.append(r.get("values") if r else None)
                     rows[name] = row
                 p2[pos] = {"columns": blk["columns"], "refs": refs, "players": rows}
+                for flag in ("routes_estimated", "routes_calibrated"):
+                    if blk.get(flag):
+                        p2[pos][flag] = blk[flag]
             n2["players"] = p2
         # fantasy-2: rb_fan — lane dicts repeated 5 stat keys x up to 7 lanes per player, and
         # the OL `line` block was duplicated verbatim across every RB on the same team

@@ -193,6 +193,8 @@ function decodeFantasy(c){
           }
           const dec={columns:cols, players:basePlayers};
           if(refs.length) dec.refinements=refTables;
+          if(blk.routes_estimated) dec.routes_estimated=true;
+          if(blk.routes_calibrated) dec.routes_calibrated=blk.routes_calibrated;
           p2[pos]=dec;
         }
         n2.players=p2;
