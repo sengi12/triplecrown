@@ -101,6 +101,10 @@ def eligible(season):
     return out
 
 
+_EXTRA = {}     # athlete_id → a scored row that missed the board's per-position cut
+_THIN = {}      # athlete_id → {seasons, conf, low:{key, n, floor}} for players under the volume floor
+
+
 def build(season, ref, verbose=True):
     """The board for the draft after `season`'s college season."""
     season = int(season)
@@ -131,7 +135,12 @@ def build(season, ref, verbose=True):
         p = pool[aid]
         pos = p["pos"]
         key, floor = MIN_VOLUME[pos]
+        seasons = dict(history.get(aid, {}), **{str(season): {k: v for k, v in block.items() if k != "log"}})
         if (block.get(key) or 0) < floor:
+            # Too little work to rank (a backup, an injury). Kept aside: if the scouting board
+            # ranks him anyway his card still gets the season table, and says why no score.
+            _THIN[aid] = {"name": p["name"], "pos": pos, "seasons": seasons, "conf": block.get("conf"),
+                          "low": {"key": key, "n": int(block.get(key) or 0), "floor": floor}}
             continue
         pct, sw, sv = {}, 0, 0
         for metric, w in WEIGHTS[pos].items():
@@ -148,7 +157,7 @@ def build(season, ref, verbose=True):
                      "games": block.get("games"), "opp_elo": block.get("opp_elo"),
                      "raw": round(sv / sw, 1), "pct": pct,
                      "stats": {k: v for k, v in block.items() if k not in ("log", "team", "conf", "games", "opp_elo")},
-                     "seasons": dict(history.get(aid, {}), **{str(season): {k: v for k, v in block.items() if k != "log"}})})
+                     "seasons": seasons})
     # Level of competition. Opponent Elo is only trustworthy between FBS teams (an FCS slate
     # reads as strong as the Big Ten's), so the level comes from the conference: the power
     # conferences count in full, the rest of FBS a little less, FCS and below a lot less. Inside
@@ -166,10 +175,14 @@ def build(season, ref, verbose=True):
            "built": time.strftime("%Y-%m-%d", time.gmtime()), "ref_n": {p: max((m["n"] for m in ref["pos"].get(p, {}).values()), default=0) for p in POSITIONS},
            "weights": WEIGHTS, "min_volume": {p: list(v) for p, v in MIN_VOLUME.items()}, "players": []}
     for pos in POSITIONS:
-        best = sorted((r for r in rows if r["pos"] == pos), key=lambda r: -r["score"])[:KEEP[pos]]
-        for i, r in enumerate(best):
+        ranked = sorted((r for r in rows if r["pos"] == pos), key=lambda r: -r["score"])
+        for i, r in enumerate(ranked):
             r["pos_rank"] = i + 1
-        out["players"].extend(best)
+        out["players"].extend(ranked[:KEEP[pos]])
+        # Scored but outside the board's cut: held for attach_scouting(), which brings back
+        # anyone the scouting board ranks (a famous name with an ordinary season).
+        for r in ranked[KEEP[pos]:]:
+            _EXTRA[r["id"]] = r
     out["players"].sort(key=lambda r: -r["score"])
     for i, r in enumerate(out["players"]):
         r["rank"] = i + 1
@@ -304,8 +317,24 @@ def attach_scouting(board, scout):
     """Join the two boards on the athlete id, both ways."""
     if not scout:
         return board
+    _rekey(board, scout)
     by_id = {p["id"]: p for p in board["players"]}
+    # A ranked prospect is never left without his production numbers because he missed our
+    # cut: scored players come back onto the board (at their true position rank), and a
+    # player under the volume floor carries his season table and the reason on his row.
+    back = [_EXTRA[sp["id"]] for sp in scout if sp["id"] not in by_id and sp["id"] in _EXTRA]
+    if back:
+        board["players"].extend(back)
+        board["players"].sort(key=lambda r: -r["score"])
+        for i, r in enumerate(board["players"]):
+            r["rank"] = i + 1
+        by_id = {p["id"]: p for p in board["players"]}
     for sp in scout:
+        thin = _THIN.get(sp["id"]) if sp["id"] not in by_id else None
+        if thin:
+            sp["seasons"], sp["low"] = thin["seasons"], thin["low"]
+            if thin.get("conf"):
+                sp["conf"] = thin["conf"]
         mine = by_id.get(sp["id"])
         if mine:
             mine["scout_rank"] = sp["rank"]
@@ -317,6 +346,39 @@ def attach_scouting(board, scout):
     attach_units(board)
     _project_hits(board)
     return board
+
+
+def _rekey(board, scout):
+    """The scouting board's athlete id is usually the college data's, but not always (a second
+    ESPN record for the same player). Where a ranked skill player's id is unknown to us and
+    exactly one player of that name and position is, he is that player: his rows are re-keyed
+    to the scouting id so the two boards join."""
+    import re
+    import unicodedata
+
+    def nn(s):
+        s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+        return re.sub(r"\b(jr|sr|ii|iii|iv|v)\b|[^a-z]", "", s)
+    known = {p["id"] for p in board["players"]} | set(_EXTRA) | set(_THIN)
+    names = {}
+    for p in board["players"]:
+        names.setdefault((nn(p.get("name")), p.get("pos")), []).append(("board", p["id"]))
+    for src, d in (("extra", _EXTRA), ("thin", _THIN)):
+        for aid, r in d.items():
+            names.setdefault((nn(r["name"]), r["pos"]), []).append((src, aid))
+    for sp in scout:
+        if sp["id"] in known or sp.get("pos") not in POSITIONS:
+            continue
+        hits = names.get((nn(sp.get("name")), sp["pos"])) or []
+        if len(hits) != 1:
+            continue
+        src, aid = hits[0]
+        if src == "board":
+            next(p for p in board["players"] if p["id"] == aid)["id"] = sp["id"]
+        elif src == "extra":
+            _EXTRA[sp["id"]] = dict(_EXTRA.pop(aid), id=sp["id"])
+        else:
+            _THIN[sp["id"]] = _THIN.pop(aid)
 
 
 def _project_hits(board):

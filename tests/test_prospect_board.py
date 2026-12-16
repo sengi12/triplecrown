@@ -75,6 +75,25 @@ chk(sp[1]["ol_unit"]["seasons"][0]["ly"] == 3.1 and sp[1]["ol_unit"]["schema"] =
 chk("def_unit" not in sp[2] and "ol_unit" not in sp[3] and "def_unit" not in sp[3], "no row for a team without a table; none for a skill player")
 prospects._UNITS.clear()
 
+print("=== a ranked prospect keeps his numbers ===")
+prospects._EXTRA.clear(); prospects._THIN.clear()
+mk = lambda i, name, pos, score, pr: {"id": i, "name": name, "pos": pos, "score": score, "pos_rank": pr, "rank": 0}
+bb = {"season": 2026, "players": [mk("1", "Top Passer", "QB", 90, 1)]}
+prospects._EXTRA["7"] = mk("7", "Famous Name", "QB", 28, 84)
+prospects._EXTRA["8"] = mk("8", "Nobody Ranked", "QB", 27, 85)
+prospects._THIN["9"] = {"name": "Hurt Guy", "pos": "QB", "seasons": {"2026": {"dropbacks": 106}}, "conf": "Big Ten", "low": {"key": "dropbacks", "n": 106, "floor": 200}}
+prospects._THIN["55"] = {"name": "Other Id Jr.", "pos": "WR", "seasons": {"2026": {"tgt": 20}}, "conf": "SEC", "low": {"key": "tgt", "n": 20, "floor": 55}}
+sc = [{"id": "7", "rank": 1, "name": "Famous Name", "pos": "QB"}, {"id": "9", "rank": 2, "name": "Hurt Guy", "pos": "QB"},
+      {"id": "77", "rank": 3, "name": "Other Id", "pos": "WR"}, {"id": "500", "rank": 4, "name": "Gone Away", "pos": "QB"}]
+prospects.attach_scouting(bb, sc)
+ids = [p["id"] for p in bb["players"]]
+chk(ids == ["1", "7"] and bb["players"][1]["pos_rank"] == 84 and bb["players"][1]["rank"] == 2, "a ranked player outside our cut comes back, at his true position rank; an unranked one does not")
+chk(sc[0]["score"] == 28 and sc[0]["prod_rank"] == 84, "and the scouting row shows his score")
+chk(sc[1]["low"] == {"key": "dropbacks", "n": 106, "floor": 200} and "2026" in sc[1]["seasons"] and "score" not in sc[1], "a ranked player under the volume floor carries his seasons and the reason, not a score")
+chk(sc[2].get("low", {}).get("n") == 20 and "77" in prospects._THIN, "a second id for the same player is matched by name and position")
+chk("low" not in sc[3] and "score" not in sc[3], "a player with no snaps on record has neither")
+prospects._EXTRA.clear(); prospects._THIN.clear()
+
 print("=== the tool's clock ===")
 sys.path.insert(0, "tools")
 import refresh_prospect_board as tool  # noqa: E402
@@ -102,7 +121,9 @@ if os.path.exists(path):
     chk([p["rank"] for p in ps] == list(range(1, len(ps) + 1)) and all(ps[i]["score"] >= ps[i + 1]["score"] for i in range(len(ps) - 1)), "ranked 1..n by score")
     for pos in prospects.POSITIONS:
         got = [p for p in ps if p["pos"] == pos]
-        chk(12 <= len(got) <= prospects.KEEP[pos] and [p["pos_rank"] for p in got] == list(range(1, len(got) + 1)), f"{pos}: a full room, position ranks in order")
+        ranks = [p["pos_rank"] for p in got]
+        chk(len(got) >= 12 and ranks == sorted(set(ranks)) and all(p.get("scout_rank") for p in got if p["pos_rank"] > prospects.KEEP[pos]),
+            f"{pos}: a full room, position ranks in order; past the cut only players the scouting board ranks")
     chk(all(p["level"] in prospects.LEVEL_FACTOR and p.get("stats") for p in ps), "every row carries its level and its stat line")
     chk(all((p["stats"].get(prospects.MIN_VOLUME[p["pos"]][0]) or 0) >= prospects.MIN_VOLUME[p["pos"]][1] for p in ps if prospects.MIN_VOLUME[p["pos"]][0] in p["stats"]), "nobody below a starter's workload")
     chk(os.path.exists(path + ".gz"), "the .gz the app downloads is there")

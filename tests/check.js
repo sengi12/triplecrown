@@ -23595,7 +23595,7 @@ function renderSharpLeague(){
 // The Advanced view's pages, as one flat row: the two families of team-stat tables, then the
 // three league pictures. (Schedule, Power Score and Playoffs used to be a chart toggle inside a
 // "Strength of Schedule" category — three taps down from a page that was itself hard to find.)
-const SOS_CHART_TABS = ['sos','power','playoffs','draft'];
+const SOS_CHART_TABS = ['sos','power','playoffs','draft','prospects'];
 function advTabNow(){
   if(sharpTable!=='__sos__') return sharpCategory==='defense' ? 'defense' : 'offense';
   return SOS_CHART_TABS.includes(_sosChartTab) ? _sosChartTab : 'sos';
@@ -23621,6 +23621,7 @@ function renderCategoryTabs(){
     out+=btn('power','Power Score','Power score, week by week');
     if(typeof renderNflPlayoffPicture==='function') out+=btn('playoffs','Playoffs','The playoff picture and bracket');
     if(typeof renderNflDraftOrder==='function') out+=btn('draft','Draft Order','Next spring\'s first round if the season ended today, with each club\'s needs');
+    if(typeof renderProspectPage==='function') out+=btn('prospects','Prospects','The coming draft class: the scouting ranking and our production score, every one a player card');
   }
   out+='</div>';
   return out;
@@ -23763,13 +23764,15 @@ function renderSOSView(){
   // ...and the playoff picture (76b-nfl-playoffs.js), which needs only the season's results.
   const poOn=(typeof renderNflPlayoffPicture==='function');
   const doOn=(typeof renderNflDraftOrder==='function');
-  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : 'sos';
+  const pbOn=(typeof renderProspectPage==='function');
+  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : (_sosChartTab==='prospects' && pbOn) ? 'prospects' : 'sos';
   const chartTabs = (powerChart || poOn) ? `<div class="sr-league-tabs pw-tabs">
       <button class="sr-tab ${tabNow==='sos'?'active':''}" onclick="sosChartTab('sos')">Strength of Schedule</button>
       ${powerChart?`<button class="sr-tab ${tabNow==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button>`:''}
       ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}
-      ${doOn?`<button class="sr-tab ${tabNow==='draft'?'active':''}" onclick="sosChartTab('draft')">Draft Order</button>`:''}</div>` : '';
-  const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : `<div class="card sos-card">${chart}</div>`;
+      ${doOn?`<button class="sr-tab ${tabNow==='draft'?'active':''}" onclick="sosChartTab('draft')">Draft Order</button>`:''}
+      ${pbOn?`<button class="sr-tab ${tabNow==='prospects'?'active':''}" onclick="sosChartTab('prospects')">Prospects</button>`:''}</div>` : '';
+  const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : tabNow==='prospects' ? renderProspectPage(pwSeason) : `<div class="card sos-card">${chart}</div>`;
   return `${chartCard}
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto;margin-top:12px">
       <table class="sr-league-table sos-table"><thead><tr>
@@ -24769,7 +24772,8 @@ function renderNflDraftOrder(season){
   });
   const head=`<div class="po-head"><b>${escHtml(order.draftYear)} NFL draft order</b><span>${order.done?'from the final regular-season standings':`if the season ended today · through week ${order.week}`} · first round</span></div>`;
   const note=`<div class="la-note la-note-min">Picks 1–18 are the clubs out of the playoffs, worst record first; ties go to the weaker strength of schedule (SOS: the combined record of all 17 opponents), then the division or conference tiebreak (marked on the row). Playoff clubs follow by the round they lose in${order.done?'':'; until those games are played they are slotted by record, the worst going out first'}.${order.tradedKnown?' Traded first-round picks (→) are kept by hand, last checked December 2026 — a recent trade may be missing.':' Traded picks are not shown for this draft.'}${needs?` <b>Needs</b> are TripleCrown's own read, for the club that owns the pick: how each position group has played (our advanced tables), the money committed there for ${escHtml(order.draftYear)}, and what is expiring. Tap a need for the reason.`:''}</div>`;
-  const board=(typeof renderProspectBoard==='function') ? renderProspectBoard(order.draftYear) : '';
+  // The prospect board has its own tab; from here it is one tap.
+  const board=(typeof renderProspectPage==='function') ? `<button class="btn-ghost pb-more pb-jump" onclick="advTab('prospects')">${escHtml(order.draftYear)} prospect board →</button>` : '';
   return `${head}<div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
     <table class="sr-league-table do-table"><thead><tr><th>PICK</th><th class="do-th-team">TEAM</th><th>RECORD</th><th class="do-wide">WIN%</th><th class="do-wide">GB</th><th>SOS</th><th class="do-th-l do-wide">STREAK</th>${needs?'<th class="do-th-l">TOP NEEDS</th>':''}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>${note}${board}`;
@@ -24841,7 +24845,7 @@ function _pbScoreCls(v){ return v>=80 ? 'sr-good' : v>=65 ? 'sr-okhi' : v>=50 ? 
 function renderProspectBoard(draftYear){
   if(!PROSPECTS){
     if(_prospectsTried) return '';
-    ensureProspectBoard().then(ok=>{ if(ok && typeof _sosChartTab!=='undefined' && _sosChartTab==='draft' && typeof renderSharpLeague==='function') renderSharpLeague(); });
+    ensureProspectBoard().then(ok=>{ if(ok && typeof _sosChartTab!=='undefined' && _sosChartTab==='prospects' && typeof renderSharpLeague==='function') renderSharpLeague(); });
     return `<div class="card po-empty pb-wait" id="pbBoard">Loading the prospect board…</div>`;
   }
   const B=PROSPECTS;
@@ -24881,6 +24885,13 @@ function renderProspectBoard(draftYear){
   </div>`;
 }
 
+// The Prospects tab: the board for the draft that follows `season`.
+function renderProspectPage(season){
+  const dy=String(Number(season)+1);
+  const html=renderProspectBoard(dy);
+  return html || `<div class="card po-empty">No prospect board for the ${escHtml(dy)} draft. The board follows the coming draft class; switch to the current season to see it.</div>`;
+}
+
 function _pbScoutHTML(B, toggle){
   const pos=_pbPos, src=B.scout.source;
   const list=B.scout.players.filter(p=>_pbPosMatch(p, pos));
@@ -24893,7 +24904,7 @@ function _pbScoutHTML(B, toggle){
       <td class="do-num"><span class="pb-pos pb-pos-${escAttr(p.pos||'')}">${escHtml(p.pos||'')}</span>${p.pos_rank?`<span class="pb-posrk">${p.pos_rank}</span>`:''}</td>
       <td class="do-num do-wide">${_pbHt(p.ht)}${p.wt?` · ${p.wt}`:''}</td>
       ${graded?`<td class="do-num">${p.grade!=null?`<b>${p.grade}</b>`:'<span class="do-muted">—</span>'}</td>`:''}
-      <td class="do-num">${p.score!=null ? `<span class="sr-badge ${_pbScoreCls(p.score)}" title="TripleCrown production score — ${ordinal(p.prod_rank)} at ${escAttr(p.pos)} on our board">${Math.round(p.score)}</span>` : '<span class="do-muted">—</span>'}</td></tr>`).join('');
+      <td class="do-num">${p.score!=null ? `<span class="sr-badge ${_pbScoreCls(p.score)}" title="TripleCrown production score — ${ordinal(p.prod_rank)} at ${escAttr(p.pos)} on our board">${Math.round(p.score)}</span>` : `<span class="do-muted" title="${escAttr(!PB_PROD_POS.includes(p.pos) ? 'Production scores cover QB, RB, WR and TE' : p.low ? `${p.low.n} ${PB_VOL[p.low.key]||p.low.key} this season; ${p.low.floor} needed to rank` : `No ${B.season} snaps on record`)}">—</span>`}</td></tr>`).join('');
   const more=list.length>32 ? `<button class="btn-ghost pb-more" onclick="prospectBoardMore()">${_pbAll?'Show the top 32':`Show all ${list.length}`}</button>` : '';
   return `<div id="pbBoard" class="pb-board">
     <div class="po-head pb-head"><b>${escHtml(String(B.class))} prospect board</b><span>${escHtml(src)}'s top ${B.scout.players.length}, every position${B.built?` · updated ${escHtml(B.built)}`:''}</span></div>
@@ -24911,6 +24922,7 @@ function _pbScoutHTML(B, toggle){
 // prefix no Sleeper id can collide with — the first time his card is asked for. From there
 // the ordinary card does the work: ESPN's college headshot and game logs (the id is ESPN's
 // own), and the College panel off the profile prospectProfile() builds in the seed's shape.
+const PB_VOL = {dropbacks:'dropbacks', rushes:'carries', tgt:'targets'};
 const PB_DEF_POS = ['EDGE','DE','DT','NT','DL','LB','OLB','ILB','CB','S','FS','SS','DB'];
 function prospectPid(id){ return 'cfb'+String(id); }
 function prospectIdOf(pid){ const m=/^cfb(\d+)$/.exec(String(pid==null?'':pid)); return m ? m[1] : null; }
@@ -24951,8 +24963,8 @@ function prospectProfile(pid){
   const a=r.scout||{}, b=r.prod||{}, B=PROSPECTS;
   const yr=String(B.season);
   return { name:a.name||b.name, pos:a.pos||b.pos, athlete_id:prospectIdOf(pid), college:b.college||a.college||'',
-    conf:b.conf||'', final:b.seasons?yr:null, rep:b.seasons?yr:null, class:B.class, board:true,
-    pct:b.pct||{}, seasons:b.seasons||{}, prospect:b.prospect||null,
+    conf:b.conf||a.conf||'', final:(b.seasons||a.seasons)?yr:null, rep:(b.seasons||a.seasons)?yr:null, class:B.class, board:true,
+    pct:b.pct||{}, seasons:b.seasons||a.seasons||{}, prospect:b.prospect||null,
     ref_txt:'players who reached the NFL', scout_src:(B.scout&&B.scout.source)||'',
     ol_unit:a.ol_unit||null, def_unit:a.def_unit||null };
 }
@@ -24973,7 +24985,8 @@ function renderProspectPanel(pid){
     a ? tile(`${escHtml(src)} RANK`, `#${a.rank}`, a.pos_rank ? `${pos} ${a.pos_rank}` : 'overall') : tile(`${escHtml(src)} RANK`, '—', `outside the top ${((B.scout&&B.scout.players)||[]).length||100}`),
     (a && a.grade!=null) ? tile(`${escHtml(src)} GRADE`, a.grade, 'scouting grade') : '',
     b ? tile('TC SCORE', `<span class="sr-badge ${_pbScoreCls(b.score)}">${Math.round(b.score)}</span>`, `${pos} ${b.pos_rank} on production`)
-      : tile('TC SCORE', '—', PB_PROD_POS.includes((a||{}).pos) ? 'below the volume floor' : 'skill positions only'),
+      : tile('TC SCORE', '—', !PB_PROD_POS.includes((a||{}).pos) ? 'skill positions only'
+          : a.low ? `${a.low.n} ${PB_VOL[a.low.key]||a.low.key} this season · ${a.low.floor} needed to rank` : `no ${escHtml(String(B.season))} snaps on record`),
     (b && b.level) ? tile('LEVEL', b.level==='P4'?'Power 4':b.level==='G5'?'Group of 5':'FCS', b.sched!=null ? `schedule ${ordinal(Math.max(1,b.sched))} pct` : escHtml(b.conf||'')) : '',
   ].join('');
   return `<div class="pbc-strip">${tiles}</div>`;
@@ -30509,7 +30522,7 @@ function tcNavSnap(){
 // What makes two snapshots the same page.
 function tcNavKey(s){
   if(!s) return '';
-  if(s.phase==='AdvancedLeague') return `adv|${s.adv && s.adv.table==='__sos__' ? ((s.adv.chart==='power'||s.adv.chart==='playoffs'||s.adv.chart==='draft') ? s.adv.chart : 'sos') : ((s.adv && s.adv.cat)||'offense')}`;
+  if(s.phase==='AdvancedLeague') return `adv|${s.adv && s.adv.table==='__sos__' ? ((s.adv.chart==='power'||s.adv.chart==='playoffs'||s.adv.chart==='draft'||s.adv.chart==='prospects') ? s.adv.chart : 'sos') : ((s.adv && s.adv.cat)||'offense')}`;
   if(s.phase==='League') return `league|${(s.la&&s.la.step)||''}|${(s.la&&s.la.tab)||''}|${(s.la&&s.la.tab==='season'&&s.la.pane)||''}`;
   if(s.phase==='Games') return `games|${(s.gc&&s.gc.tab)||'games'}`;
   if(s.phase==='Rankings' && s.scope==='all') return 'rankings';

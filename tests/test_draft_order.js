@@ -7,7 +7,7 @@ const code=fs.readFileSync(path.join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
   order:nflDraftOrder, needs:nflDraftNeeds, render:renderNflDraftOrder, traded:NFL_DRAFT_TRADED_R1, tabs:SOS_CHART_TABS,
   advTab, tabNow:advTabNow, catTabs:renderCategoryTabs,
-  board:renderProspectBoard, boardPos:(k)=>{ _pbPos=k; _pbAll=false; }, boardAll:(b)=>{ _pbAll=b; }, boardView:(v)=>{ _pbView=v; }, fits:prospectsForNeed, setBoard:(b)=>{ PROSPECTS=b; _prospectsTried=true; },
+  board:renderProspectBoard, page:renderProspectPage, boardPos:(k)=>{ _pbPos=k; _pbAll=false; }, boardAll:(b)=>{ _pbAll=b; }, boardView:(v)=>{ _pbView=v; }, fits:prospectsForNeed, setBoard:(b)=>{ PROSPECTS=b; _prospectsTried=true; },
   pro:{pid:prospectPid, idOf:prospectIdOf, is:isProspectPid, ensure:prospectEnsure, profile:prospectProfile, panel:renderProspectPanel, units:renderProspectUnits, hero:prospectHeroLine, cfbProfile, college:renderCfbProspect, espnId:resolveEspnAthleteId, shell:renderPlayerCardShell, players:()=>sleeperPlayers, setCfb:(c)=>{ CFB=c; }},
   load:(season, csv)=>{ _weeklyOppBySeason[String(season)]=_parseWeeklySchedule(csv, String(season)); _nflpoMemo={}; _nfldoMemo={}; },
   set:(o)=>{ if(o.nv) NFLVERSE=o.nv; if(o.contracts) CONTRACTS=o.contracts; if(o.players) sleeperPlayers=o.players; if(o.year){ TC_SEASON.year=o.year; } _nfldnMemo={}; },
@@ -147,7 +147,7 @@ bd.scout={source:'ESPN', players:sc}; bd.players[1].scout_rank=3;
 app.setBoard(bd); app.boardView(null); app.boardPos('ALL');
 bh=app.board('2027');
 chk(/ESPN's top 6, every position/.test(bh) && /Edge One/.test(bh) && /Tackle One/.test(bh), 'a published scouting board leads, linemen and defenders included');
-chk(/TC SCORE/.test(bh) && /TripleCrown production score — 1st at WR/.test(bh) && (bh.match(/class="do-muted">—/g)||[]).length===5, 'our production score sits beside the players we can score; a dash for the rest');
+chk(/TC SCORE/.test(bh) && /TripleCrown production score — 1st at WR/.test(bh) && (bh.match(/class="do-muted"[^>]*>—/g)||[]).length===5, 'our production score sits beside the players we can score; a dash for the rest');
 chk(/ESPN's<\/b> board/.test(bh), 'the note says whose ranking it is');
 app.boardPos('OL'); bh=app.board('2027');
 chk(/Tackle One/.test(bh) && /Guard One/.test(bh) && !/Edge One/.test(bh), 'OL gathers tackles, guards and centres');
@@ -206,13 +206,20 @@ delete bd.scout; app.setBoard(bd); app.boardView(null);
 chk(/production<\/b> board/.test(app.board('2027')) && !/pb-views/.test(app.board('2027')), 'no scouting board published: the production board stands alone');
 app.set({year:2026});
 season(2026, [['BUF','MIA'],['HOU','TEN'],['MIA','TEN',null]]);
-chk(/id="pbBoard"/.test(app.render('2026')), 'the board sits on the Draft Order page');
+chk(!/id="pbBoard"/.test(app.render('2026')) && /advTab\('prospects'\)/.test(app.render('2026')), 'the Draft Order page links to the board instead of carrying it');
+chk(/id="pbBoard"/.test(app.page('2026')) && /No prospect board for the 2026 draft/.test(app.page('2025')), 'the Prospects page shows the coming class, and says so for any other season');
+sc[3].pos='QB'; sc[3].low={key:'dropbacks', n:106, floor:200}; sc[4].pos='QB'; sc[3].id='903'; sc[4].id='904';
+bd.scout={source:'ESPN', players:sc}; app.setBoard(Object.assign({}, bd)); app.pro.ensure('903'); app.pro.ensure('904');
+chk(/106 dropbacks this season · 200 needed to rank/.test(app.pro.panel('cfb903')) && /no 2026 snaps on record/.test(app.pro.panel('cfb904')), 'a ranked skill player without a score says exactly why');
+delete bd.scout; app.setBoard(bd);
 
 console.log('=== the Advanced tab ===');
 chk(app.tabs.includes('draft'), 'draft is one of the league pages');
 app.sos(); app.advTab('draft');
 chk(app.tabNow()==='draft', 'advTab(draft) lands on it');
 chk(/advTab\('draft'\)/.test(app.catTabs()), 'and the tab row offers it');
+chk(app.tabs.includes('prospects') && /advTab\('prospects'\)/.test(app.catTabs()), 'Prospects is its own league page, next to Draft Order');
+app.advTab('prospects'); chk(app.tabNow()==='prospects', 'advTab(prospects) lands on it');
 console.log(`\nRESULT: ${pass}/${total} passed`);
 process.exit(pass===total?0:1);
 }

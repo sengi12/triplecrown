@@ -356,7 +356,7 @@ function renderSharpLeague(){
 // The Advanced view's pages, as one flat row: the two families of team-stat tables, then the
 // three league pictures. (Schedule, Power Score and Playoffs used to be a chart toggle inside a
 // "Strength of Schedule" category — three taps down from a page that was itself hard to find.)
-const SOS_CHART_TABS = ['sos','power','playoffs','draft'];
+const SOS_CHART_TABS = ['sos','power','playoffs','draft','prospects'];
 function advTabNow(){
   if(sharpTable!=='__sos__') return sharpCategory==='defense' ? 'defense' : 'offense';
   return SOS_CHART_TABS.includes(_sosChartTab) ? _sosChartTab : 'sos';
@@ -382,6 +382,7 @@ function renderCategoryTabs(){
     out+=btn('power','Power Score','Power score, week by week');
     if(typeof renderNflPlayoffPicture==='function') out+=btn('playoffs','Playoffs','The playoff picture and bracket');
     if(typeof renderNflDraftOrder==='function') out+=btn('draft','Draft Order','Next spring\'s first round if the season ended today, with each club\'s needs');
+    if(typeof renderProspectPage==='function') out+=btn('prospects','Prospects','The coming draft class: the scouting ranking and our production score, every one a player card');
   }
   out+='</div>';
   return out;
@@ -524,13 +525,15 @@ function renderSOSView(){
   // ...and the playoff picture (76b-nfl-playoffs.js), which needs only the season's results.
   const poOn=(typeof renderNflPlayoffPicture==='function');
   const doOn=(typeof renderNflDraftOrder==='function');
-  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : 'sos';
+  const pbOn=(typeof renderProspectPage==='function');
+  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : (_sosChartTab==='prospects' && pbOn) ? 'prospects' : 'sos';
   const chartTabs = (powerChart || poOn) ? `<div class="sr-league-tabs pw-tabs">
       <button class="sr-tab ${tabNow==='sos'?'active':''}" onclick="sosChartTab('sos')">Strength of Schedule</button>
       ${powerChart?`<button class="sr-tab ${tabNow==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button>`:''}
       ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}
-      ${doOn?`<button class="sr-tab ${tabNow==='draft'?'active':''}" onclick="sosChartTab('draft')">Draft Order</button>`:''}</div>` : '';
-  const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : `<div class="card sos-card">${chart}</div>`;
+      ${doOn?`<button class="sr-tab ${tabNow==='draft'?'active':''}" onclick="sosChartTab('draft')">Draft Order</button>`:''}
+      ${pbOn?`<button class="sr-tab ${tabNow==='prospects'?'active':''}" onclick="sosChartTab('prospects')">Prospects</button>`:''}</div>` : '';
+  const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : tabNow==='prospects' ? renderProspectPage(pwSeason) : `<div class="card sos-card">${chart}</div>`;
   return `${chartCard}
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto;margin-top:12px">
       <table class="sr-league-table sos-table"><thead><tr>
