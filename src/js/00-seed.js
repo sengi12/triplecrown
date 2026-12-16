@@ -59,5 +59,8 @@ const SEED_CFB = {};
 // Per-game college logs, split into a lazy sidecar (they're ~60% of the college payload and
 // only read when one rookie's card is open). Re-embedded by bake_seed.py for the offline file.
 const SEED_CFB_LOGS = {};
+// Next spring's draft class as a production board (tools/refresh_prospect_board.py): its own
+// small sidecar, fetched when the Draft Order page opens. Re-embedded by bake_seed.py.
+const SEED_PROSPECTS = {};
 // ═══ TRIPLECROWN_SEED_END ═══
 

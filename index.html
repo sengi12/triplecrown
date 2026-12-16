@@ -6080,6 +6080,19 @@ button.la-cliff:hover{filter:brightness(1.25);}
   .do-logo{width:20px;height:20px;}
   .do-need{padding:5px 8px;}
 }
+
+/* ── Prospect board (under the draft order) ── */
+.pb-board{margin-top:22px;}
+.pb-chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 2px 10px;}
+.pb-name{min-width:170px;}
+.pb-name b{display:block;color:var(--text);font-weight:700;}
+.pb-sub{display:block;font-size:11px;color:var(--muted);}
+.pb-pos{font-size:10.5px;font-weight:900;letter-spacing:.04em;color:var(--muted);}
+.pb-pos-QB{color:#f87171;}.pb-pos-RB{color:#4ade80;}.pb-pos-WR{color:#60a5fa;}.pb-pos-TE{color:#fbbf24;}
+.pb-best{color:var(--muted);font-size:12px;}
+.pb-best b{color:var(--text);}
+.pb-more{margin:10px 2px 0;}
+@media (max-width:760px){ .pb-name{min-width:120px;} .pb-best{white-space:normal;min-width:110px;} }
 /* ─────────────────────────────────────────────────────────────────────────────
    Supabase Auth + Projections Manager styles
    ───────────────────────────────────────────────────────────────────────────── */
@@ -6955,6 +6968,9 @@ const SEED_CFB = {};
 // Per-game college logs, split into a lazy sidecar (they're ~60% of the college payload and
 // only read when one rookie's card is open). Re-embedded by bake_seed.py for the offline file.
 const SEED_CFB_LOGS = {};
+// Next spring's draft class as a production board (tools/refresh_prospect_board.py): its own
+// small sidecar, fetched when the Draft Order page opens. Re-embedded by bake_seed.py.
+const SEED_PROSPECTS = {};
 // ═══ TRIPLECROWN_SEED_END ═══
 
 
@@ -31617,9 +31633,10 @@ function renderNflDraftOrder(season){
   });
   const head=`<div class="po-head"><b>${escHtml(order.draftYear)} NFL draft order</b><span>${order.done?'from the final regular-season standings':`if the season ended today · through week ${order.week}`} · first round</span></div>`;
   const note=`<div class="la-note la-note-min">Picks 1–18 are the clubs out of the playoffs, worst record first; ties go to the weaker strength of schedule (SOS: the combined record of all 17 opponents), then the division or conference tiebreak (marked on the row). Playoff clubs follow by the round they lose in${order.done?'':'; until those games are played they are slotted by record, the worst going out first'}.${order.tradedKnown?' Traded first-round picks (→) are kept by hand, last checked December 2026 — a recent trade may be missing.':' Traded picks are not shown for this draft.'}${needs?` <b>Needs</b> are TripleCrown's own read, for the club that owns the pick: how each position group has played (our advanced tables), the money committed there for ${escHtml(order.draftYear)}, and what is expiring. Tap a need for the reason.`:''}</div>`;
+  const board=(typeof renderProspectBoard==='function') ? renderProspectBoard(order.draftYear) : '';
   return `${head}<div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
     <table class="sr-league-table do-table"><thead><tr><th>PICK</th><th class="do-th-team">TEAM</th><th>RECORD</th><th class="do-wide">WIN%</th><th class="do-wide">GB</th><th>SOS</th><th class="do-th-l do-wide">STREAK</th>${needs?'<th class="do-th-l">TOP NEEDS</th>':''}</tr></thead>
-    <tbody>${rows.join('')}</tbody></table></div>${note}`;
+    <tbody>${rows.join('')}</tbody></table></div>${note}${board}`;
 }
 function nflDraftNeedPop(ev){
   const el=ev && (ev.currentTarget||ev.target); if(!el || typeof tcPopShow!=='function') return;
@@ -31627,6 +31644,84 @@ function nflDraftNeedPop(ev){
   const i=txt.indexOf(': ');
   tcPopShow(ev, 'need:'+txt.slice(0,40), i>0 ? txt.slice(0,i) : 'Team need',
     `${escHtml(i>0 ? txt.slice(i+2) : txt)}<div class="tc-est-foot">TripleCrown's own projection from this season's play and next year's contracts, not a scouting consensus.</div>`);
+}
+
+// ── The prospect board ───────────────────────────────────────────────────────
+// Who there is to pick: the draft class's QB / RB / WR / TE ranked on this college season's
+// production (src/cfb/prospects.py — the same play-by-play tables the rookie cards use, each
+// number a percentile against the final college seasons of players who reached the NFL,
+// scaled for the level of competition). A production board, not a scouting one, and it has
+// no linemen or defenders: college play-by-play does not attribute a snap to them.
+const _PROSPECTS_URL = 'seeds/triplecrown_seed.prospects.json';
+var PROSPECTS = (typeof SEED_PROSPECTS!=='undefined' && SEED_PROSPECTS && SEED_PROSPECTS.players) ? SEED_PROSPECTS : null;
+var _prospectsPromise = null, _prospectsTried = false;
+var _pbPos = 'ALL', _pbAll = false;
+function ensureProspectBoard(){
+  if(PROSPECTS) return Promise.resolve(true);
+  if(_prospectsPromise) return _prospectsPromise;
+  _prospectsPromise=(async()=>{
+    try{
+      const raw=(typeof fetchSeedJson==='function') ? await fetchSeedJson(_PROSPECTS_URL) : null;
+      if(raw && Array.isArray(raw.players) && raw.players.length){ PROSPECTS=raw; return true; }
+    }catch(e){}
+    return false;
+  })().then(ok=>{ _prospectsTried=true; return ok; });
+  return _prospectsPromise;
+}
+const PB_STATS = {
+  QB:[['comp_pct','CMP%',1],['pass_yds','YDS',0],['pass_td','TD',0],['int','INT',0],['ypa','Y/A',1],['epa_play','EPA/PLAY',2],['rush_yds','RUSH',0]],
+  RB:[['rushes','ATT',0],['rush_yds','YDS',0],['rush_td','TD',0],['ypc','Y/C',1],['rec','REC',0],['expl_rate','EXPL%',1],['dominator','DOM%',1]],
+  WR:[['rec','REC',0],['rec_yds','YDS',0],['rec_td','TD',0],['ypr','Y/R',1],['tgt_share','TGT%',1],['yptpa','Y/TM ATT',2],['dominator','DOM%',1]],
+};
+PB_STATS.TE=PB_STATS.WR;
+const PB_YEAR = {1:'Fr', 2:'So', 3:'Jr', 4:'Sr', 5:'Sr+', 6:'Sr+'};
+function prospectBoardPos(p){ _pbPos=['QB','RB','WR','TE'].includes(p) ? p : 'ALL'; _pbAll=false; _pbRepaint(); }
+function prospectBoardMore(){ _pbAll=!_pbAll; _pbRepaint(); }
+function _pbRepaint(){
+  const el=(typeof document!=='undefined') ? document.getElementById('pbBoard') : null;
+  if(el && PROSPECTS) el.outerHTML=renderProspectBoard(String(PROSPECTS.class));
+  else if(typeof renderSharpLeague==='function') renderSharpLeague();
+}
+function _pbHt(inches){ return inches ? `${Math.floor(inches/12)}'${inches%12}"` : ''; }
+function _pbScoreCls(v){ return v>=80 ? 'sr-good' : v>=65 ? 'sr-okhi' : v>=50 ? 'sr-oklo' : 'sr-bad'; }
+function renderProspectBoard(draftYear){
+  if(!PROSPECTS){
+    if(_prospectsTried) return '';
+    ensureProspectBoard().then(ok=>{ if(ok && typeof _sosChartTab!=='undefined' && _sosChartTab==='draft' && typeof renderSharpLeague==='function') renderSharpLeague(); });
+    return `<div class="card po-empty pb-wait" id="pbBoard">Loading the prospect board…</div>`;
+  }
+  const B=PROSPECTS;
+  if(String(B.class)!==String(draftYear)) return '';          // a board for another draft is not this page's
+  const pos=_pbPos;
+  const list=B.players.filter(p=>pos==='ALL' || p.pos===pos);
+  const cap=_pbAll ? list.length : Math.min(list.length, 25);
+  const cols=pos==='ALL' ? null : PB_STATS[pos];
+  const fmt=(v,d)=>v==null ? '—' : (d===0 ? Math.round(v).toLocaleString() : Number(v).toFixed(d));
+  const chips=['ALL','QB','RB','WR','TE'].map(k=>`<button class="sr-cat pb-chip ${pos===k?'active':''}" onclick="prospectBoardPos('${k}')">${k}</button>`).join('');
+  const rows=list.slice(0,cap).map((p,i)=>{
+    const top=Object.keys(p.pct||{}).sort((a,b)=>p.pct[b]-p.pct[a])[0];
+    const tip=[`${p.name} · ${p.college}${p.conf?` (${p.conf})`:''}`, `${p.games||'?'} games`,
+      Object.keys(p.pct||{}).map(k=>`${(typeof CFB!=='undefined' && CFB && CFB.labels && CFB.labels[k])||k}: ${Math.round(p.pct[k])}th pct`).join(' · '),
+      p.level==='FCS' ? 'Below FBS: the score is scaled down for the level of competition' : (p.sched!=null ? `Schedule: ${ordinal(Math.max(1,p.sched))} percentile of FBS slates on this board` : '')].filter(Boolean).join('\n');
+    const stats=cols ? cols.map(([k,,d])=>`<td class="do-num">${fmt((p.stats||{})[k], d)}</td>`).join('')
+      : `<td class="pb-best">${top ? `${escHtml((typeof CFB!=='undefined' && CFB && CFB.labels && CFB.labels[top])||top)} <b>${Math.round(p.pct[top])}</b>` : ''}</td>`;
+    return `<tr title="${escAttr(tip)}">
+      <td class="do-pick">${pos==='ALL' ? p.rank : p.pos_rank}</td>
+      <td class="pb-name"><b>${escHtml(p.name)}</b><span class="pb-sub">${escHtml(p.college||'')}${p.level==='FCS'?' · FCS':''}</span></td>
+      <td class="do-num"><span class="pb-pos pb-pos-${p.pos}">${p.pos}</span></td>
+      <td class="do-num do-wide">${PB_YEAR[p.year]||'—'}</td><td class="do-num do-wide">${_pbHt(p.ht)}${p.wt?` · ${p.wt}`:''}</td>
+      ${stats}<td class="do-num"><span class="sr-badge ${_pbScoreCls(p.score)}">${Math.round(p.score)}</span></td></tr>`;
+  }).join('');
+  const statTh=cols ? cols.map(([,l])=>`<th>${l}</th>`).join('') : '<th class="do-th-l">BEST TRAIT (PCT)</th>';
+  const more=list.length>25 ? `<button class="btn-ghost pb-more" onclick="prospectBoardMore()">${_pbAll?'Show the top 25':`Show all ${list.length}`}</button>` : '';
+  return `<div id="pbBoard" class="pb-board">
+    <div class="po-head pb-head"><b>${escHtml(String(B.class))} prospect board</b><span>QB · RB · WR · TE on ${escHtml(String(B.season))} college production${B.through_week?` · through week ${B.through_week}`:''}</span></div>
+    <div class="pb-chips">${chips}</div>
+    <div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
+    <table class="sr-league-table do-table pb-table"><thead><tr><th>${pos==='ALL'?'RK':'POS RK'}</th><th class="do-th-team">PLAYER</th><th>POS</th><th class="do-wide">YR</th><th class="do-wide">HT · WT</th>${statTh}<th>SCORE</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>${more}
+    <div class="la-note la-note-min">A <b>production</b> board, built by TripleCrown from this season's college play-by-play: each player's numbers are percentiles against the final college seasons of players who reached the NFL, weighted toward efficiency, then scaled for the level of competition (power conference, rest of FBS, FCS). It does not know size-speed testing, film or scouting grades, so it will miss players the league loves for traits. Draft-eligible players only (three years out of high school), with a starter's workload. Offensive linemen and defenders are not here: college play-by-play does not credit a snap to them. Rebuilt weekly${B.built?`, last on ${escHtml(B.built)}`:''}. Hover a row for every percentile.</div>
+  </div>`;
 }
 // TC Rating cache, keyed on the board array's IDENTITY: a rebuilt board is a new
 // array, so invalidation is automatic and computing the key costs nothing. The

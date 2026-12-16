@@ -7,6 +7,7 @@ const code=fs.readFileSync(path.join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
   order:nflDraftOrder, needs:nflDraftNeeds, render:renderNflDraftOrder, traded:NFL_DRAFT_TRADED_R1, tabs:SOS_CHART_TABS,
   advTab, tabNow:advTabNow, catTabs:renderCategoryTabs,
+  board:renderProspectBoard, boardPos:(k)=>{ _pbPos=k; _pbAll=false; }, boardAll:(b)=>{ _pbAll=b; }, setBoard:(b)=>{ PROSPECTS=b; _prospectsTried=true; },
   load:(season, csv)=>{ _weeklyOppBySeason[String(season)]=_parseWeeklySchedule(csv, String(season)); _nflpoMemo={}; _nfldoMemo={}; },
   set:(o)=>{ if(o.nv) NFLVERSE=o.nv; if(o.contracts) CONTRACTS=o.contracts; if(o.players) sleeperPlayers=o.players; if(o.year){ TC_SEASON.year=o.year; } _nfldnMemo={}; },
   divs:SIDEBAR_DIVISIONS, sos:()=>{ SOS={BUF:{rank:1}}; },
@@ -117,6 +118,30 @@ html=app.render('2026');
 chk(!/TOP NEEDS/.test(html) && (html.match(/class="do-pick"/g)||[]).length===32, 'a past season: the order without needs');
 app.load('2031', ''); 
 chk(/Loading the 2031 schedule|starts once/.test(app.render('2031')), 'no results yet: a plain holding line');
+
+console.log('=== the prospect board ===');
+app.setBoard(null);
+chk(app.board('2027')==='', 'no board file: the page simply has no board (after the fetch was tried)');
+const mk=(i,pos)=>({rank:i, pos_rank:i, id:String(i), name:`Player ${pos} ${i}`, pos, college:i%7?'Ohio State':'Montana', conf:i%7?'Big Ten':'Big Sky', level:i%7?'P4':'FCS', year:3, ht:74, wt:210,
+  games:12, sched:i%7?60:null, score:95-i, raw:95-i, pct:{epa_play:90-i, succ:70}, stats:{rec:60+i, rec_yds:900+i, rec_td:8, ypr:15.2, tgt_share:28.4, yptpa:2.61, dominator:33.3, comp_pct:66.1, pass_yds:3100, pass_td:28, int:6, ypa:8.4, rush_yds:300}});
+const bd={schema:'cfb_board_v1', class:2027, season:2026, through_week:15, built:'2026-12-16', players:[]};
+for(let i=1;i<=40;i++) bd.players.push(mk(i, ['QB','RB','WR','TE'][i%4]));
+app.setBoard(bd); app.boardPos('ALL');
+let bh=app.board('2027');
+chk(/2027 prospect board/.test(bh) && /through week 15/.test(bh), 'titled for the class and dated to the college week');
+chk((bh.match(/class="pb-name"/g)||[]).length===25 && /Show all 40/.test(bh), 'the top 25, with a way to the rest');
+app.boardAll(true);
+chk((app.board('2027').match(/class="pb-name"/g)||[]).length===40, 'show all lists everybody');
+app.boardPos('WR'); bh=app.board('2027');
+chk((bh.match(/class="pb-name"/g)||[]).length===10 && !/Player QB/.test(bh) && /<th>Y\/R<\/th>/.test(bh) && /POS RK/.test(bh), 'a position filter: only that position, with its own stat columns');
+chk(/sr-cat pb-chip active[^>]*prospectBoardPos\('WR'\)/.test(bh), 'the chosen chip is lit');
+app.boardPos('ALL'); bh=app.board('2027');
+chk(/Montana · FCS/.test(bh) && /scaled down for the level of competition/.test(bh), 'a small-school player is marked and the hover says his score is scaled');
+chk(/production<\/b> board/.test(bh) && /does not know size-speed testing, film or scouting grades/.test(bh) && /Offensive linemen and defenders are not here/.test(bh), 'the note says what the board is and what it cannot see');
+chk(app.board('2028')==='', 'a board for a different draft is not shown');
+app.set({year:2026});
+season(2026, [['BUF','MIA'],['HOU','TEN'],['MIA','TEN',null]]);
+chk(/id="pbBoard"/.test(app.render('2026')), 'the board sits on the Draft Order page');
 
 console.log('=== the Advanced tab ===');
 chk(app.tabs.includes('draft'), 'draft is one of the league pages');
