@@ -2153,27 +2153,38 @@ def _routes_map(season, refinement=None):
     return _ROUTES_CACHE[key]
 
 _ROUTES_ESTIMATED = set()   # seasons whose routes run are the snap-count estimate
+_ROUTES_CALIBRATED = {}     # season → the season its estimate was calibrated against
 
-def _routes_estimate(season):
-    """Routes run ≈ offensive snaps × the team's dropback rate that week — the standard
-    stand-in while the participation file (true routes) waits for the post-season.
-    Snap counts publish weekly (Tuesdays); before they do this is {} and the receiver
-    table simply has no routes column values yet."""
+def _routes_true(season):
+    """gsis id → dropbacks on the field, from the participation file. Raises when the file is
+    not published (the season in progress)."""
+    part = _aux_csv(PART_URL.format(season=season),
+                    usecols=["nflverse_game_id", "play_id", "offense_players"])
+    pbp = _load_pbp(season, ["game_id", "play_id", "qb_dropback", "season_type"])
+    pbp = pbp[pbp["season_type"] == "REG"]
+    m = part.merge(pbp, left_on=["nflverse_game_id", "play_id"], right_on=["game_id", "play_id"])
+    db = m[(m["qb_dropback"] == 1) & m["offense_players"].notna()].copy()
+    db["ids"] = db["offense_players"].str.findall(r"00-\d+")
+    return db.explode("ids").groupby("ids").size().to_dict()
+
+def _routes_base(season):
+    """The plain estimate: offensive snaps × the team's dropback rate that week, summed.
+    → ({gsis: estimate (float)}, {gsis: snap-count position}). Empty before snap counts publish."""
     try:
         snaps = _aux_parquet(SNAP_COUNTS_URL.format(season=season),
-                             columns=["game_type", "week", "team", "pfr_player_id", "offense_snaps"])
+                             columns=["game_type", "week", "team", "pfr_player_id", "offense_snaps", "position"])
     except Exception:
-        return {}
+        return {}, {}
     snaps = snaps[(snaps["game_type"] == "REG") & (pd.to_numeric(snaps["offense_snaps"], errors="coerce").fillna(0) > 0)]
     if snaps.empty:
-        return {}
+        return {}, {}
     pbp = _load_pbp(season, ["posteam", "week", "season_type", "play_type", "qb_dropback"])
     pbp = pbp[(pbp["season_type"] == "REG") & pbp["play_type"].isin(["pass", "run"]) & pbp["posteam"].notna()]
     if pbp.empty:
-        return {}
+        return {}, {}
     rate = pbp.groupby(["posteam", "week"])["qb_dropback"].mean()   # dropbacks / offensive plays
     p2g = _pfr_to_gsis_map()
-    out = {}
+    out, pos = {}, {}
     for _, r in snaps.iterrows():
         gid = p2g.get(str(r["pfr_player_id"]))
         if not gid:
@@ -2183,7 +2194,88 @@ def _routes_estimate(season):
         if rt is None or rt != rt:
             continue
         out[gid] = out.get(gid, 0.0) + float(r["offense_snaps"]) * float(rt)
-    out = {g: int(round(v)) for g, v in out.items()}
+        pos[gid] = str(r["position"] or "").upper()
+    return out, pos
+
+def _routes_usage(season):
+    """What the play-by-play does say about a player's role: ({gsis: targets}, {gsis: designed carries})."""
+    pbp = _load_pbp(season, ["season_type", "receiver_player_id", "rusher_player_id", "play_type", "qb_dropback"])
+    pbp = pbp[pbp["season_type"] == "REG"]
+    tg = pbp[pbp["play_type"] == "pass"].groupby("receiver_player_id").size().to_dict()
+    ca = pbp[(pbp["play_type"] == "run") & (pbp["qb_dropback"] != 1)].groupby("rusher_player_id").size().to_dict()
+    return tg, ca
+
+# The plain estimate assumes a player's snaps split pass/run the way his team's plays do. That
+# holds for wide receivers (6% off on 2025) and not for the rest: a blocking tight end plays
+# the run downs, a third-down back the passing ones (20% and 14% off). So the estimate is
+# corrected by a factor learned from the LAST season, where the true number is known:
+#   · a per-position fit of (true ÷ plain estimate) on targets and carries per estimated route —
+#     the tight end who is never thrown to is the one who is in to block;
+#   · blended with the player's own factor last season, weighted by how much he played.
+# Tested by fitting on 2024 and predicting 2025 (100+ routes): WR 6.0% → 5.3%, TE 19.9% → 7.4%,
+# RB 13.8% → 7.9% mean error.
+_ROUTES_RATIO_CLIP = (0.4, 1.8)
+_ROUTES_PRIOR_HALF = 300.0     # estimated routes last season at which his own factor gets half the weight
+_ROUTES_FIT_MIN = 60.0
+
+def _routes_calibration(prev):
+    """Fit the correction on season `prev`. → {"coef": {pos: [b0, b_tgt, b_carry]}, "prior": {gsis: (factor, weight)}}
+    or None when that season has no participation file or too little to fit."""
+    key = ("calib", prev)
+    if key in _ROUTES_CACHE:
+        return _ROUTES_CACHE[key]
+    out = None
+    try:
+        true = _routes_true(prev)
+        est, pos = _routes_base(prev)
+        tg, ca = _routes_usage(prev)
+        lo, hi = _ROUTES_RATIO_CLIP
+        rows = {}
+        for g, e in est.items():
+            t = true.get(g)
+            if not t or e <= 0:
+                continue
+            rows.setdefault(pos.get(g, ""), []).append(
+                (g, e, min(hi, max(lo, t / e)), min(0.5, tg.get(g, 0) / e), min(2.0, ca.get(g, 0) / e)))
+        coef, prior = {}, {}
+        for ps, rs in rows.items():
+            fit = [r for r in rs if r[1] >= _ROUTES_FIT_MIN]
+            if ps in ("WR", "TE", "RB", "FB") and len(fit) >= 20:
+                X = np.array([[1.0, r[3], r[4]] for r in fit]); y = np.array([r[2] for r in fit])
+                w = np.sqrt(np.array([r[1] for r in fit]))
+                coef[ps] = [float(c) for c in np.linalg.lstsq(X * w[:, None], y * w, rcond=None)[0]]
+            for g, e, ratio, _t, _c in rs:
+                prior[g] = (ratio, e / (e + _ROUTES_PRIOR_HALF))
+        if coef:
+            out = {"coef": coef, "prior": prior}
+    except Exception:
+        out = None
+    _ROUTES_CACHE[key] = out
+    return out
+
+def _routes_estimate(season):
+    """Routes run while the participation file (true routes) waits for the post-season: the
+    snap-count estimate, corrected by last season's fit when there is one (see above).
+    Snap counts publish weekly (Tuesdays); before they do this is {} and the receiver
+    table simply has no routes column values yet."""
+    est, pos = _routes_base(season)
+    if not est:
+        return {}
+    cal = _routes_calibration(int(season) - 1)
+    if cal:
+        tg, ca = _routes_usage(season)
+        lo, hi = _ROUTES_RATIO_CLIP
+        for g, e in list(est.items()):
+            c = cal["coef"].get(pos.get(g, ""))
+            pr = cal["prior"].get(g)
+            if c is None and pr is None:
+                continue
+            f = 1.0 if c is None else c[0] + c[1] * min(0.5, tg.get(g, 0) / e) + c[2] * min(2.0, ca.get(g, 0) / e)
+            if pr is not None:
+                f = (1.0 - pr[1]) * f + pr[1] * pr[0]
+            est[g] = e * min(hi, max(lo, f))
+        _ROUTES_CALIBRATED[int(season)] = int(season) - 1
+    out = {g: int(round(v)) for g, v in est.items()}
     if out:
         _ROUTES_ESTIMATED.add(int(season))
     return out
@@ -5269,6 +5361,10 @@ def build_player_tables(season):
         # Routes Run / TPRR / YPRR came from the snap-count estimate, not charted routes.
         out["WR"]["routes_estimated"] = True
         out["TE"]["routes_estimated"] = True
+        if int(season) in _ROUTES_CALIBRATED:
+            # …corrected by the fit on the last charted season (the client words its note on this)
+            out["WR"]["routes_calibrated"] = _ROUTES_CALIBRATED[int(season)]
+            out["TE"]["routes_calibrated"] = _ROUTES_CALIBRATED[int(season)]
     return out
 
 

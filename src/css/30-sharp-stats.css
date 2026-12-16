@@ -132,3 +132,10 @@
 .sr-league-seasons{margin:6px 0 0;flex-wrap:wrap;}
 .sr-td-spark{display:block;margin:2px auto 0;line-height:0;}
 .sr-td-spark .sr-spark{width:48px;height:13px;}
+
+/* the ≈ on an estimated stat is a button: tap it for how the number was worked out */
+.sr-est[data-est]{cursor:pointer;padding:3px 5px;margin:-3px -3px -3px 1px;border-radius:6px;}
+.sr-est-title[data-est]{margin:0 0 0 8px;padding:1px 5px;}
+.sr-est[data-est]:hover{background:rgba(255,255,255,.08);}
+.tc-est-foot{margin-top:8px;font-size:11px;color:var(--muted);}
+@media (pointer:coarse){ .sr-est[data-est]:not(.sr-est-title){padding:7px 8px;margin:-7px -6px -7px -1px;font-size:12px;} }

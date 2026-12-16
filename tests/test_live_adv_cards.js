@@ -88,7 +88,9 @@ chk(/Sub Package Rate<span class="sr-est"[^>]*>≈<\/span>/.test(html) && !/Blit
 chk(/sr-card sr-card-pending"><div class="sr-card-title">Coverage \(man\/zone\)<\/div>\s*<div class="sr-empty">Coverage charting/.test(html), 'the coverage card says it publishes after the season');
 app.setStarted(false);
 chk(!app.tables().coverage, 'no pending cards for a completed season');
-chk(/if\(baseTbl\.pending\)\{[\s\S]{0,400}sr-desc">\$\{escHtml\(baseTbl\.pending\)\}/.test(code) && /SRC\[k\]\.estimated\?'<span class="sr-est"/.test(code), 'the league view shows the pending note under the tabs and marks an inferred table\'s tab ≈');
+chk(/Sub Package Rate<span class="sr-est" role="button"[^>]*data-est="[^"]+"[^>]*onclick="tcEstPop\(event\)"/.test(html) && /sr-est-title" role="button"[^>]*onclick="tcEstPop\(event\)"/.test(html), 'every ≈ is a button that opens how the number was estimated (a hover title does nothing on a phone)');
+chk(/function tcEstPop\(ev\)\{[\s\S]{0,300}tcPopShow\(/.test(code) && /sumerView\.est\.note/.test(code) && /routes_calibrated/.test(code), 'the rankings header\'s routes ≈ opens the same popover, worded by whether the estimate was calibrated');
+chk(/if\(baseTbl\.pending\)\{[\s\S]{0,400}sr-desc">\$\{escHtml\(baseTbl\.pending\)\}/.test(code) && /SRC\[k\]\.estimated\?tcEstMark\(/.test(code), 'the league view shows the pending note under the tabs and marks an inferred table\'s tab ≈');
 
 console.log('=== the rollover: the Advanced season follows what the seed has ===');
 app.setNV({'2025':{team:{offense:{columns:['EPA/Play'],teams:{}}}}}); app.setYear(2026); app.setStarted(false); app.setActive('proj'); app.setSharp(2026);
