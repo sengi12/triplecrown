@@ -223,6 +223,19 @@ jobs:
           set -o pipefail
           python3 tools/draft_corpus.py refresh --out seeds/market_model.json 2>&1 | tail -25
 
+      # Weekly, by the tool's own clock (it is a no-op while the board on disk is under six
+      # days old): next spring's draft class as a production board for the Draft Order page.
+      # It downloads this college season's play-by-play (~110 MB) when it does run, which is
+      # why it keeps its own clock instead of riding every refresh. continue-on-error: a
+      # failed build keeps last week's board and must not take the seed refresh down.
+      - name: Refresh prospect board (weekly)
+        if: steps.probe.outputs.stale == 'true' && github.event.inputs.dry_run != 'true'
+        timeout-minutes: 20
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/refresh_prospect_board.py 2>&1 | tail -12
+
       # Daily (on elapsed time — see the probe step; it used to be pinned to the 06:37 cron
       # slot, which mostly never arrived): re-crawl real Sleeper dynasty trades and re-fit the
       # tradesourced blend the League
