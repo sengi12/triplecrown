@@ -46,6 +46,35 @@ chk(percentiles.rank(ref, "WR", "dominator", 49) == 100.0 and percentiles.rank(r
 mid = percentiles.rank(ref, "WR", "dominator", 29.5)
 chk(45 <= mid <= 55, "the middle of the pool ranks about 50")
 
+print("=== unit context for linemen and defenders ===")
+import pandas as pd  # noqa: E402
+from src.cfb import def_unit, ol_unit  # noqa: E402
+rows = []
+for team, yards, sack_every in (("Stout", 1, 5), ("Soft", 7, 50)):
+    for i in range(400):
+        is_pass = i % 2 == 0
+        sack = is_pass and i % (2 * sack_every) == 0
+        rows.append({"pos_team": "Opp" + team, "def_pos_team": team, "conference": "SEC", "home_team": team, "away_team": "Opp" + team,
+                     "home_team_pregame_elo": 1600, "away_team_pregame_elo": 1500, "rush": 0 if is_pass else 1, "pass": 1 if is_pass else 0,
+                     "sack": 1 if sack else 0, "pass_attempt": 1 if is_pass and not sack else 0, "completion": 1 if is_pass and not sack and i % 4 == 0 else 0,
+                     "yards_gained": -6 if sack else yards, "EPA": (yards - 4) / 10, "success": 1 if yards > 4 else 0, "garbage": False})
+        rows.append(dict(rows[-1], pos_team=team, def_pos_team="Opp" + team))
+units = def_unit.unit_table(pd.DataFrame(rows))
+chk(set(units) >= {"Stout", "Soft"} and units["Stout"]["plays"] == 400, "one row per defense, counted on the snaps it defended")
+chk(units["Stout"]["epa"] < units["Soft"]["epa"] and units["Stout"]["pct"]["epa"] > units["Soft"]["pct"]["epa"], "allowing less ranks higher")
+chk(units["Stout"]["sack"] > units["Soft"]["sack"] and units["Stout"]["pct"]["sack"] > units["Soft"]["pct"]["sack"], "more sacks ranks higher")
+chk(units["Stout"]["opp_elo"] == 1500 and units["Stout"]["pool"] == "FBS", "the schedule is the offenses it faced, and the pool is its division")
+chk(all(set(u["pct"]) == {m for m, _ in def_unit.METRICS} for u in units.values()), "every metric has a percentile")
+prospects._UNITS.clear()
+prospects._UNITS[2026] = {"ol": {"Stout": {"ly": 3.1, "pct": {"ly": 80}}}, "def": units, "teams": {"1": "Stout", "2": "Stout", "3": "Nowhere"}, "years": {"1": 3}}
+b = {"scout": {"players": [{"id": "1", "pos": "EDGE"}, {"id": "2", "pos": "OT"}, {"id": "3", "pos": "CB"}, {"id": "1", "pos": "WR"}]}}
+prospects.attach_units(b)
+sp = b["scout"]["players"]
+chk(sp[0]["def_unit"]["seasons"][0]["team"] == "Stout" and sp[0]["def_unit"]["schema"] == def_unit.SCHEMA and sp[0]["year"] == 3, "a defender gets his defense's seasons, and his class year")
+chk(sp[1]["ol_unit"]["seasons"][0]["ly"] == 3.1 and sp[1]["ol_unit"]["schema"] == ol_unit.SCHEMA and "def_unit" not in sp[1], "a lineman gets his line's")
+chk("def_unit" not in sp[2] and "ol_unit" not in sp[3] and "def_unit" not in sp[3], "no row for a team without a table; none for a skill player")
+prospects._UNITS.clear()
+
 print("=== the tool's clock ===")
 sys.path.insert(0, "tools")
 import refresh_prospect_board as tool  # noqa: E402
@@ -81,6 +110,13 @@ if os.path.exists(path):
         sp = b["scout"]["players"]
         chk([p["rank"] for p in sp] == sorted(p["rank"] for p in sp) and all(p.get("name") and p.get("pos") for p in sp), "scouting rows are in rank order with a name and a position")
         chk(not any("analysis" in p or "text" in p for p in sp), "none of the source's written reports are shipped")
+        line = [p for p in sp if p["pos"] in prospects.OL_SCOUT]
+        dfn = [p for p in sp if p["pos"] in def_unit.DEF_POSITIONS]
+        chk(sum("ol_unit" in p for p in line) >= len(line) * .7 and sum("def_unit" in p for p in dfn) >= len(dfn) * .7, "most ranked linemen and defenders carry unit context")
+        chk(all(isinstance(p["grade"], (int, float)) for p in sp if "grade" in p), "a scouting grade, where published, is a number")
+    proj = [p for p in ps if p.get("prospect")]
+    chk(all(p.get("scout_rank") == p["prospect"]["pick"] and p["prospect"]["projected"] and 0 < p["prospect"]["prob"] < 1 for p in proj), "a projected hit chance exists only off a scouting rank, and says it is projected")
+    chk(all(str(b["season"]) in p.get("seasons", {}) and "log" not in p["seasons"][str(b["season"])] for p in ps), "every production row has its season table, without game logs")
 else:
     print("  (no board file in this checkout — shape checks skipped)")
 

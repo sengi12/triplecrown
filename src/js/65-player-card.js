@@ -334,6 +334,17 @@ function openPlayerCard(nameOrId, pos, team){
     pid = /^[A-Z]{2,4}$/.test(asCode) ? asCode
         : (team && /^[A-Z]{2,4}$/.test(String(team).toUpperCase()) ? String(team).toUpperCase() : null);
   }
+  else if(typeof isProspectPid==='function' && isProspectPid(nameOrId)){
+    // A draft prospect (cfb<ESPN college id>): not in Sleeper's map, so he is added to it
+    // from the prospect board, which may still be on its way down.
+    if(!prospectEnsure(nameOrId)){
+      if(typeof PROSPECTS!=='undefined' && !PROSPECTS && typeof ensureProspectBoard==='function'){
+        ensureProspectBoard().then(ok=>{ if(ok && prospectEnsure(nameOrId)) openPlayerCard(nameOrId,pos,team); else toast('No stats available for that player','err'); });
+      } else toast('No stats available for that player','err');
+      return;
+    }
+    pid = String(nameOrId);
+  }
   else if(nameOrId && /^\d+$/.test(String(nameOrId))) pid = String(nameOrId);
   else pid = resolvePlayerId(nameOrId, pos) || resolvePlayerIdLoose(nameOrId, pos, team);
   if(!pid){ toast('No stats available for that player','err'); return; }
@@ -450,6 +461,9 @@ function renderPlayerCardShell(pid, pos, team){
   const age = (p.age!=null) ? (Number.isInteger(p.age)?p.age:(Math.round(p.age*10)/10)) : '–';
   const _ye = (typeof tcYearsExpFor==='function') ? tcYearsExpFor(p) : p.years_exp;
   const exp = _ye!=null ? (_ye===0?'R':_ye) : '–';
+  // A draft prospect: college photo, school and class where the NFL facts would go, and none
+  // of the name-keyed NFL bands (a contract or trade value found by name would be another man's).
+  const pro = p.prospect ? p : null;
   // Height: Sleeper stores total inches (e.g. "76") or sometimes a string; render as 6'4".
   const height = _fmtHeight(p.height);
   const weight = p.weight!=null && p.weight!=='' ? `${p.weight} lbs` : '–';
@@ -458,7 +472,8 @@ function renderPlayerCardShell(pid, pos, team){
   // Photo fallback chain is centralized in hsPack() so this hero matches every other surface.
   // Keep the pcard's ESPN fallback augmentation for unresolved rookies after lookups complete.
   const eid = p.espn_id||null;
-  const heroPack = (typeof hsPack==='function') ? hsPack({player_id:pid, name, pos:posc, team:tm}) : {src:hsURL({player_id:pid,pos:posc}), fallbacks:[]};
+  const heroPack = pro ? {src:ESPN_HEADSHOT('college-football', pro.cfb_id), fallbacks:[]}
+    : (typeof hsPack==='function') ? hsPack({player_id:pid, name, pos:posc, team:tm}) : {src:hsURL({player_id:pid,pos:posc}), fallbacks:[]};
   const heroFallbacks = (heroPack.fallbacks||[]).slice();
   if(eid){
     const extra=[ESPN_HEADSHOT('nfl',eid), ESPN_HEADSHOT('college-football',eid)];
@@ -476,8 +491,8 @@ function renderPlayerCardShell(pid, pos, team){
   const metaItem=(label,val)=> (val==null||val==='–'||val==='') ?
     `<div class="pcard-meta-item"><span class="pcard-meta-label">${label}</span><span class="pcard-meta-val pcard-meta-empty">–</span></div>` :
     `<div class="pcard-meta-item"><span class="pcard-meta-label">${label}</span><span class="pcard-meta-val">${val}</span></div>`;
-  const contractBand = contractSummaryHTML(name);
-  const ktcBand = ktcLinkHTML(name, posc);
+  const contractBand = pro ? '' : contractSummaryHTML(name);
+  const ktcBand = pro ? '' : ktcLinkHTML(name, posc);
   const noteCount = playerNoteCount(pid, posc, tm);
   // Sleeper-style hero: an injury BANNER across the top; the name stacked on two lines; the
   // headshot large and anchored to the hero's bottom edge on the flat team color; a dark
@@ -494,23 +509,30 @@ function renderPlayerCardShell(pid, pos, team){
         <div class="pcard-plate-team">${tm?escHtml(nick).toUpperCase():''}</div>
         <div class="pcard-plate-sub">${posc?`<span class="pcard-plate-pos pos-${posc}-t">${posc}</span>`:''}${tm?` · ${tm}`:''}${jersey?` · <span class="pcard-jersey">${jersey}</span>`:''}</div>
       </div>`;
+  const proLogo = (pro && typeof cfbCollegeLogo==='function') ? cfbCollegeLogo(college) : '';
+  const heroLogoStyle = pro ? (proLogo ? `background-image:url('${proLogo}')` : '')
+    : (tm ? `background-image:url('${(typeof NFL_LOGO_HI==='function'?NFL_LOGO_HI:NFL_LOGO)(tm)}')` : '');
+  const plate = pro ? `<div class="pcard-team-plate">
+        <div class="pcard-plate-team">${escHtml(String(p.college||'Prospect')).toUpperCase()}</div>
+        <div class="pcard-plate-sub">${posc?`<span class="pcard-plate-pos pos-${posc}-t">${posc}</span>`:''} · ${escHtml(String(pro.draft_class||''))} draft</div>
+      </div>` : teamPlate;
   const html = `
-    <div class="pcard" onclick="event.stopPropagation()">
+    <div class="pcard${pro?' pcard-prospect':''}" onclick="event.stopPropagation()">
       <div class="pcard-hero pcard-hero-v2" style="${heroStyle}">
         ${injBanner}
         <div class="pcard-hero-row">
           <div class="pcard-hero-shot">
             <img src="${heroPack.src||''}" class="pcard-hero-img" data-fallbacks="${heroFallbacks.join('|')}" onerror="pcardImgFallback(this)">
           </div>
-          <div class="pcard-hero-logo" style="${tm?`background-image:url('${(typeof NFL_LOGO_HI==='function'?NFL_LOGO_HI:NFL_LOGO)(tm)}')`:''}"></div>
+          <div class="pcard-hero-logo" style="${heroLogoStyle}"></div>
           <div class="pcard-hero-main">
             <div class="pcard-name">${nameHtml}</div>
-            <div class="pcard-sub">${typeof tcOwnerChip==='function'?tcOwnerChip(pid, name):''}</div>
+            <div class="pcard-sub">${pro?'':(typeof tcOwnerChip==='function'?tcOwnerChip(pid, name):'')}</div>
             <div class="pcard-meta">
               ${metaItem('AGE', age)}
               ${metaItem('HT', height)}
               ${metaItem('WT', weight)}
-              ${metaItem('EXP', exp)}
+              ${pro ? metaItem('CLASS', pro.class_year||'–') : metaItem('EXP', exp)}
               ${(()=>{ // the school's LOGO where we know it — the text name is the fallback
                 const u=(typeof cfbCollegeLogo==='function' && college && college!=='–')?cfbCollegeLogo(college):'';
                 if(!u) return metaItem('COLLEGE', college==null?college:escHtml(String(college)));
@@ -521,7 +543,7 @@ function renderPlayerCardShell(pid, pos, team){
           </div>
         </div>
         <div class="pcard-hero-foot">
-          ${teamPlate}
+          ${plate}
           <div class="pcard-hero-draft" id="pcardHeroDraft"></div>
           ${ktcBand}
         </div>
@@ -649,16 +671,18 @@ async function loadPlayerCardData(pid, pos, team){
   //            none of them, which is exactly why `!isSkill` must never be used as a stand-in
   //            for "is a defender" (that bug titled kicker gamelogs "DEFENSE").
   const isSkill = ['QB','RB','WR','TE'].includes(posc);
-  const isOl = ['LT','LG','C','RG','RT','OL','G','T','OT','OG'].includes(posc);
-  const isDefense = ['DE','DT','NT','DL','LB','MLB','OLB','ILB','WLB','SLB','DB','CB','S','FS','SS'].includes(posc);
-  pcardState = {pid, posc, team, isSkill, isOl, isDefense};
+  const isOl = ['LT','LG','C','RG','RT','OL','G','T','OT','OG','IOL'].includes(posc);
+  const isDefense = ['DE','DT','NT','DL','EDGE','LB','MLB','OLB','ILB','WLB','SLB','DB','CB','S','FS','SS'].includes(posc);
+  const isProspect = !!(typeof isProspectPid==='function' && isProspectPid(pid));
+  pcardState = {pid, posc, team, isSkill, isOl, isDefense, isProspect};
   const restoring = !!(pcardRestoreState && String(pcardRestoreState.pid)===String(pid));
   // Rookies default to college only while they have no NFL games — once the season
   // kicks off they're pros with a live game log, and College stays one tap away.
   pcardStatsMode = (isOl && typeof pcardOlAvailable==='function' && pcardOlAvailable(pid))
     ? 'olgrades'
     : ((isRookiePlayer(pid) && !(typeof hasSeasonStarted==='function' && hasSeasonStarted())) ? 'college' : 'pro');
-  if(restoring && pcardRestoreState.mode){
+  if(isProspect) pcardStatsMode = 'college';      // he has no NFL anything yet
+  if(restoring && pcardRestoreState.mode && !isProspect){
     pcardStatsMode = pcardRestoreState.mode;
   }
   if(!restoring){
@@ -683,6 +707,13 @@ async function loadPlayerCardData(pid, pos, team){
 // independent of which stats source is showing. Uses the cached ESPN athlete-id + draft lookups.
 async function loadPcardDraft(pid){
   try{
+    if(typeof isProspectPid==='function' && isProspectPid(pid)){
+      // No draft slot yet (and a by-name NFL lookup could find somebody else): where the
+      // scouting board has him instead.
+      const el0 = document.getElementById('pcardHeroDraft');
+      if(el0) el0.innerHTML = prospectHeroLine(pid);
+      return;
+    }
     const aid = await resolveEspnAthleteId(pid, (sleeperPlayers[pid]||{}).name, 'nfl');
     const info = aid ? await fetchEspnDraftInfo(aid) : null;
     const el = document.getElementById('pcardHeroDraft');
@@ -714,6 +745,7 @@ function renderPcardStatTabs(){
   // News: only once Sleeper's feed has notes for him (the fetch starts here; the tab row
   // repaints itself when the feed lands), so the card still opens on the stats.
   const newsTab = (typeof pcardNewsAvailable==='function' && pcardNewsAvailable(pcardState.pid)) ? tab('news','News','news') : '';
+  if(pcardState.isProspect){ el.innerHTML = tab('college','College','ncaa'); return; }
   el.innerHTML = tab('pro','NFL','nfl',true) + tab('college','College','ncaa',true) + passingTab + qbOlTab + rbFanTab + olTab + routesTab + newsTab;
 }
 // ── "vs projection" drop-down: the live season's pace chips (the busy strip of

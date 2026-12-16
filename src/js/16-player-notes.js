@@ -404,9 +404,11 @@ function noteOpenPicker(info){
 
 function noteTargetFromArgs(nameOrId, pos, team){
   const pid = String(nameOrId||'');
-  const p = (typeof sleeperPlayers!=='undefined' && sleeperPlayers && /^\d+$/.test(pid) && sleeperPlayers[pid]) ? sleeperPlayers[pid] : null;
+  // A Sleeper id, or a draft prospect's (cfb<id>) — both are keys of the player map.
+  const isId = /^(cfb)?\d+$/.test(pid);
+  const p = (typeof sleeperPlayers!=='undefined' && sleeperPlayers && isId && sleeperPlayers[pid]) ? sleeperPlayers[pid] : null;
   return {
-    player_id: /^\d+$/.test(pid) ? pid : (p && p.player_id) || '',
+    player_id: isId ? pid : (p && p.player_id) || '',
     name: (p && p.name) || String(nameOrId||''),
     pos: String(pos|| (p && p.pos) || ''),
     team: String(team|| (p && p.team) || ''),
