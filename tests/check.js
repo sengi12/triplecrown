@@ -25244,7 +25244,7 @@ function renderRankings(){
         </div>
       </div>
     </div>
-    <div class="card card-flush">
+    <div class="card card-flush rank-main-card">
       ${following ? (()=>{
         const bannerOpen = typeof draftBannerOpen!=='undefined' && draftBannerOpen;
         const done = typeof _draftDone!=='undefined' && _draftDone;
@@ -41677,7 +41677,15 @@ function laTabViewHTML(key, s){
 
 // Re-render the analyzer once, next tick — used by async data arrivals so three parallel
 // loads don't paint three times.
+// A background repaint (a summary landing, the score poll) must not swap the card out from
+// under a finger: while a matchup swipe is in flight it is held and run when the swipe ends.
+var _laMuSwiping=false, _laInsRerenderHeld=false;
+function _laMuSwipeEnd(){
+  _laMuSwiping=false;
+  if(_laInsRerenderHeld){ _laInsRerenderHeld=false; _laInsRerender(); }
+}
 function _laInsRerender(){
+  if(_laMuSwiping){ _laInsRerenderHeld=true; return; }
   if(_laInsRerenderQueued) return;
   _laInsRerenderQueued = true;
   setTimeout(()=>{ _laInsRerenderQueued=false;
@@ -41838,11 +41846,31 @@ function laMuFocusStep(d, total){
   const cur=laState.muFocus!=null?laState.muFocus:0;
   laMuFocus(((cur+d)%total+total)%total);
 }
+// The neighbouring matchup's hero card as a detached element, for the swipe to pull in beside
+// the one on screen. Rendered through the view itself (focus moved, then put back) so it is
+// exactly the card the swipe lands on; the swing chart's "current chart" handles are restored.
+function _laMuNeighbourHero(d, total){
+  const s=(typeof leagueSnapshot!=='undefined') ? leagueSnapshot : null;
+  if(!s || typeof document==='undefined' || !document.createElement) return null;
+  const keep=laState.muFocus, cur=keep!=null?keep:0;
+  const sw=(typeof _laSwing!=='undefined' && _laSwing) ? {last:_laSwing.last, names:_laSwing.names, meta:_laSwing.meta} : null;
+  let html='';
+  try{ laState.muFocus=((cur+d)%total+total)%total; html=laMatchupView(s); }catch(e){ html=''; }
+  laState.muFocus=keep;
+  if(sw){ _laSwing.last=sw.last; _laSwing.names=sw.names; _laSwing.meta=sw.meta; }
+  if(!html) return null;
+  const box=document.createElement('div'); box.innerHTML=html;
+  const el=box.querySelector ? box.querySelector('.la-mu-hero') : null;
+  if(el && el.parentNode) el.parentNode.removeChild(el);
+  return el;
+}
+const LA_MU_SWIPE_GAP=12;
 function _laBindMuHeroSwipe(host){
   const hero=host && host.querySelector ? host.querySelector('.la-mu-hero') : null;
   if(!hero || hero._muSwipeBound) return;
   hero._muSwipeBound=true;
-  // Landing after a hero swipe: the fresh hero slides in from the side it was pulled toward.
+  // Landing after a hero swipe that had no neighbour to pull in (the fallback): the fresh
+  // hero slides in from the side it was pulled toward.
   if(laState._muSlideIn){
     const dir=laState._muSlideIn; laState._muSlideIn=null;
     const w=hero.offsetWidth||320;
@@ -41851,12 +41879,38 @@ function _laBindMuHeroSwipe(host){
   }
   const total=Number(hero.dataset.muTotal||0); if(total<2) return;
   let x0=null,y0=null,claimed=false;
+  // The two neighbours ride along beside the card: next on the right, previous on the left,
+  // built the first time the finger heads that way.
+  const ghosts={};
+  const ghostFor=(d)=>{
+    if(d in ghosts) return ghosts[d];
+    const g=_laMuNeighbourHero(d, total); ghosts[d]=g||null;
+    const par=hero.parentNode;
+    if(g && par){
+      par.classList.add('la-mu-swiping');
+      g.classList.add('la-mu-ghost');
+      g.style.top=hero.offsetTop+'px'; g.style.left=hero.offsetLeft+'px'; g.style.width=hero.offsetWidth+'px';
+      g.style.transition='none'; g.style.transform=`translateX(${d*(hero.offsetWidth+LA_MU_SWIPE_GAP)}px)`;
+      par.appendChild(g);
+    }
+    return ghosts[d];
+  };
+  const place=(dx, anim)=>{
+    const w=hero.offsetWidth||320, tr=anim?'transform .18s ease-out':'none';
+    hero.style.transition=tr; hero.style.transform=`translateX(${dx}px)`;
+    [1,-1].forEach(d=>{ const g=ghosts[d]; if(g){ g.style.transition=tr; g.style.transform=`translateX(${dx+d*(w+LA_MU_SWIPE_GAP)}px)`; } });
+  };
+  const clear=()=>{
+    [1,-1].forEach(d=>{ const g=ghosts[d]; if(g && g.parentNode) g.parentNode.removeChild(g); delete ghosts[d]; });
+    if(hero.parentNode) hero.parentNode.classList.remove('la-mu-swiping');
+  };
   hero.addEventListener('touchstart',e=>{ const t=e.touches[0];
     // Only the SCORE HEADER pages between matchups (team names, score, win bars, pager dots).
     // A swipe starting on the starters/bench rows falls through to the pane-swipe engine, so
     // the roster area changes VIEWS left/right like everywhere else in the Season tab.
     const hdr = e.target && e.target.closest && e.target.closest('.la-mu-fhead,.la-mu-fscore,.la-mu-fproj,.la-mu-pager');
     if(!hdr){ x0=null; return; }
+    if(_laMuSwiping) _laMuSwipeEnd();   // a swipe that never reported its end must not hold repaints
     x0=t.clientX; y0=t.clientY; claimed=false;
     hero.style.transition='none'; },{passive:true});
   hero.addEventListener('touchmove',e=>{
@@ -41865,8 +41919,10 @@ function _laBindMuHeroSwipe(host){
     if(!claimed && Math.abs(dx)>10 && Math.abs(dx)>Math.abs(dy)*1.4) claimed=true;
     if(claimed){
       e.stopPropagation();
-      // Follow the finger with a little resistance, same feel as the tab swipe.
-      hero.style.transform=`translateX(${Math.sign(dx)*Math.min(300,Math.abs(dx)*0.9)}px)`;
+      // The card follows the finger and the matchup it is heading for comes in beside it.
+      _laMuSwiping=true;
+      if(dx) ghostFor(dx<0?1:-1);
+      place(dx, false);
     }
   },{passive:true});
   const settle=(e)=>{
@@ -41874,14 +41930,14 @@ function _laBindMuHeroSwipe(host){
     const dx=t.clientX-x0, dy=t.clientY-y0; x0=null;
     if(claimed && Math.abs(dx)>55 && Math.abs(dx)>Math.abs(dy)*1.4){
       e.stopPropagation();
-      const w=hero.offsetWidth||320;
-      hero.style.transition='transform .16s ease-out';
-      hero.style.transform=`translateX(${dx<0?-w:w}px)`;
-      laState._muSlideIn = dx<0?1:-1;
-      setTimeout(()=>{ laMuFocusStep(dx<0?1:-1, total); }, 130);
-    } else {
-      hero.style.transition='transform .16s ease-out';
-      hero.style.transform='translateX(0px)';
+      const w=hero.offsetWidth||320, d=dx<0?1:-1, g=ghostFor(d);
+      place(-d*(w+LA_MU_SWIPE_GAP), true);
+      // with the neighbour already in place the landing needs no second slide
+      laState._muSlideIn = g ? null : d;
+      setTimeout(()=>{ clear(); _laMuSwiping=false; _laInsRerenderHeld=false; laMuFocusStep(d, total); }, 190);
+    } else if(claimed){
+      place(0, true);
+      setTimeout(()=>{ clear(); _laMuSwipeEnd(); }, 200);
     }
   };
   hero.addEventListener('touchend',settle,{passive:true});
@@ -41893,7 +41949,9 @@ function _laBindMuHeroSwipe(host){
 function laMatchupView(s){
   if(s.provider==='espn') return _laEspnInseasonNote();
   const wk=laMuWeek(), cur=laCurrentWeek();
-  const nxt=laNextWeek(), top=nxt||cur;
+  const nxt=laNextWeek();
+  // an earlier season of the league (the season picker) has every week to look back on
+  const top=(typeof laHistoricalSeason==='function' && laHistoricalSeason()) ? 17 : (nxt||cur);
   const weekSel = `<select class="la-tc-sel la-wk-sel" onchange="laSetMuWeek(this.value)">
     ${Array.from({length:top},(_,i)=>top-i).map(w=>`<option value="${w}" ${w===wk?'selected':''}>Week ${w}${w===cur?' · current':(w===nxt?' · next':'')}</option>`).join('')}
   </select>`;
@@ -47401,8 +47459,43 @@ function laSwingSummary(eid, state){
   }
   return c ? c.data : null;
 }
+// The board the chart replays. This season's comes from the Game Center; an earlier season of
+// the league (the season picker) reads that year's scoreboard into its own small cache, since
+// the Game Center only ever holds the season in progress.
+function laSwingSeason(){
+  const h=(typeof laHistoricalSeason==='function') ? laHistoricalSeason() : null;
+  return String(h || TC_SEASON.year);
+}
+function _laSwingPast(){ return laSwingSeason()!==String(TC_SEASON.year); }
+function laSwingBoard(wk){
+  if(!_laSwingPast()) return (typeof gcBoard==='function') ? gcBoard(wk) : null;
+  const season=laSwingSeason(), key=`${season}|${wk}`;
+  const st=(_laSwing.past=_laSwing.past||{boards:{}, fail:{}, busy:{}});
+  if(st.boards[key]) return st.boards[key];
+  if(!st.busy[key] && !st.fail[key] && typeof sleeperFetch==='function' && typeof TC_BOARD_URL==='function' && typeof tcParseBoard==='function'){
+    st.busy[key]=true;
+    sleeperFetch(TC_BOARD_URL(season, wk)).then(b=>{
+      const t=tcParseBoard(b);
+      if(Object.keys(t).length || (b && Array.isArray(b.events))) st.boards[key]=t; else throw new Error('no scoreboard');
+    }).catch(e=>{ st.fail[key]={at:Date.now(), n:1, msg:String((e&&e.message)||e||'')}; })
+      .finally(()=>{ st.busy[key]=false; if(typeof _laInsRerender==='function') _laInsRerender(); });
+  }
+  return null;
+}
+function laSwingBoardFail(wk){
+  if(_laSwingPast()){ const st=_laSwing.past; return (st && st.fail[`${laSwingSeason()}|${wk}`]) || null; }
+  return (typeof gcBoardFail==='function') ? gcBoardFail(wk) : null;
+}
+// "Try again": forget the failure and read the board now.
+function laSwingRetry(wk){
+  wk=Number(wk);
+  _laSwing.gaveUp={};
+  if(_laSwingPast()){ const st=_laSwing.past; if(st) delete st.fail[`${laSwingSeason()}|${wk}`]; }
+  else if(typeof _gc!=='undefined' && _gc && _gc.fail && typeof gcBoardKey==='function'){ const f=_gc.fail[gcBoardKey(wk)]; if(f) f.at=0; }
+  if(typeof laRerenderKeepScroll==='function') laRerenderKeepScroll(); else if(typeof _laInsRerender==='function') _laInsRerender();
+}
 function laSwingInputs(wk, a, b, o){
-  const board=(typeof gcBoard==='function') ? gcBoard(wk) : null;
+  const board=laSwingBoard(wk);
   if(!board) return {loading:'board'};
   const meta=o.meta, pm=o.pm, dvp=o.dvp;
   const starters=(row)=>(row.starters||[]).filter(x=>x&&x!=='0').map(String);
@@ -47439,14 +47532,27 @@ function laSwingSectionHTML(wk, a, b, o){
   const inp=laSwingInputs(wk, a, b, o||{});
   const head=(sub)=>`<div class="la-swing-head"><span class="la-ins-lbl">WIN CHANCE · HOW IT MOVED</span>${sub?`<span class="la-ins-sub">${sub}</span>`:''}<button class="la-swing-x" onclick="laSwingToggle()" title="Hide">×</button></div>`;
   if(inp.loading){
+    // ESPN did not answer (a VPN or a content blocker is the usual cause), or the wait ran out:
+    // say so and offer another go, instead of a "reading…" line that never ends.
+    const wkey=`${laSwingSeason()}|${wk}`;
+    const fail=laSwingBoardFail(wk);
+    if(fail || (_laSwing.gaveUp && _laSwing.gaveUp[wkey])){
+      return `<div class="la-swing">${head('')}<div class="la-swing-wait la-swing-fail">Couldn't reach ESPN for this week's play-by-play, so the chart can't be drawn. A VPN or content blocker is the usual cause. The scores above are not affected.
+        <button class="btn btn-ghost btn-sm" onclick="laSwingRetry(${Number(wk)})">Try again</button></div></div>`;
+    }
     // the board lands on the Game Center's own repaint, not the analyzer's: wait for it here,
-    // a look every second and a half for half a minute, and repaint once it is in
+    // a look every second and a half for half a minute, and repaint once it is in or has failed
     if(!_laSwing.boardWait && typeof setTimeout==='function'){
       let tries=0;
-      const look=()=>{ _laSwing.boardWait=null; const b=(typeof gcBoard==='function') ? gcBoard(wk) : null;
-        if(b){ if(typeof _laInsRerender==='function') _laInsRerender(); return; }
-        if(++tries<20) _laSwing.boardWait=setTimeout(look, 1500); };
+      const look=()=>{ _laSwing.boardWait=null;
+        const b=laSwingBoard(wk);
+        if(!b && !laSwingBoardFail(wk) && ++tries<20){ _laSwing.boardWait=setTimeout(look, 1500); if(_laSwing.boardWait && typeof _laSwing.boardWait.unref==='function') _laSwing.boardWait.unref(); return; }
+        if(!b && !laSwingBoardFail(wk)) (_laSwing.gaveUp=_laSwing.gaveUp||{})[wkey]=1;
+        // repaint only if the waiting line is still what is on screen
+        const waiting=(typeof document!=='undefined' && document.querySelector) ? document.querySelector('.la-swing-wait') : null;
+        if(waiting && typeof _laInsRerender==='function') _laInsRerender(); };
       _laSwing.boardWait=setTimeout(look, 1500);
+      if(_laSwing.boardWait && typeof _laSwing.boardWait.unref==='function') _laSwing.boardWait.unref();   // never keeps a script alive
     }
     return `<div class="la-swing">${head('')}<div class="la-swing-wait">reading the week's board…</div></div>`;
   }

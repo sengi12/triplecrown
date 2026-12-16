@@ -191,3 +191,11 @@ html,body{max-width:100%;overflow-x:hidden;}
   .rank-toolbar-row > .pos-filter.pf-end{-webkit-mask-image:none;mask-image:none;}
 
 }
+
+/* Rankings on a phone: the table was boxed in by the card's 16px padding on top of the page
+   gutter, 26px a side on a 412px screen. The controls keep a small inset and the table runs
+   to the card's own edges, so the columns get the width. */
+@media (max-width:760px){
+  .card.card-flush.rank-main-card{padding:12px 8px 0;}
+  .rank-main-card .rank-table-wrap{margin-left:-8px;margin-right:-8px;}
+}

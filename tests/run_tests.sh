@@ -196,6 +196,7 @@ run_js_test test_qb_duress      "Passing chart: the Under Duress panel — clean
 run_js_test test_played_weeks   "Week sliders on the season in progress: the whole season on the track, the thumbs held to the weeks a team has played (the week in progress once its game kicked off), the rest dimmed; the banner chip reads the played week"
 run_js_test test_slider_touch   "Week slider knobs on a touch screen: a 44px grab area above the rail, the drawn dot still on the rail's first and last week"
 run_js_test test_dvp_dst_popup  "Defenses tab: the D/ST column, the popup of players a matchup touches, and Games opening the sidebar on a desktop"
+run_js_test test_swing_fallback "Win-chance chart when ESPN is out of reach or the season is an earlier one, repaints held during a matchup swipe, the phone rankings table at full card width"
 run_js_test test_live_ingame    "In-game live stats: a one-minute cadence while games are on, five otherwise; the Live tab and banner say so"
 run_js_test test_leaders        "Leaders sidebar: ranked by points under the loaded scoring from Sleeper week rows, position + rookie filters, week/season pick, shortened names, desktop + in-season only"
 run_js_test test_standings_tiebreak "Standings: the NFL's division tiebreakers over the season's results (sidecar points + ESPN boards), the multi-club restart, 0-0 between winners and losers"

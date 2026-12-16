@@ -277,8 +277,43 @@ function laSwingSummary(eid, state){
   }
   return c ? c.data : null;
 }
+// The board the chart replays. This season's comes from the Game Center; an earlier season of
+// the league (the season picker) reads that year's scoreboard into its own small cache, since
+// the Game Center only ever holds the season in progress.
+function laSwingSeason(){
+  const h=(typeof laHistoricalSeason==='function') ? laHistoricalSeason() : null;
+  return String(h || TC_SEASON.year);
+}
+function _laSwingPast(){ return laSwingSeason()!==String(TC_SEASON.year); }
+function laSwingBoard(wk){
+  if(!_laSwingPast()) return (typeof gcBoard==='function') ? gcBoard(wk) : null;
+  const season=laSwingSeason(), key=`${season}|${wk}`;
+  const st=(_laSwing.past=_laSwing.past||{boards:{}, fail:{}, busy:{}});
+  if(st.boards[key]) return st.boards[key];
+  if(!st.busy[key] && !st.fail[key] && typeof sleeperFetch==='function' && typeof TC_BOARD_URL==='function' && typeof tcParseBoard==='function'){
+    st.busy[key]=true;
+    sleeperFetch(TC_BOARD_URL(season, wk)).then(b=>{
+      const t=tcParseBoard(b);
+      if(Object.keys(t).length || (b && Array.isArray(b.events))) st.boards[key]=t; else throw new Error('no scoreboard');
+    }).catch(e=>{ st.fail[key]={at:Date.now(), n:1, msg:String((e&&e.message)||e||'')}; })
+      .finally(()=>{ st.busy[key]=false; if(typeof _laInsRerender==='function') _laInsRerender(); });
+  }
+  return null;
+}
+function laSwingBoardFail(wk){
+  if(_laSwingPast()){ const st=_laSwing.past; return (st && st.fail[`${laSwingSeason()}|${wk}`]) || null; }
+  return (typeof gcBoardFail==='function') ? gcBoardFail(wk) : null;
+}
+// "Try again": forget the failure and read the board now.
+function laSwingRetry(wk){
+  wk=Number(wk);
+  _laSwing.gaveUp={};
+  if(_laSwingPast()){ const st=_laSwing.past; if(st) delete st.fail[`${laSwingSeason()}|${wk}`]; }
+  else if(typeof _gc!=='undefined' && _gc && _gc.fail && typeof gcBoardKey==='function'){ const f=_gc.fail[gcBoardKey(wk)]; if(f) f.at=0; }
+  if(typeof laRerenderKeepScroll==='function') laRerenderKeepScroll(); else if(typeof _laInsRerender==='function') _laInsRerender();
+}
 function laSwingInputs(wk, a, b, o){
-  const board=(typeof gcBoard==='function') ? gcBoard(wk) : null;
+  const board=laSwingBoard(wk);
   if(!board) return {loading:'board'};
   const meta=o.meta, pm=o.pm, dvp=o.dvp;
   const starters=(row)=>(row.starters||[]).filter(x=>x&&x!=='0').map(String);
@@ -315,14 +350,27 @@ function laSwingSectionHTML(wk, a, b, o){
   const inp=laSwingInputs(wk, a, b, o||{});
   const head=(sub)=>`<div class="la-swing-head"><span class="la-ins-lbl">WIN CHANCE · HOW IT MOVED</span>${sub?`<span class="la-ins-sub">${sub}</span>`:''}<button class="la-swing-x" onclick="laSwingToggle()" title="Hide">×</button></div>`;
   if(inp.loading){
+    // ESPN did not answer (a VPN or a content blocker is the usual cause), or the wait ran out:
+    // say so and offer another go, instead of a "reading…" line that never ends.
+    const wkey=`${laSwingSeason()}|${wk}`;
+    const fail=laSwingBoardFail(wk);
+    if(fail || (_laSwing.gaveUp && _laSwing.gaveUp[wkey])){
+      return `<div class="la-swing">${head('')}<div class="la-swing-wait la-swing-fail">Couldn't reach ESPN for this week's play-by-play, so the chart can't be drawn. A VPN or content blocker is the usual cause. The scores above are not affected.
+        <button class="btn btn-ghost btn-sm" onclick="laSwingRetry(${Number(wk)})">Try again</button></div></div>`;
+    }
     // the board lands on the Game Center's own repaint, not the analyzer's: wait for it here,
-    // a look every second and a half for half a minute, and repaint once it is in
+    // a look every second and a half for half a minute, and repaint once it is in or has failed
     if(!_laSwing.boardWait && typeof setTimeout==='function'){
       let tries=0;
-      const look=()=>{ _laSwing.boardWait=null; const b=(typeof gcBoard==='function') ? gcBoard(wk) : null;
-        if(b){ if(typeof _laInsRerender==='function') _laInsRerender(); return; }
-        if(++tries<20) _laSwing.boardWait=setTimeout(look, 1500); };
+      const look=()=>{ _laSwing.boardWait=null;
+        const b=laSwingBoard(wk);
+        if(!b && !laSwingBoardFail(wk) && ++tries<20){ _laSwing.boardWait=setTimeout(look, 1500); if(_laSwing.boardWait && typeof _laSwing.boardWait.unref==='function') _laSwing.boardWait.unref(); return; }
+        if(!b && !laSwingBoardFail(wk)) (_laSwing.gaveUp=_laSwing.gaveUp||{})[wkey]=1;
+        // repaint only if the waiting line is still what is on screen
+        const waiting=(typeof document!=='undefined' && document.querySelector) ? document.querySelector('.la-swing-wait') : null;
+        if(waiting && typeof _laInsRerender==='function') _laInsRerender(); };
       _laSwing.boardWait=setTimeout(look, 1500);
+      if(_laSwing.boardWait && typeof _laSwing.boardWait.unref==='function') _laSwing.boardWait.unref();   // never keeps a script alive
     }
     return `<div class="la-swing">${head('')}<div class="la-swing-wait">reading the week's board…</div></div>`;
   }

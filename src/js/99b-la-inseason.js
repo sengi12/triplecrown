@@ -92,7 +92,15 @@ function laTabViewHTML(key, s){
 
 // Re-render the analyzer once, next tick — used by async data arrivals so three parallel
 // loads don't paint three times.
+// A background repaint (a summary landing, the score poll) must not swap the card out from
+// under a finger: while a matchup swipe is in flight it is held and run when the swipe ends.
+var _laMuSwiping=false, _laInsRerenderHeld=false;
+function _laMuSwipeEnd(){
+  _laMuSwiping=false;
+  if(_laInsRerenderHeld){ _laInsRerenderHeld=false; _laInsRerender(); }
+}
 function _laInsRerender(){
+  if(_laMuSwiping){ _laInsRerenderHeld=true; return; }
   if(_laInsRerenderQueued) return;
   _laInsRerenderQueued = true;
   setTimeout(()=>{ _laInsRerenderQueued=false;
@@ -253,11 +261,31 @@ function laMuFocusStep(d, total){
   const cur=laState.muFocus!=null?laState.muFocus:0;
   laMuFocus(((cur+d)%total+total)%total);
 }
+// The neighbouring matchup's hero card as a detached element, for the swipe to pull in beside
+// the one on screen. Rendered through the view itself (focus moved, then put back) so it is
+// exactly the card the swipe lands on; the swing chart's "current chart" handles are restored.
+function _laMuNeighbourHero(d, total){
+  const s=(typeof leagueSnapshot!=='undefined') ? leagueSnapshot : null;
+  if(!s || typeof document==='undefined' || !document.createElement) return null;
+  const keep=laState.muFocus, cur=keep!=null?keep:0;
+  const sw=(typeof _laSwing!=='undefined' && _laSwing) ? {last:_laSwing.last, names:_laSwing.names, meta:_laSwing.meta} : null;
+  let html='';
+  try{ laState.muFocus=((cur+d)%total+total)%total; html=laMatchupView(s); }catch(e){ html=''; }
+  laState.muFocus=keep;
+  if(sw){ _laSwing.last=sw.last; _laSwing.names=sw.names; _laSwing.meta=sw.meta; }
+  if(!html) return null;
+  const box=document.createElement('div'); box.innerHTML=html;
+  const el=box.querySelector ? box.querySelector('.la-mu-hero') : null;
+  if(el && el.parentNode) el.parentNode.removeChild(el);
+  return el;
+}
+const LA_MU_SWIPE_GAP=12;
 function _laBindMuHeroSwipe(host){
   const hero=host && host.querySelector ? host.querySelector('.la-mu-hero') : null;
   if(!hero || hero._muSwipeBound) return;
   hero._muSwipeBound=true;
-  // Landing after a hero swipe: the fresh hero slides in from the side it was pulled toward.
+  // Landing after a hero swipe that had no neighbour to pull in (the fallback): the fresh
+  // hero slides in from the side it was pulled toward.
   if(laState._muSlideIn){
     const dir=laState._muSlideIn; laState._muSlideIn=null;
     const w=hero.offsetWidth||320;
@@ -266,12 +294,38 @@ function _laBindMuHeroSwipe(host){
   }
   const total=Number(hero.dataset.muTotal||0); if(total<2) return;
   let x0=null,y0=null,claimed=false;
+  // The two neighbours ride along beside the card: next on the right, previous on the left,
+  // built the first time the finger heads that way.
+  const ghosts={};
+  const ghostFor=(d)=>{
+    if(d in ghosts) return ghosts[d];
+    const g=_laMuNeighbourHero(d, total); ghosts[d]=g||null;
+    const par=hero.parentNode;
+    if(g && par){
+      par.classList.add('la-mu-swiping');
+      g.classList.add('la-mu-ghost');
+      g.style.top=hero.offsetTop+'px'; g.style.left=hero.offsetLeft+'px'; g.style.width=hero.offsetWidth+'px';
+      g.style.transition='none'; g.style.transform=`translateX(${d*(hero.offsetWidth+LA_MU_SWIPE_GAP)}px)`;
+      par.appendChild(g);
+    }
+    return ghosts[d];
+  };
+  const place=(dx, anim)=>{
+    const w=hero.offsetWidth||320, tr=anim?'transform .18s ease-out':'none';
+    hero.style.transition=tr; hero.style.transform=`translateX(${dx}px)`;
+    [1,-1].forEach(d=>{ const g=ghosts[d]; if(g){ g.style.transition=tr; g.style.transform=`translateX(${dx+d*(w+LA_MU_SWIPE_GAP)}px)`; } });
+  };
+  const clear=()=>{
+    [1,-1].forEach(d=>{ const g=ghosts[d]; if(g && g.parentNode) g.parentNode.removeChild(g); delete ghosts[d]; });
+    if(hero.parentNode) hero.parentNode.classList.remove('la-mu-swiping');
+  };
   hero.addEventListener('touchstart',e=>{ const t=e.touches[0];
     // Only the SCORE HEADER pages between matchups (team names, score, win bars, pager dots).
     // A swipe starting on the starters/bench rows falls through to the pane-swipe engine, so
     // the roster area changes VIEWS left/right like everywhere else in the Season tab.
     const hdr = e.target && e.target.closest && e.target.closest('.la-mu-fhead,.la-mu-fscore,.la-mu-fproj,.la-mu-pager');
     if(!hdr){ x0=null; return; }
+    if(_laMuSwiping) _laMuSwipeEnd();   // a swipe that never reported its end must not hold repaints
     x0=t.clientX; y0=t.clientY; claimed=false;
     hero.style.transition='none'; },{passive:true});
   hero.addEventListener('touchmove',e=>{
@@ -280,8 +334,10 @@ function _laBindMuHeroSwipe(host){
     if(!claimed && Math.abs(dx)>10 && Math.abs(dx)>Math.abs(dy)*1.4) claimed=true;
     if(claimed){
       e.stopPropagation();
-      // Follow the finger with a little resistance, same feel as the tab swipe.
-      hero.style.transform=`translateX(${Math.sign(dx)*Math.min(300,Math.abs(dx)*0.9)}px)`;
+      // The card follows the finger and the matchup it is heading for comes in beside it.
+      _laMuSwiping=true;
+      if(dx) ghostFor(dx<0?1:-1);
+      place(dx, false);
     }
   },{passive:true});
   const settle=(e)=>{
@@ -289,14 +345,14 @@ function _laBindMuHeroSwipe(host){
     const dx=t.clientX-x0, dy=t.clientY-y0; x0=null;
     if(claimed && Math.abs(dx)>55 && Math.abs(dx)>Math.abs(dy)*1.4){
       e.stopPropagation();
-      const w=hero.offsetWidth||320;
-      hero.style.transition='transform .16s ease-out';
-      hero.style.transform=`translateX(${dx<0?-w:w}px)`;
-      laState._muSlideIn = dx<0?1:-1;
-      setTimeout(()=>{ laMuFocusStep(dx<0?1:-1, total); }, 130);
-    } else {
-      hero.style.transition='transform .16s ease-out';
-      hero.style.transform='translateX(0px)';
+      const w=hero.offsetWidth||320, d=dx<0?1:-1, g=ghostFor(d);
+      place(-d*(w+LA_MU_SWIPE_GAP), true);
+      // with the neighbour already in place the landing needs no second slide
+      laState._muSlideIn = g ? null : d;
+      setTimeout(()=>{ clear(); _laMuSwiping=false; _laInsRerenderHeld=false; laMuFocusStep(d, total); }, 190);
+    } else if(claimed){
+      place(0, true);
+      setTimeout(()=>{ clear(); _laMuSwipeEnd(); }, 200);
     }
   };
   hero.addEventListener('touchend',settle,{passive:true});
@@ -308,7 +364,9 @@ function _laBindMuHeroSwipe(host){
 function laMatchupView(s){
   if(s.provider==='espn') return _laEspnInseasonNote();
   const wk=laMuWeek(), cur=laCurrentWeek();
-  const nxt=laNextWeek(), top=nxt||cur;
+  const nxt=laNextWeek();
+  // an earlier season of the league (the season picker) has every week to look back on
+  const top=(typeof laHistoricalSeason==='function' && laHistoricalSeason()) ? 17 : (nxt||cur);
   const weekSel = `<select class="la-tc-sel la-wk-sel" onchange="laSetMuWeek(this.value)">
     ${Array.from({length:top},(_,i)=>top-i).map(w=>`<option value="${w}" ${w===wk?'selected':''}>Week ${w}${w===cur?' · current':(w===nxt?' · next':'')}</option>`).join('')}
   </select>`;

@@ -821,7 +821,7 @@ function renderRankings(){
         </div>
       </div>
     </div>
-    <div class="card card-flush">
+    <div class="card card-flush rank-main-card">
       ${following ? (()=>{
         const bannerOpen = typeof draftBannerOpen!=='undefined' && draftBannerOpen;
         const done = typeof _draftDone!=='undefined' && _draftDone;

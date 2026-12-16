@@ -586,3 +586,9 @@
   .la-pop-table th,.la-pop-table td{padding-left:4px;padding-right:4px;}
   .la-pop-cell{font-size:12.5px;}
 }
+
+/* matchup swipe: the neighbouring card rides in beside the one under the finger */
+.la-mu-swiping{position:relative;overflow-x:clip;}
+.la-mu-ghost{position:absolute;margin:0;pointer-events:none;will-change:transform;}
+.la-swing-fail{line-height:1.45;}
+.la-swing-fail .btn{display:block;margin-top:8px;}
