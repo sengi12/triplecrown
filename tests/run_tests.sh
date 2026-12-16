@@ -308,6 +308,7 @@ run_js_test test_live_freshness "Live-data provenance — which games the sideca
 run_js_test test_live_adv_cards "Advanced tab in-season: PFR pressures + missed tackles in the week window, ≈ on inferred personnel, pending coverage card, the season fallback at rollover, post-season weeks 19-22"
 run_js_test test_routes_est_flag "Routes Run estimate: the seed flag survives every table rebuild so the ≈ button shows on the rankings page, situational splits included"
 run_js_test test_nfl_playoffs   "NFL playoff picture: standings from results, division and wild-card tiebreak order, seeds, clinched/eliminated on records, the bracket view"
+run_js_test test_draft_order    "Projected NFL draft order: record, strength of schedule and tiebreak order, playoff rounds, traded picks, team needs from play and contracts, the Advanced tab"
 run_js_test test_la_bracket     "LA playoff bracket: league format (spots, byes, round weeks), fixed vs re-seeded projection, Sleeper bracket once under way, the Standings card"
 run_js_test test_mcp_worker     "Cloudflare MCP worker: the bake, Streamable HTTP protocol, every tool byte-equal to the stdio server"
 

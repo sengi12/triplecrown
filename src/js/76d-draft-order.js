@@ -1,0 +1,279 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// Projected NFL draft order — "if the season ended today" — and each club's needs
+// ═══════════════════════════════════════════════════════════════════════════
+// The first round as the league would set it from today's standings. Everything comes from
+// what the playoff picture already holds (76b-nfl-playoffs.js): nothing is fetched.
+//
+// The order, as the league sets it:
+//   1–18    the clubs out of the playoffs, worst record first
+//   19–24   wild-card round losers        25–28  divisional round losers
+//   29–30   conference title losers       31     Super Bowl loser       32  the champion
+//   Inside a group: record, then STRENGTH OF SCHEDULE (the weaker schedule picks first), then
+//   the division or conference tiebreak when the clubs share one (the club that would LOSE
+//   that tiebreak picks first), then head-to-head / common games / strength of victory across
+//   conferences. A tie that survives all of it is a coin toss in the real thing: here it is
+//   left alphabetical and marked.
+// Until the playoffs are played the 14 playoff clubs are slotted by record, worst out first
+// (a top seed cannot fall in the wild-card round) — a placeholder, and the page says so.
+//
+// Traded picks are NOT in any free feed until the league publishes the order in the spring,
+// so first-round trades are a hand-kept table (NFL_DRAFT_TRADED_R1). An arrow shows the club
+// that owns the pick; the needs shown are the owner's.
+
+// {draftYear: {originalClub: owner}} — first round only. Last checked December 2026.
+const NFL_DRAFT_TRADED_R1 = {
+  '2027': { IND:'NYJ', DAL:'NYJ', GB:'DAL', LAR:'CLE' },
+};
+const NFLDO_GROUPS = [
+  ['out','Out of the playoffs'], ['wc','Wild card round losers'], ['div','Divisional round losers'],
+  ['conf','Conference championship losers'], ['sb','Super Bowl'],
+];
+
+// Strength of schedule the way the draft uses it: the combined record of every opponent on
+// the WHOLE schedule (a club met twice counts twice), games still to play included.
+function _nfldoSos(code, season, T){
+  const byWeek=(typeof weekOpponentMap==='function') ? weekOpponentMap(code, season) : null;
+  let w=0,l=0,t=0;
+  if(byWeek) Object.keys(byWeek).forEach(wk=>{ const g=byWeek[wk]; const o=g && g.opp && T[String(g.opp).toUpperCase()]; if(o){ w+=o.w; l+=o.l; t+=o.t; } });
+  return _nflpoPct(w,l,t);
+}
+function _nfldoStreak(team){
+  const g=[...team.games].sort((a,b)=>b.wk-a.wk);
+  if(!g.length) return null;
+  let n=0; while(n<g.length && g[n].res===g[0].res) n++;
+  return {res:g[0].res, n};
+}
+// Order one group for the draft: worst first. Returns [{code, step, over}] — `step` is what
+// put this club AHEAD (earlier pick) of the clubs in `over`.
+function _nfldoOrder(codes, ctx, sos){
+  const T=ctx.T, pct=(c)=>_nflpoPct(T[c].w, T[c].l, T[c].t);
+  const left=[...codes], out=[];
+  const eq=(a,b)=>Math.abs(a-b)<1e-9;
+  while(left.length){
+    const mn=Math.min(...left.map(pct));
+    let grp=left.filter(c=>eq(pct(c), mn));
+    let step=null;
+    if(grp.length>1){
+      const ms=Math.min(...grp.map(c=>sos[c]));
+      const low=grp.filter(c=>eq(sos[c], ms));
+      if(low.length<grp.length) step='sos';
+      if(low.length>1){
+        // still level: the club that would LOSE the playoff tiebreak picks first
+        const sameDiv=low.every(c=>T[c].div===T[low[0]].div), sameConf=low.every(c=>T[c].conf===T[low[0]].conf);
+        let pick=null, why=null;
+        if(sameDiv || sameConf){
+          const ord=_nflpoOrder(low, sameDiv?'div':'wc', ctx);
+          pick=ord[ord.length-1].code; why=ord[0].step==='coin' ? 'coin' : (sameDiv?'divTie':'confTie');
+        } else {
+          for(const [name, fn] of [['h2h', ()=>low.length===2 ? ctx.steps.h2h(low) : ctx.steps.sweep(low)], ['common', ()=>ctx.steps.common(low, 4)], ['sov', ()=>ctx.steps.sov(low)]]){
+            const v=fn(); if(!v) continue;
+            const lo=Math.min(...low.map(c=>v[c])); const worst=low.filter(c=>eq(v[c], lo));
+            if(worst.length===1){ pick=worst[0]; why=name; break; }
+          }
+          if(!pick){ pick=[...low].sort()[0]; why='coin'; }
+        }
+        grp=[pick]; step=why;
+      } else grp=low;
+    }
+    const c=grp[0];
+    const tied=left.filter(x=>x!==c && eq(pct(x), mn));
+    out.push({code:c, step:tied.length ? step : null, over:tied});
+    left.splice(left.indexOf(c), 1);
+  }
+  return out;
+}
+const NFLDO_STEP_LABEL = { sos:'weaker schedule', divTie:'loses the division tiebreak', confTie:'loses the conference tiebreak',
+  h2h:'lost head-to-head', common:'worse record in common games', sov:'weaker strength of victory', coin:'coin toss (unbroken)' };
+
+var _nfldoMemo={};
+function nflDraftOrder(season){
+  const s=String(season||'');
+  const pic=(typeof nflPlayoffPicture==='function') ? nflPlayoffPicture(s) : null;
+  const T=pic ? nflpoTeams(s) : null;
+  if(!pic || !T) return null;
+  const sig=`${s}:${pic.played}`;
+  if(_nfldoMemo.sig===sig) return _nfldoMemo.order;
+  const codes=Object.keys(T);
+  const ctx={T, steps:_nflpoSteps(T), divRank:{}};
+  const seedOf={};
+  pic.conferences.forEach(cf=>cf.rows.forEach(r=>{ ctx.divRank[r.code]=r.divPos-1; if(r.seed) seedOf[r.code]=r.seed; }));
+  const sos={}; codes.forEach(c=>{ sos[c]=_nfldoSos(c, s, T); });
+  // The playoff clubs, worst record first, fill the rounds from the bottom: six wild-card
+  // losers (never a top seed — it has the bye), four in the divisional round, two in the
+  // conference title games, and the best two meet in the Super Bowl.
+  const po=_nfldoOrder(codes.filter(c=>seedOf[c]), ctx, sos);
+  const byes=po.filter(r=>seedOf[r.code]===1), rest=po.filter(r=>seedOf[r.code]!==1);
+  const wc=rest.slice(0,6);
+  const later=po.filter(r=>!wc.includes(r));
+  void byes;
+  const groups={ out:_nfldoOrder(codes.filter(c=>!seedOf[c]), ctx, sos), wc, div:later.slice(0,4), conf:later.slice(4,6), sb:later.slice(6) };
+  const draftYear=String(Number(s)+1);
+  const traded=NFL_DRAFT_TRADED_R1[draftYear]||{};
+  const first=groups.out[0] ? T[groups.out[0].code] : null;
+  const picks=[];
+  NFLDO_GROUPS.forEach(([g])=>groups[g].forEach(r=>{
+    const t=T[r.code];
+    picks.push({pick:picks.length+1, group:g, code:r.code, owner:traded[r.code]||r.code, traded:!!traded[r.code],
+      w:t.w, l:t.l, t:t.t, left:t.left, pct:_nflpoPct(t.w,t.l,t.t), sos:sos[r.code], seed:seedOf[r.code]||null,
+      gb:first ? ((t.w-first.w)+(first.l-t.l))/2 : 0, streak:_nfldoStreak(t), step:r.step, over:r.over});
+  }));
+  const order={season:s, draftYear, picks, week:pic.week, done:pic.done, projectedPlayoffs:true, tradedKnown:!!NFL_DRAFT_TRADED_R1[draftYear]};
+  _nfldoMemo={sig, order};
+  return order;
+}
+
+// ── Positional needs ─────────────────────────────────────────────────────────
+// A club's three biggest needs, from what the app already tracks. Three ingredients a
+// position group, each a league percentile (1 = the worst of the 32):
+//   play        how the unit has played: the league ranks of the team tables that group
+//               drives (EPA per pass for the quarterback, pressure rate for the edge, …),
+//               trusted only as far as the table really isolates the group (`conf`)
+//   committed   money under contract at the position for the draft year, against the league
+//   expiring    the share of the room's money that comes off the books before the draft
+// …then scaled by how much a first-round pick at the position is worth, and the quarterback
+// gets the one rule everybody applies by eye: a club with a franchise contract, or a young
+// starter who is playing well, is not in the market; a club with neither is at the front.
+// This is OUR read of the numbers, not a scouting consensus — the page says so.
+const NFLDN_POS = ['QB','RB','WR','TE','OL','IDL','EDGE','LB','CB','S'];
+const NFLDN_LABEL = { QB:'QB', RB:'RB', WR:'WR', TE:'TE', OL:'OL', IDL:'DT', EDGE:'EDGE', LB:'LB', CB:'CB', S:'S' };
+const NFLDN_CONTRACT_POS = { QB:'QB', RB:'RB', WR:'WR', TE:'TE', LT:'OL', LG:'OL', C:'OL', RG:'OL', RT:'OL', IDL:'IDL', EDGE:'EDGE', LB:'LB', CB:'CB', S:'S' };
+// [table, column, weight, short label]
+const NFLDN_PLAY = {
+  QB:  {conf:.9,  m:[['offense','EPA/Pass',2,'EPA per pass'],['offense','Pass Success Rate',1,'pass success rate']]},
+  RB:  {conf:.6,  m:[['offense','EPA/Rush',1,'EPA per rush'],['offensive_line_run','YAC/Rush',1,'yards after contact'],['offensive_line_run','Broken Tackle Rate',1,'broken tackles'],['offensive_line_run','ROE/Att',1,'rush yards over expected'],['offensive_line_run','Explosive Run Rate',1,'explosive runs']]},
+  WR:  {conf:.6,  m:[['offense','EPA/Pass',1,'EPA per pass'],['offense','Explosive Play Rate',1,'explosive plays'],['tendencies','Drop Rate',1,'drop rate']]},
+  TE:  {conf:.35, m:[['offense','EPA/Pass',1,'EPA per pass'],['offense','Down Conversion Rate',1,'down conversions']]},
+  OL:  {conf:.9,  m:[['offensive_line_pass','Overall Score',2,'pass-block score'],['offensive_line_run','Overall Score',2,'run-block score'],['offensive_line_pass','Pressure Rate',1,'pressure allowed'],['offensive_line_run','Stuff Rate',1,'runs stuffed']]},
+  IDL: {conf:.6,  m:[['defensive_line','Rush Stuff Rate',2,'run stuffs'],['defense','EPA/Rush Allowed',1,'EPA per rush allowed'],['defense','Rush Success Rate',1,'rush success allowed']]},
+  EDGE:{conf:.8,  m:[['defensive_line','No Blitz Pressure Rate',2,'pressure without a blitz'],['defensive_line','Pressure Rate',1,'pressure rate'],['defensive_line','Sacks',1,'sacks']]},
+  LB:  {conf:.5,  m:[['defense','Rush Success Rate',1,'rush success allowed'],['defense','EPA/Rush Allowed',1,'EPA per rush allowed'],['defensive_line','Missed Tackles',1,'missed tackles'],['defense','Down Conversion Rate',1,'conversions allowed']]},
+  CB:  {conf:.7,  m:[['defense','EPA/Pass Allowed',2,'EPA per pass allowed'],['defense','Pass Success Rate',1,'pass success allowed']]},
+  S:   {conf:.5,  m:[['defense','Explosive Play Rate',2,'explosive plays allowed'],['defense','EPA/Pass Allowed',1,'EPA per pass allowed']]},
+};
+const NFLDN_VALUE = { QB:1.25, EDGE:1.1, OL:1.1, CB:1.05, WR:1.05, IDL:1, S:.9, LB:.9, TE:.85, RB:.8 };
+const NFLDN_QB_FRANCHISE_APY = 30e6, NFLDN_QB_R1_APY = 3.3e6;
+
+function _nfldnMoney(v){ return v>=1e6 ? `$${(v/1e6).toFixed(v>=1e7?0:1)}M` : (v>0 ? `$${Math.round(v/1e3)}K` : '$0'); }
+// Everybody's contract, by club and position group. Club = where Sleeper has him today.
+function _nfldnRooms(draftYear){
+  if(typeof CONTRACTS==='undefined' || !CONTRACTS || typeof sleeperPlayers==='undefined' || !sleeperPlayers) return null;
+  const norm=(typeof ecrNormName==='function') ? ecrNormName : (x=>String(x||'').toLowerCase());
+  const teamOf={};
+  Object.keys(sleeperPlayers).forEach(id=>{ const p=sleeperPlayers[id]; if(p && p.team && p.name){ const k=norm(p.name); if(!teamOf[k] || p.active) teamOf[k]={team:String(p.team).toUpperCase(), exp:p.years_exp, name:p.name}; } });
+  const rooms={}; let n=0;
+  Object.keys(CONTRACTS).forEach(k=>{
+    const c=CONTRACTS[k], g=c && NFLDN_CONTRACT_POS[c.pos], who=teamOf[k];
+    if(!g || !who || !(c.apy>0)) return;
+    const r=((rooms[who.team]=rooms[who.team]||{})[g]=rooms[who.team][g]||{now:0, next:0, players:[]});
+    const stays=Number(c.fa)>Number(draftYear);          // `fa` = the year he reaches the market
+    r.now+=c.apy; if(stays) r.next+=c.apy;
+    r.players.push({name:who.name, apy:c.apy, stays, exp:who.exp, age:c.age, gtd:c.gtd, total:c.total});
+    n++;
+  });
+  return n>200 ? rooms : null;
+}
+var _nfldnMemo={};
+function nflDraftNeeds(season){
+  const s=String(season||'');
+  // contracts and rosters are today's, so needs are only shown for the season in progress
+  const live=(typeof TC_SEASON!=='undefined' && TC_SEASON) ? String(TC_SEASON.year) : null;
+  const S=(live===s && typeof NFLVERSE!=='undefined' && NFLVERSE && NFLVERSE[s] && NFLVERSE[s].team) || null;
+  if(!S || !S.offense || !S.defense || !S.offense.teams) return null;
+  const draftYear=String(Number(s)+1);
+  const rooms=_nfldnRooms(draftYear); if(!rooms) return null;
+  const codes=Object.keys(S.offense.teams||{}); if(codes.length<20) return null;
+  if(_nfldnMemo.src===S && _nfldnMemo.rooms===CONTRACTS) return _nfldnMemo.needs;
+  const N=codes.length;
+  const rankPct=(tbl,col,c)=>{ const t=S[tbl] && S[tbl].teams && S[tbl].teams[c]; const r=t && t.ranks && t.ranks[col]; return (r>=1) ? (r-1)/Math.max(1,N-1) : null; };
+  const nextRank={};      // position → {club: percentile of money committed, 1 = least}
+  NFLDN_POS.forEach(g=>{
+    const sorted=[...codes].sort((a,b)=>((rooms[a]&&rooms[a][g]&&rooms[a][g].next)||0)-((rooms[b]&&rooms[b][g]&&rooms[b][g].next)||0));
+    nextRank[g]={}; sorted.forEach((c,i)=>{ nextRank[g][c]={pct:1-i/Math.max(1,N-1), rank:N-i}; });
+  });
+  const needs={};
+  codes.forEach(c=>{
+    const list=NFLDN_POS.map(g=>{
+      const def=NFLDN_PLAY[g]; let sw=0, sv=0, worst=null;
+      def.m.forEach(([tbl,col,w,label])=>{ const v=rankPct(tbl,col,c); if(v==null) return; sw+=w; sv+=w*v;
+        const rk=S[tbl].teams[c].ranks[col]; if(!worst || rk>worst.rank) worst={rank:rk, label}; });
+      const play=sw ? sv/sw : .5;
+      const room=(rooms[c] && rooms[c][g]) || {now:0, next:0, players:[]};
+      const commit=nextRank[g][c].pct;
+      const expiring=room.now>0 ? (room.now-room.next)/room.now : 1;
+      const wP=.6*def.conf, wC=.3, wE=.1;
+      let score=(wP*play + wC*commit + wE*expiring)/(wP+wC+wE);
+      const why=[];
+      if(worst && play>=.5) why.push(`${ordinal(worst.rank)} in ${worst.label}`);
+      let franchise=null;
+      if(g==='QB'){
+        const kept=room.players.filter(p=>p.stays).sort((a,b)=>b.apy-a.apy)[0];
+        const epaRank=(S.offense.teams[c].ranks||{})['EPA/Pass'];
+        // A first-round pick still on his rookie deal is the plan whatever he is paid: the
+        // contract gives it away (fully guaranteed, and above the second-round scale).
+        const r1=room.players.filter(p=>p.stays && p.exp!=null && p.exp<=4 && p.apy>=NFLDN_QB_R1_APY && p.total>0 && p.gtd/p.total>=.95).sort((a,b)=>b.apy-a.apy)[0];
+        if(kept && kept.apy>=NFLDN_QB_FRANCHISE_APY) franchise=`${kept.name} is paid as the franchise (${_nfldnMoney(kept.apy)} a year)`;
+        else if(r1 && !(r1.exp>=3 && epaRank>=25)) franchise=`${r1.name} is a first-round pick on his rookie deal`;
+        else if(kept && epaRank && epaRank<=10) franchise=`${kept.name} has the passing game ${ordinal(epaRank)}`;
+        if(franchise) score*=.3;
+        else { score=Math.min(1, score+(play>.5 ? .2 : .08)); why.push(kept ? `${kept.name} at ${_nfldnMoney(kept.apy)} a year is not franchise money` : `no quarterback signed for ${draftYear}`); }
+      } else {
+        if(commit>=.66) why.push(room.next>0 ? `${_nfldnMoney(room.next)} committed for ${draftYear} (${ordinal(nextRank[g][c].rank)})` : `nobody signed for ${draftYear}`);
+        else if(expiring>=.45 && room.now>0) why.push(`${Math.round(expiring*100)}% of the room's money expires`);
+      }
+      if(!why.length && worst) why.push(`${ordinal(worst.rank)} in ${worst.label}`);
+      return {pos:g, label:NFLDN_LABEL[g], score:score*NFLDN_VALUE[g], play, commit, expiring, next:room.next, why, franchise};
+    }).sort((a,b)=>b.score-a.score);
+    needs[c]=list;
+  });
+  _nfldnMemo={src:S, rooms:CONTRACTS, needs};
+  return needs;
+}
+
+// ── View ─────────────────────────────────────────────────────────────────────
+function _nfldoPct(v){ return (Math.round(v*1000)/1000).toFixed(3).replace(/^0/,''); }
+function _nfldoLogo(code, cls){ return (typeof NFL_LOGO==='function') ? `<img class="${cls||'do-logo'}" src="${NFL_LOGO(code)}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''; }
+function renderNflDraftOrder(season){
+  const s=String(season||'');
+  const order=nflDraftOrder(s);
+  if(!order){
+    if(typeof ensureWeeklyOppSchedule==='function'){
+      const p=ensureWeeklyOppSchedule(s);
+      if(p && p.then) p.then(ok=>{ if(ok && typeof _sosChartTab!=='undefined' && _sosChartTab==='draft' && typeof renderSharpLeague==='function') renderSharpLeague(); });
+    }
+    return `<div class="card po-empty">Loading the ${escHtml(s)} schedule…</div>`;
+  }
+  if(!order.picks.some(p=>p.w+p.l+p.t>0)) return `<div class="card po-empty">The ${escHtml(order.draftYear)} draft order starts once ${escHtml(s)} games are in the books.</div>`;
+  const needs=nflDraftNeeds(s);
+  const name=(c)=>(typeof teamDisplayName==='function') ? teamDisplayName(c) : c;
+  const rows=[]; let lastGroup=null;
+  order.picks.forEach(p=>{
+    if(p.group!==lastGroup){
+      lastGroup=p.group;
+      if(p.group!=='out') rows.push(`<tr class="do-sep"><td colspan="${needs?8:7}">${escHtml(NFLDO_GROUPS.find(g=>g[0]===p.group)[1])}${order.done?'':' <span>projected by record</span>'}</td></tr>`);
+    }
+    const st=p.streak ? `${p.streak.res==='W'?'Won':p.streak.res==='L'?'Lost':'Tied'} ${p.streak.n}` : '—';
+    const stCls=p.streak && p.streak.n>=3 ? (p.streak.res==='W'?' do-hot':p.streak.res==='L'?' do-cold':'') : '';
+    const why=p.step ? `Ahead of ${p.over.join(', ')} on: ${NFLDO_STEP_LABEL[p.step]||p.step}` : '';
+    const own=p.traded ? `<span class="do-own" title="${escAttr(name(p.owner))} own this pick"><span class="do-arrow">→</span>${_nfldoLogo(p.owner,'do-logo do-logo-sm')}<b>${escHtml(p.owner)}</b></span>` : '';
+    const nd=needs && needs[p.owner];
+    const needCell=needs ? `<td class="do-needs">${nd ? nd.slice(0,3).map((x,i)=>`<span class="do-need${i===0?' do-need-1':''}" role="button" tabindex="0" data-est="${escAttr(`${name(p.owner)} — ${x.label}: ${x.why.join(' · ')||'the weakest mix of play and money on the roster'}`)}" onclick="nflDraftNeedPop(event)">${escHtml(x.label)}</span>`).join('') : '<span class="do-muted">—</span>'}</td>` : '';
+    rows.push(`<tr class="${p.traded?'do-traded':''}">
+      <td class="do-pick">${p.pick}</td>
+      <td class="do-team" title="${escAttr(why)}"><span class="do-team-in" onclick="advGotoTeam('${p.code}')">${_nfldoLogo(p.code)}<span class="do-name"><span class="do-name-full">${escHtml(name(p.code))}</span><span class="do-name-code">${escHtml(p.code)}</span></span></span>${own}${(p.step && p.step!=='sos')?`<span class="do-tb" title="${escAttr(why)}">${p.step==='coin'?'coin toss':'tiebreak'}</span>`:''}</td>
+      <td class="do-num">${_nflpoRecTxt(p)}</td><td class="do-num do-shade do-wide">${_nfldoPct(p.pct)}</td>
+      <td class="do-num do-wide">${p.pick===1?'—':p.gb.toFixed(1)}</td><td class="do-num do-shade">${_nfldoPct(p.sos)}</td>
+      <td class="do-streak do-wide${stCls}">${st}</td>${needCell}</tr>`);
+  });
+  const head=`<div class="po-head"><b>${escHtml(order.draftYear)} NFL draft order</b><span>${order.done?'from the final regular-season standings':`if the season ended today · through week ${order.week}`} · first round</span></div>`;
+  const note=`<div class="la-note la-note-min">Picks 1–18 are the clubs out of the playoffs, worst record first; ties go to the weaker strength of schedule (SOS: the combined record of all 17 opponents), then the division or conference tiebreak (marked on the row). Playoff clubs follow by the round they lose in${order.done?'':'; until those games are played they are slotted by record, the worst going out first'}.${order.tradedKnown?' Traded first-round picks (→) are kept by hand, last checked December 2026 — a recent trade may be missing.':' Traded picks are not shown for this draft.'}${needs?` <b>Needs</b> are TripleCrown's own read, for the club that owns the pick: how each position group has played (our advanced tables), the money committed there for ${escHtml(order.draftYear)}, and what is expiring. Tap a need for the reason.`:''}</div>`;
+  return `${head}<div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
+    <table class="sr-league-table do-table"><thead><tr><th>PICK</th><th class="do-th-team">TEAM</th><th>RECORD</th><th class="do-wide">WIN%</th><th class="do-wide">GB</th><th>SOS</th><th class="do-th-l do-wide">STREAK</th>${needs?'<th class="do-th-l">TOP NEEDS</th>':''}</tr></thead>
+    <tbody>${rows.join('')}</tbody></table></div>${note}`;
+}
+function nflDraftNeedPop(ev){
+  const el=ev && (ev.currentTarget||ev.target); if(!el || typeof tcPopShow!=='function') return;
+  const txt=(el.getAttribute && el.getAttribute('data-est'))||'';
+  const i=txt.indexOf(': ');
+  tcPopShow(ev, 'need:'+txt.slice(0,40), i>0 ? txt.slice(0,i) : 'Team need',
+    `${escHtml(i>0 ? txt.slice(i+2) : txt)}<div class="tc-est-foot">TripleCrown's own projection from this season's play and next year's contracts, not a scouting consensus.</div>`);
+}
