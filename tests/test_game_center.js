@@ -106,6 +106,13 @@ console.log('=== a game still ahead shows each side with the week\'s projected l
   chk(/E\. Egbuka/.test(h) && />11\.00</.test(h), 'Egbuka 6 catches for 80 → 11.00');
   chk(/CIN D\/ST/.test(h) && />1\.00</.test(h), 'the Bengals defense: 3 sacks, 20 allowed → 1.00');
   chk(!/no stat lines yet/.test(h) && !/loading the week/.test(h), 'no stat-line placeholder on an unplayed game');
+  { // where to watch: the network under the clock until the game is over
+    const g=(state, tv)=>app.gameHTML({id:'TB@CIN', home:'CIN', away:'TB', state, detail:state==='in'?'1st 11:20':'12/20 - 1:00 PM', hs:0, as:7, hrec:'1-0', arec:'0-1', tv}, null, 1);
+    chk(/class="gc-src gc-tv" title="Watch on CBS">[\s\S]*?<span>CBS<\/span>/.test(g('pre','CBS')), 'before kickoff the banner names the network');
+    chk(/gc-tv[\s\S]*?<span>ESPN · ABC<\/span>/.test(g('in','ESPN · ABC')) && !/class="gc-src">ESPN</.test(g('in','ESPN · ABC')), 'during the game too, in place of the feed credit');
+    chk(!/gc-tv/.test(g('post','CBS')) && /class="gc-src">ESPN</.test(g('post','CBS')), 'a finished game is not on anywhere: the credit returns');
+    chk(!/gc-tv/.test(g('pre','')) && !/gc-tv/.test(g('in','')), 'no listing, no label');
+  }
   const played=app.gameHTML({id:'TB@CIN', home:'CIN', away:'TB', state:'post', detail:'Final', hs:33, as:27, hrec:'1-0', arec:'0-1'}, null, 1);
   chk(/loading the week's stat lines/.test(played) && !/gc-projnote/.test(played), 'a played game still waits for its stat lines');
   const inOrder=JSON.stringify(Array.from({length:22},(_,i)=>i+1));

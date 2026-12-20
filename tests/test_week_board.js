@@ -33,6 +33,16 @@ chk(b.NE.state==='post' && b.NE.rec==='0-1' && b.NE.home===false, 'the other sid
 chk(b.SF.state==='in' && b.SF.detail==='3rd 8:12', 'a game in progress carries its clock');
 chk(b.WAS && b.WAS.state==='pre' && !b.WSH, 'ESPN\'s WSH is the seed\'s WAS');
 chk(!b.KC, 'a team not on the board (bye) is absent');
+{ // where to watch
+  const one=comp('BUF','CHI','in','1st 11:20',0,7,'11-2','11-2'); one.competitions[0].broadcasts=[{market:'national',names:['CBS']}]; one.competitions[0].broadcast='CBS';
+  const two=comp('DAL','PHI','pre','12/21 8:15 PM',0,0,'7-6','9-4'); two.competitions[0].broadcasts=[{market:'national',names:['ESPN','ABC']},{market:'home',names:['ABC','WFAA']}];
+  const old=comp('DEN','LV','pre','12/21 4:25 PM',0,0,'8-5','3-10'); old.competitions[0].broadcast='Fox';
+  const none=comp('NYG','CLE','pre','12/20 1:00 PM',0,0,'7-5-1','8-5');
+  const t=app.parse({events:[one,two,old,none]});
+  chk(t.BUF.tv==='CBS' && t.CHI.tv==='CBS', 'the network carrying a game rides on both sides');
+  chk(t.DAL.tv==='ESPN · ABC', 'a simulcast names both, once each, two at most');
+  chk(t.DEN.tv==='Fox' && t.NYG.tv==='', 'the single-name field stands in; no listing → nothing');
+}
 
 console.log('=== vegas odds → implied team totals ===');
 // ESPN carries the total (over/under) and the favourite's spread; a side's implied total is

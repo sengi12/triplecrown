@@ -66,11 +66,16 @@ function tcParseBoard(board){
     // total = total/2 − spread/2: the favourite, laying points, is priced to score the extra
     // half-margin. Rides the board's own poll, so it refreshes as the line moves.
     const vegas = tcParseOdds(comp, sides);
+    // Where to watch: the networks carrying it (ESPN lists the national broadcast first; a
+    // simulcast names two). Short names, no duplicates, two at most.
+    const tv=[]; (Array.isArray(comp.broadcasts)?comp.broadcasts:[]).forEach(b=>(Array.isArray(b&&b.names)?b.names:[]).forEach(n=>{ n=String(n||'').trim(); if(n && !tv.includes(n) && tv.length<2) tv.push(n); }));
+    if(!tv.length && comp.broadcast) tv.push(String(comp.broadcast).trim());
+    const tvTxt=tv.join(' · ');
     sides.forEach(s=>{
       const o=sides.find(x=>x!==s)||{};
       const odds = tcSideOdds(vegas, s.code, o.code);
       // eid: ESPN's event id — the key to the game summary (plays, box score)
-      out[s.code]={ state, rec:s.rec, opp:o.code||'', home:s.home, score:s.score, oppScore:o.score!=null?o.score:null, detail, date:String(ev.date||comp.date||''), eid:String(ev.id||''), ls:s.ls, sit:situation, odds };
+      out[s.code]={ state, rec:s.rec, opp:o.code||'', home:s.home, score:s.score, oppScore:o.score!=null?o.score:null, detail, date:String(ev.date||comp.date||''), eid:String(ev.id||''), ls:s.ls, sit:situation, odds, tv:tvTxt };
     });
   });
   return out;

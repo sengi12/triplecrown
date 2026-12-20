@@ -226,7 +226,7 @@ function gcGames(board){
     if(seen.has(id)) return; seen.add(id);
     const h=board[home]||{}, a=board[away]||{};
     games.push({ id, home, away, state:g.state, detail:g.detail, date:String(g.date||''), hs:h.score!=null?h.score:(g.home?g.score:g.oppScore), as:a.score!=null?a.score:(g.home?g.oppScore:g.score), hrec:h.rec||'', arec:a.rec||'',
-      eid:String(g.eid||h.eid||a.eid||''), hls:h.ls||[], als:a.ls||[], sit:g.sit||h.sit||a.sit||null, hodds:h.odds||null, aodds:a.odds||null });   // ESPN's event id opens the game summary (plays, box score); sit = the live situation; odds = Vegas line
+      eid:String(g.eid||h.eid||a.eid||''), hls:h.ls||[], als:a.ls||[], sit:g.sit||h.sit||a.sit||null, hodds:h.odds||null, aodds:a.odds||null, tv:String(g.tv||h.tv||a.tv||'') });   // ESPN's event id opens the game summary (plays, box score); sit = the live situation; odds = Vegas line
   });
   // In the order they are played: Thursday night, the Sunday early window, the late window,
   // Sunday night, Monday night (the board's kickoff stamps); same kickoff → by matchup.
@@ -454,7 +454,11 @@ function gcGameHTML(game, rows, wk){
   // the club's nickname ("Falcons") when the seed names it, the code otherwise; the code
   // stays as the faded wordmark behind
   const nick=(t)=>{ const n=(typeof TEAM_NAMES!=='undefined' && TEAM_NAMES && TEAM_NAMES[t]) ? String(TEAM_NAMES[t]) : ''; const i=n.lastIndexOf(' '); return i>0 ? n.slice(i+1) : t; };
-  const src = game.state==='pre' ? '' : `<div class="gc-src">ESPN</div>`;
+  // Under the clock: the network carrying the game, until it is over (where to watch it is
+  // the reason to look); a finished game keeps the feed's credit there instead.
+  const tvOn = game.tv && game.state!=='post';
+  const src = tvOn ? `<div class="gc-src gc-tv" title="Watch on ${escAttr(game.tv)}">${typeof TC_ICON==='function'?TC_ICON('tv'):''}<span>${escHtml(game.tv)}</span></div>`
+    : game.state==='pre' ? '' : `<div class="gc-src">ESPN</div>`;
   const won = game.state==='post' && game.as!=null && game.hs!=null && game.as!==game.hs ? (game.as>game.hs?'away':'home') : '';
   const hero=`<div class="gc-herowrap"><div class="gc-hero" style="--ga:${escAttr(col(game.away))};--gh:${escAttr(col(game.home))}">
       <img src="${(typeof NFL_LOGO_HI==='function'?NFL_LOGO_HI:NFL_LOGO)(game.away)}" class="gc-hero-wm gc-hero-wm-a" alt="" aria-hidden="true" onerror="this.style.display='none'"><img src="${(typeof NFL_LOGO_HI==='function'?NFL_LOGO_HI:NFL_LOGO)(game.home)}" class="gc-hero-wm gc-hero-wm-h" alt="" aria-hidden="true" onerror="this.style.display='none'">
@@ -531,7 +535,7 @@ function gcListHTML(games, picked, fail){
   const midOf=(g)=> g.state==='post' ? '<span class="gc-pfin">FINAL</span>'
     : g.state==='in' ? `<span class="gc-plive"><i class="gc-pdot"></i>${escHtml(String(g.detail||'LIVE').replace(/^(\d+:\d+) - (\d)(st|nd|rd|th)$/i,'Q$2'))}</span>`
     : when(g);
-  return games.map(g=>`<div class="gc-game gc-pill ${g.id===picked?'gc-on':''} gc-${g.state}" data-key="${escAttr(g.id)}" onclick="gcPick('${g.id}')" title="${g.away} @ ${g.home}${g.state==='in'?' · '+escAttr(g.detail||'live'):''}">
+  return games.map(g=>`<div class="gc-game gc-pill ${g.id===picked?'gc-on':''} gc-${g.state}" data-key="${escAttr(g.id)}" onclick="gcPick('${g.id}')" title="${g.away} @ ${g.home}${g.state==='in'?' · '+escAttr(g.detail||'live'):''}${(g.tv && g.state!=='post')?' · on '+escAttr(g.tv):''}">
     <span class="gc-pl"><img src="${NFL_LOGO(g.away)}" class="gc-glogo" onerror="this.style.display='none'">${g.state==='pre'?'':`<b class="${g.state==='post'&&g.as>g.hs?'gc-won':''}">${g.as!=null?g.as:'–'}</b>`}</span>
     <span class="gc-pmid">${midOf(g)}</span>
     <span class="gc-pr">${g.state==='pre'?'':`<b class="${g.state==='post'&&g.hs>g.as?'gc-won':''}">${g.hs!=null?g.hs:'–'}</b>`}<img src="${NFL_LOGO(g.home)}" class="gc-glogo" onerror="this.style.display='none'"></span>

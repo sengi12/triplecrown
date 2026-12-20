@@ -60,6 +60,7 @@ const TC_ICON = (() => {
     football:'<ellipse cx="12" cy="12" rx="10.5" ry="6.2" transform="rotate(-32 12 12)" fill="currentColor" stroke="none"/><path d="M8.3 14.2l7.4-4.4M10.1 11.6l.9 1.5M11.7 10.6l.9 1.5M13.3 9.7l.9 1.5" stroke="#0e1424" stroke-width="1.25" stroke-linecap="round"/>',
     trend:'<path d="M4 20V4M4 20h16"/><path d="m7 15 4-4 3 3 5-6"/><circle cx="19" cy="8" r="1.4" fill="currentColor" stroke="none"/>',
     back:'<path d="M15 5l-7 7 7 7"/>',
+    tv:'<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M9 3l3 3 3-3"/>',
     scoreboard:'<rect x="3" y="4" width="18" height="11" rx="1.5"/><path d="M12 4v11M6.5 8h3M14.5 8h3M6.5 11.5h3M14.5 11.5h3M12 15v3M8 20h8"/>',
     export: '<path d="M12 15V4M8 8l4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/>',
     download:'<path d="M12 4v11M8 11l4 4 4-4M5 20h14"/>',
