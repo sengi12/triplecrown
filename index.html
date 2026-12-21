@@ -6180,6 +6180,8 @@ button.la-cliff:hover{filter:brightness(1.25);}
 .bt-table .bt-tm{font-size:9px;color:var(--muted);font-weight:700;}
 .bt-table .bt-gap{font-family:var(--mono);font-weight:900;color:var(--bt-c,var(--text));}
 .bt-table .bt-gap.bt-red{color:#ff5d6c;} .bt-table .bt-gap.bt-blue{color:#5b9dff;}
+.bt-name-tm{fill:var(--muted);font-size:8.5px;font-weight:800;}
+.bt-chip-tm{font-style:normal;font-size:9px;color:var(--muted);font-weight:800;margin-left:2px;}
 /* ─────────────────────────────────────────────────────────────────────────────
    Supabase Auth + Projections Manager styles
    ───────────────────────────────────────────────────────────────────────────── */
@@ -32064,6 +32066,33 @@ function renderProspectUnits(pid){
 const BETRAYAL_MIN_STARTS = 3;
 var _betrayFocus = null, _betraySort = 'gap', _betraySortDir = -1, _betrayMemo = {};
 
+// The ranking itself, free of the page: the per-start rows and which weeks count. The MCP
+// bake (tools/mcp_worker/bake_seed.js) calls this too, so a chat reads the same index.
+function betrayalRank(games, inWin){
+  const by={}, weeks={};
+  games.forEach(g=>{
+    const w=Number(g[0]); if(!inWin(w)) return;
+    weeks[w]=1;
+    // A quarterback who changed clubs is one entry per club: each defense and special teams
+    // is measured with the quarterback it actually played behind, and each stint has to
+    // reach the bar on its own starts.
+    const qid=String(g[2]||g[3]||''), id=`${qid}|${g[1]}`;
+    const r=by[id]||(by[id]={id, qid, name:g[3]||'', team:g[1], lastWk:0, starts:0, qb:0, off:0, dst:0});
+    r.starts++; r.qb+=Number(g[4]||0); r.off+=Number(g[5]||0); r.dst+=Number(g[6]||0);
+    if(w>=r.lastWk){ r.lastWk=w; if(g[3]) r.name=g[3]; }
+  });
+  const wkList=Object.keys(weeks).map(Number).sort((a,b)=>a-b);
+  // three starts, or every week of a window shorter than that
+  const min=Math.max(1, Math.min(BETRAYAL_MIN_STARTS, wkList.length));
+  const rows=Object.keys(by).map(k=>by[k]).filter(r=>r.starts>=min);
+  const stints={}; rows.forEach(r=>{ stints[r.qid]=(stints[r.qid]||0)+1; });
+  rows.forEach(r=>{ r.split=stints[r.qid]>1; r.qbPer=r.qb/r.starts; r.dstPer=r.dst/r.starts; r.offPer=r.off/r.starts; });
+  rows.slice().sort((a,b)=>b.qbPer-a.qbPer || a.name.localeCompare(b.name) || a.team.localeCompare(b.team)).forEach((r,i)=>{ r.qbRank=i+1; });
+  rows.slice().sort((a,b)=>b.dstPer-a.dstPer || a.name.localeCompare(b.name) || a.team.localeCompare(b.team)).forEach((r,i)=>{ r.dstRank=i+1; });
+  rows.forEach(r=>{ r.gap=r.dstRank-r.qbRank; });   // + = his defense and special teams rank below him
+  rows.sort((a,b)=>a.qbRank-b.qbRank);
+  return {rows, weeks:wkList, min};
+}
 function betrayalTable(season, lo, hi, picks){
   season=String(season);
   const pack=(typeof NFLVERSE!=='undefined' && NFLVERSE && NFLVERSE[season] && NFLVERSE[season].adv_weekly) || null;
@@ -32074,25 +32103,7 @@ function betrayalTable(season, lo, hi, picks){
   const key=`${season}:${lo}-${hi}:${pk?pk.join(','):''}:${games.length}`;
   if(_betrayMemo[key]) return _betrayMemo[key];
   const inWin=(w)=> pk ? pk.indexOf(w)>=0 : (w>=lo && w<=hi);
-  const by={}, weeks={};
-  games.forEach(g=>{
-    const w=Number(g[0]); if(!inWin(w)) return;
-    weeks[w]=1;
-    const id=String(g[2]||g[3]||'');
-    const r=by[id]||(by[id]={id, name:g[3]||'', team:g[1], lastWk:0, starts:0, qb:0, off:0, dst:0, teams:[]});
-    r.starts++; r.qb+=Number(g[4]||0); r.off+=Number(g[5]||0); r.dst+=Number(g[6]||0);
-    if(r.teams.indexOf(g[1])<0) r.teams.push(g[1]);
-    if(w>=r.lastWk){ r.lastWk=w; r.team=g[1]; if(g[3]) r.name=g[3]; }
-  });
-  const wkList=Object.keys(weeks).map(Number).sort((a,b)=>a-b);
-  // three starts, or every week of a window shorter than that
-  const min=Math.max(1, Math.min(BETRAYAL_MIN_STARTS, wkList.length));
-  const rows=Object.keys(by).map(k=>by[k]).filter(r=>r.starts>=min);
-  rows.forEach(r=>{ r.qbPer=r.qb/r.starts; r.dstPer=r.dst/r.starts; r.offPer=r.off/r.starts; });
-  rows.slice().sort((a,b)=>b.qbPer-a.qbPer || a.name.localeCompare(b.name)).forEach((r,i)=>{ r.qbRank=i+1; });
-  rows.slice().sort((a,b)=>b.dstPer-a.dstPer || a.name.localeCompare(b.name)).forEach((r,i)=>{ r.dstRank=i+1; });
-  rows.forEach(r=>{ r.gap=r.dstRank-r.qbRank; });   // + = his defense and special teams rank below him
-  rows.sort((a,b)=>a.qbRank-b.qbRank);
+  const {rows, weeks:wkList, min}=betrayalRank(games, inWin);
   const out={season, rows, n:rows.length, weeks:wkList, min, lo, hi, picked:!!pk};
   _betrayMemo[key]=out;
   return out;
@@ -32136,7 +32147,7 @@ function betrayalChartSVG(T){
     const tip=`${r.name} (${r.team}) · ${r.starts} start${r.starts===1?'':'s'}\nQB: ${ordinal(r.qbRank)} of ${n}, ${_betraySigned(r.qbPer)} EPA a start\nDefense + special teams: ${ordinal(r.dstRank)} of ${n}, ${_betraySigned(r.dstPer)} EPA a start\n${r.gap?`${_betrayWord(r.gap)} by ${Math.abs(r.gap)} place${Math.abs(r.gap)===1?'':'s'}`:'level with the rest of his team'}`;
     return `<g class="bt-col ${cls} ${focus===r.id?'bt-focus':''} ${focus&&focus!==r.id?'bt-dim':''}" onclick="betrayalFocus('${escAttr(r.id)}')"><title>${escHtml(tip)}</title>
       <rect x="${cx-colW/2}" y="0" width="${colW}" height="${H}" class="bt-hit"/>
-      <text transform="translate(${cx+3},${padT-14}) rotate(-58)" class="bt-name">${escHtml(_betraySurname(r.name))}</text>
+      <text transform="translate(${cx+3},${padT-14}) rotate(-58)" class="bt-name">${escHtml(_betraySurname(r.name))}${r.split?` <tspan class="bt-name-tm">${escHtml(r.team)}</tspan>`:''}</text>
       <line x1="${cx}" x2="${cx}" y1="${y1}" y2="${y2}" class="bt-line"/>
       <circle cx="${cx}" cy="${y2}" r="${R}" class="bt-dst"/>
       <circle cx="${cx}" cy="${y1}" r="${R}" class="bt-qb"/></g>`;
@@ -32160,10 +32171,10 @@ function renderBetrayalIndex(season){
   }
   const windowTxt = T.picked ? `weeks ${T.weeks.join(', ')} (picked above)` : `weeks ${T.weeks[0]}–${T.weeks[T.weeks.length-1]}${(lo>1||hi<18)?' (the week range above)':''}`;
   const f=_betrayFocus ? T.rows.find(r=>r.id===_betrayFocus) : null;
-  const caption = f ? `${escHtml(f.name)}: ${ordinal(f.qbRank)} himself, defense and special teams ${ordinal(f.dstRank)} · ${f.gap?`${_betrayWord(f.gap)} by ${Math.abs(f.gap)}`:'level'} · tap again to release`
+  const caption = f ? `${escHtml(f.name)}${f.split?` (${escHtml(f.team)})`:''}: ${ordinal(f.qbRank)} himself, defense and special teams ${ordinal(f.dstRank)} · ${f.gap?`${_betrayWord(f.gap)} by ${Math.abs(f.gap)}`:'level'} · tap again to release`
     : 'tap a column or a row below to follow one quarterback';
   const chip=(r)=>{ const pid=_betrayPid(r);
-    return `<span class="bt-chip ${r.gap>0?'bt-red':'bt-blue'}"${pid?` onclick="${pcardOnclick(pid,'QB',r.team)}"`:''}><b>${escHtml(r.name)}</b><span>${r.gap>0?'+':'−'}${Math.abs(r.gap)}</span></span>`; };
+    return `<span class="bt-chip ${r.gap>0?'bt-red':'bt-blue'}"${pid?` onclick="${pcardOnclick(pid,'QB',r.team)}"`:''}><b>${escHtml(r.name)}${r.split?` <i class="bt-chip-tm">${escHtml(r.team)}</i>`:''}</b><span>${r.gap>0?'+':'−'}${Math.abs(r.gap)}</span></span>`; };
   const byGap=T.rows.slice().sort((a,b)=>b.gap-a.gap || a.qbRank-b.qbRank);
   const most=byGap.filter(r=>r.gap>0).slice(0,3), least=byGap.slice().reverse().filter(r=>r.gap<0).slice(0,3);
   const leaders=`<div class="bt-leaders">
@@ -32179,7 +32190,7 @@ function renderBetrayalIndex(season){
   const body=rows.map(r=>{ const pid=_betrayPid(r);
     const shot=(typeof imgTag==='function' && typeof hsPack==='function') ? imgTag(hsPack({player_id:pid||'', name:r.name, pos:'QB', team:r.team}), 'bt-shot', '') : '';
     return `<tr class="pw-row ${_betrayFocus===r.id?'pw-row-focus':''}" onclick="betrayalFocus('${escAttr(r.id)}')">
-      <td class="sr-td-team"><span class="sr-td-team-inner bt-who"${pid?` onclick="event.stopPropagation();${pcardOnclick(pid,'QB',r.team)}" title="Open ${escAttr(r.name)}'s card"`:''}>${shot}<span class="bt-nm"><b>${escHtml(r.name)}</b><span class="bt-tm">${escHtml(r.teams.join(' · '))}</span></span></span></td>
+      <td class="sr-td-team"><span class="sr-td-team-inner bt-who"${pid?` onclick="event.stopPropagation();${pcardOnclick(pid,'QB',r.team)}" title="Open ${escAttr(r.name)}'s card"`:''}>${shot}<span class="bt-nm"><b>${escHtml(r.name)}</b><span class="bt-tm">${escHtml(r.team)}${r.split?' · his starts for this club only':''}</span></span></span></td>
       <td class="sr-td"><span class="sr-td-val bt-gap ${r.gap>0?'bt-red':r.gap<0?'bt-blue':''}">${r.gap>0?'+':r.gap<0?'−':''}${Math.abs(r.gap)}</span><span class="sr-td-rank">${_betrayWord(r.gap)}</span></td>
       <td class="sr-td ${sharpRankClass(q(r.qbRank))}"><span class="sr-td-val">${ordinal(r.qbRank)}</span><span class="sr-td-rank">${_betraySigned(r.qbPer)}</span></td>
       <td class="sr-td ${sharpRankClass(q(r.dstRank))}"><span class="sr-td-val">${ordinal(r.dstRank)}</span><span class="sr-td-rank">${_betraySigned(r.dstPer)}</span></td>
@@ -32195,8 +32206,9 @@ function renderBetrayalIndex(season){
         ${th('name','QUARTERBACK')}${th('gap','BETRAYAL','Defense and special teams rank minus his own: + is betrayed, − is propped up')}${th('qbRank','QB EPA','His own expected points added a start: every dropback, scramble and run of his')}${th('dstRank','DEF + ST EPA','What his team\'s defense and special teams added a start, in the games he started')}${th('starts','STARTS')}
       </tr></thead><tbody>${body}</tbody></table>
     </div>
-    <div class="la-note la-note-min">Betrayal Index: each quarterback's rank on the expected points he added himself (dropbacks, sacks, scrambles and runs) against his team's rank on what its defense and special teams added, both per start and both among these ${T.n} quarterbacks, counting only the games he started. + (red) means the rest of his team ranks that many places below him; − (blue) that many above. After The Athletic's index of the same name; computed here from nflverse play-by-play.</div>`;
+    <div class="la-note la-note-min">Betrayal Index: each quarterback's rank on the expected points he added himself (dropbacks, sacks, scrambles and runs) against his team's rank on what its defense and special teams added, both per start and both among these ${T.n} quarterbacks, counting only the games he started. A quarterback who started for two clubs is listed once for each. + (red) means the rest of his team ranks that many places below him; − (blue) that many above. After The Athletic's index of the same name; computed here from nflverse play-by-play.</div>`;
 }
+if(typeof module!=='undefined') module.exports={betrayalRank, BETRAYAL_MIN_STARTS};
 // TC Rating cache, keyed on the board array's IDENTITY: a rebuilt board is a new
 // array, so invalidation is automatic and computing the key costs nothing. The
 // first version derived its key by calling buildPlayerList() — a full 516-player

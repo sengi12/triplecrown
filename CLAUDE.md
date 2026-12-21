@@ -105,6 +105,12 @@ will pull half-finished edits into a commit that claims to have passed.
   that explains the *why*. Look at `git log` before writing one.
 - CI runs Node 22, local is often Node 20. A getter-only `navigator` global makes stubs silently
   no-op on 22, so verify browser-global tests in `docker node:22` before trusting them locally.
+- **New data ships over MCP too.** A new file in `seeds/` or a new page in the Advanced view needs an
+  entry in `SEED_FILE_COVERAGE` / `ADVANCED_PAGE_COVERAGE` in `tools/mcp_worker/bake_seed.js` (the
+  seed section that serves it, or why it is live and not in the seed) and a line in `DOC` there.
+  `tests/test_mcp_worker.js` fails until it has one. A number the app computes in the browser
+  (a rank, an index) should be baked as its own section by calling the app's function, the way
+  `betrayal/` does, not left for a chat to re-derive.
 - Never do O(board) work per cell in the rankings row renderer; `tests/test_rank_cols.js` pins it.
 
 ## The playbook diagrams

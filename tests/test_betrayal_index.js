@@ -26,20 +26,24 @@ app.setRange(()=>[1,18]); app.setPicks(()=>new Set());
 
 console.log('=== the table ===');
 let T=app.table('2031',1,18,null);
-chk(T.n===4 && T.min===3 && !T.rows.some(r=>r.id==='q5'), 'three starts to qualify: a two-start quarterback is left out');
-const by={}; T.rows.forEach(r=>by[r.id]=r);
+chk(T.n===4 && T.min===3 && !T.rows.some(r=>r.qid==='q5'), 'three starts to qualify: a two-start quarterback is left out');
+const by={}; T.rows.forEach(r=>by[r.qid]=r);
 chk(by.q1.qbRank===1 && by.q1.dstRank===4 && by.q1.gap===3, 'the best quarterback with the worst defense and special teams is betrayed by three places');
 chk(by.q4.qbRank===4 && by.q4.dstRank===1 && by.q4.gap===-3, 'the worst quarterback with the best is propped up by three');
-chk(by.q2.gap===1 && by.q3.gap===-1 && T.rows.map(r=>r.id).join()==='q1,q2,q3,q4', 'rows run in order of the quarterback\'s own rank');
+chk(by.q2.gap===1 && by.q3.gap===-1 && T.rows.map(r=>r.qid).join()==='q1,q2,q3,q4', 'rows run in order of the quarterback\'s own rank');
 chk(by.q1.starts===4 && Math.abs(by.q1.qbPer-10)<1e-9 && Math.abs(by.q1.dstPer+9)<1e-9, 'both numbers are per start');
 T=app.table('2031',1,2,null);
-chk(T.min===2 && T.n===5 && T.rows[0].id==='q5' && T.weeks.join()==='1,2', 'a two-week window asks for a start in each week, and ranks on those weeks alone');
+chk(T.min===2 && T.n===5 && T.rows[0].qid==='q5' && T.weeks.join()==='1,2', 'a two-week window asks for a start in each week, and ranks on those weeks alone');
 T=app.table('2031',1,18,new Set([4]));
 chk(T.picked && T.weeks.join()==='4' && T.n===4 && T.min===1, 'picked weeks count only those weeks');
-const moved=G.concat([[5,'ZZZ','q1','Ace Alpha',10,11,-9]]);
-app.setPack('2032',{weeks:[1,2,3,4,5],cols:[],teams:{},qb_games:moved});
-T=app.table('2032',1,18,null); const m=T.rows.find(r=>r.id==='q1');
-chk(m.team==='ZZZ' && m.teams.join()==='AAA,ZZZ' && m.starts===5, 'a quarterback who changed clubs keeps one row: all his starts, his latest team first in mind');
+const moved=G.concat([5,6,7].map(w=>[w,'ZZZ','q1','Ace Alpha',-20,-19,20]), [[5,'YYY','q2','Bo Bravo Jr.',5,6,2]]);
+app.setPack('2032',{weeks:[1,2,3,4,5,6,7],cols:[],teams:{},qb_games:moved});
+T=app.table('2032',1,18,null); const st=T.rows.filter(r=>r.qid==='q1');
+chk(st.length===2 && st.every(r=>r.split) && st.find(r=>r.team==='AAA').starts===4 && st.find(r=>r.team==='ZZZ').starts===3, 'a quarterback who changed clubs is one entry per club, each with its own starts');
+chk(st.find(r=>r.team==='AAA').gap>0 && st.find(r=>r.team==='ZZZ').gap<0, 'so he can be betrayed at one stop and propped up at the next');
+chk(T.rows.filter(r=>r.qid==='q2').length===1 && !T.rows.find(r=>r.qid==='q2').split && T.rows.find(r=>r.qid==='q2').team==='BBB', 'a stint short of the bar is left out, and the one that counts is not marked as split');
+{ app.setSeason('2032'); const hh=app.page('2032'); app.setSeason('2031');
+  chk(/Alpha <tspan class="bt-name-tm">AAA<\/tspan>/.test(hh) && /Alpha <tspan class="bt-name-tm">ZZZ<\/tspan>/.test(hh) && /his starts for this club only/.test(hh), 'the chart and the table say which club each of his entries is'); }
 chk(app.surname('Bo Bravo Jr.')==='Bravo' && app.surname('Ace Alpha')==='Alpha' && app.surname('Cher')==='Cher', 'the chart labels by surname, a Jr. not mistaken for one');
 
 console.log('=== the page ===');
@@ -54,7 +58,7 @@ chk(/class="sr-league-table bt-table"/.test(h) && (h.match(/<tr class="pw-row /g
 chk(h.indexOf('Ace Alpha', h.indexOf('bt-table'))<h.indexOf('Dee Delta', h.indexOf('bt-table')), 'in that order');
 chk(/\+10\.0/.test(h) && /−9\.0/.test(h) && /betrayed<\/span>/.test(h) && /propped up<\/span>/.test(h), 'each rank carries its EPA a start, each gap its word');
 chk(/After The Athletic's index of the same name/.test(h) && /only the games he started/.test(h), 'the note says what is measured and where the idea comes from');
-app.focus('q3'); h=app.page('2031');
+app.focus('q3|CCC'); h=app.page('2031');
 chk((h.match(/bt-col [a-z-]+ bt-focus/g)||[]).length===1 && (h.match(/bt-dim/g)||[]).length===3 && /pw-row-focus/.test(h) && /Cy Charlie: 3rd himself, defense and special teams 2nd · propped up by 1/.test(h), 'following one quarterback lights his column and row and says where he stands');
 app.focus(null);
 app.sort('qbRank',1); h=app.page('2031');

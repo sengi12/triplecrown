@@ -77,6 +77,48 @@ globalThis.fetch = async (url) => {
   chk(rootLs.keys.every(k => rootLs.doc[k]), 'every top-level section has a line in the data dictionary');
   const truth = bs.loadAll(path.join(ROOT, 'seeds'));
 
+  console.log('=== coverage: no data file and no Advanced page out of the MCP\'s reach ===');
+  // A new seed file or a new Advanced page must be given an entry in bake_seed.js
+  // (SEED_FILE_COVERAGE / ADVANCED_PAGE_COVERAGE): the section a chat reads it from, or
+  // the reason it is not seed data. These checks fail until it has one.
+  {
+    const cover = (f) => { const hit = bs.SEED_FILE_COVERAGE.find(([re]) => re.test(f)); return hit ? hit[1] : null; };
+    const files = fs.readdirSync(path.join(ROOT, 'seeds')).filter(f => f.endsWith('.json'));
+    const unlisted = files.filter(f => !cover(f));
+    chk(unlisted.length === 0, 'every file in seeds/ is listed with the MCP section that serves it' + (unlisted.length ? ' — NOT LISTED: ' + unlisted.join(', ') : ''));
+    const unserved = files.filter(f => { const c = cover(f); return c && c.section && !(c.section in truth); });
+    chk(unserved.length === 0, 'and every listed section is really in the bake' + (unserved.length ? ' — MISSING: ' + unserved.join(', ') : ''));
+    chk(bs.SEED_FILE_COVERAGE.every(([, c]) => (c.section && !c.skip) || (c.skip && c.skip.length > 20)), 'a file left out says why');
+    // each sidecar's own top-level blocks, not just the file
+    const raw = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, 'seeds', f), 'utf8'));
+    const ins = raw('triplecrown_seed.inseason.json');
+    chk(Object.keys(ins).every(k => k in truth.inseason), 'every block of the in-season file is served');
+    const pbRaw = raw('triplecrown_seed.prospects.json');
+    chk(truth.prospects && truth.prospects.players.length === pbRaw.players.length && truth.prospects.scout && truth.prospects.scout.players.length === pbRaw.scout.players.length, `the prospect board is served whole (${pbRaw.players.length} players, ${pbRaw.scout.players.length} on the scouting ranking)`);
+    const advRaw = raw('triplecrown_seed.adv_weekly.json');
+    const yr = Object.keys(advRaw).sort().pop();
+    chk(Object.keys(advRaw[yr]).every(k => k in truth.adv_weekly[yr]), 'every block of the weekly team file is served');
+    const g0 = truth.adv_weekly[yr].qb_games[0];
+    chk(g0 && !Array.isArray(g0) && 'qb_epa' in g0 && 'dst_epa' in g0 && 'week' in g0 && typeof g0.name === 'string', 'quarterback starts read as named fields, not bare arrays');
+
+    // the Advanced view's pages, read from the app's own tab row
+    const src = fs.readFileSync(path.join(ROOT, 'src', 'js', '76-sharp-sos.js'), 'utf8');
+    const tabRow = src.slice(src.indexOf('function renderCategoryTabs'), src.indexOf('function advTeamJumpHTML'));
+    const pages = [...tabRow.matchAll(/btn\('([a-z_]+)'/g)].map(m => m[1]);
+    chk(pages.length >= 8 && pages.includes('betrayal') && pages.includes('offense'), `the app's Advanced view has ${pages.length} pages: ${pages.join(', ')}`);
+    const noEntry = pages.filter(k => !bs.ADVANCED_PAGE_COVERAGE[k]);
+    chk(noEntry.length === 0, 'every Advanced page is listed with the MCP section that serves it' + (noEntry.length ? ' — NOT LISTED: ' + noEntry.join(', ') : ''));
+    const bad = pages.filter(k => { const c = bs.ADVANCED_PAGE_COVERAGE[k]; return c && (c.section ? !(c.section in truth) : !(c.skip && c.skip.length > 20)); });
+    chk(bad.length === 0, 'each is in the bake, or says why its data is live and not in the seed' + (bad.length ? ' — ' + bad.join(', ') : ''));
+    chk(Object.keys(bs.ADVANCED_PAGE_COVERAGE).every(k => pages.includes(k)), 'and no entry outlives its page');
+
+    // the Betrayal Index as the page computes it
+    const season = String(truth.season || Object.keys(truth.betrayal).sort().pop());
+    const B = truth.betrayal[Object.keys(truth.betrayal).sort().pop()];
+    chk(B && B.quarterbacks.length > 20 && B.min_starts === 3 && B.quarterbacks.every(q => q.starts >= 3 && q.betrayal === q.dst_rank - q.qb_rank), `betrayal/{season}: ${B.quarterbacks.length} quarterbacks, each with both ranks and the gap between them`);
+    chk(B.quarterbacks[0].qb_rank === 1 && new Set(B.quarterbacks.map(q => q.dst_rank)).size === B.quarterbacks.length && Object.keys(truth.betrayal).length === Object.keys(truth.adv_weekly).length, 'ranked best quarterback first, every season the weekly file covers');
+  }
+
   console.log('=== protocol over HTTP ===');
   const init = await post({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't' } } });
   chk(init.status === 200 && init.body.result.protocolVersion === '2025-03-26' && init.body.result.serverInfo.name === 'triplecrown', 'initialize negotiates the client\'s version');

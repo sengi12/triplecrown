@@ -19,6 +19,7 @@ import { LIMIT, SEP, chunkIndex, dirOf, ecrNorm } from "./shards.js";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
 const { decodeAnySeed } = createRequire(import.meta.url)(path.join(ROOT, "src", "js", "15b-nflverse-lazy.js"));
+const { betrayalRank } = createRequire(import.meta.url)(path.join(ROOT, "src", "js", "76e-betrayal.js"));
 
 // What each top-level section is — shown by seed_ls at the root so a model knows where to look.
 // The table of contents is filled from the seed at bake time — {HIST} is the span of
@@ -55,7 +56,9 @@ export const DOC = {
   market_model: "the draft-sim market model fit (drafts, eps, tau, Brier, QB round-1 behaviour by format)",
   state: "season, season_type, week, asof of this seed",
   inseason: "current-season sidecar: schedule/{TEAM} → {week: opponent}; schedule_meta/{TEAM}/{week} → [opp, home(1)/away(0), day, time, date]; player_weekly/players/{gsis} (per-week usage lines, cols listed at player_weekly/cols); def_vs_pos/teams/{TEAM}/{POS}/{week}; weeks (played so far); games/{week} → [[AWAY, HOME, date], …] the games whose plays are in the file; upstream → {release: nflverse last_updated} it was built from; asof = bake time. Its nflverse/{season} and adv_weekly/{season} blocks are ALSO merged under the top-level nflverse and adv_weekly, so the live season reads like any other",
-  adv_weekly: "team advanced box scores by week: adv_weekly/{season}/teams/{TEAM}/{week} → {off_plays, off_epa, …} (95 columns, listed at adv_weekly/{season}/cols)",
+  adv_weekly: "team advanced box scores by week: adv_weekly/{season}/teams/{TEAM}/{week} → {off_plays, off_epa, …} (columns listed at adv_weekly/{season}/cols); adv_weekly/{season}/qb_games → one row per quarterback start {week, team, gsis, name, qb_epa (his own plays), off_epa (the offense), dst_epa (defense + special teams)}",
+  betrayal: "the Betrayal Index, as the app's Advanced page shows it: betrayal/{season} → {weeks, min_starts, quarterbacks:[{name, team, starts, qb_epa_per_start, qb_rank, dst_epa_per_start, dst_rank, betrayal}]} — each quarterback's rank on his own EPA against his team's defense + special teams rank in the games he started; betrayal = dst_rank − qb_rank (+ = betrayed, − = propped up); a quarterback who started for two clubs has an entry for each",
+  prospects: "the coming draft class: prospects/players → [{name, pos, college, year, ht, wt, score (TC production score), rank, pos_rank, scout_rank, stats, seasons, prospect{projected pick…}}]; prospects/scout/players → the ESPN scouting ranking [{rank, pos_rank, name, pos, college, grade}]; class, season, through_week, built",
   def_weekly: "individual defenders: def_weekly/{season}/{normalized name} → {name, team, pos, group, totals, weeks:[…]} (coverage targets, yards allowed, pressures, tackles)",
   ol_weekly: "offensive line by week: ol_weekly/{season}/teams/{TEAM}/{pass|run}/{week} → {dropbacks, pressures, stuffed…}",
   coaching: "coaching/{season}/{TEAM} → formations (personnel/alignment, route assignments per slot) and views (usage, pass rate, EPA and run lanes by formation group); the season in progress is charted sets (charting_only: true) — personnel from last season's habits (pers_assumed), routes estimated from target zones (assign src: inf) until the participation file publishes",
@@ -74,6 +77,7 @@ const readJson = (p) => {
   return null;
 };
 const zip = (cols, row) => { const o = {}; cols.forEach((c, i) => { if (row && row[i] !== undefined) o[c] = row[i]; }); return o; };
+const QB_GAME_COLS = ["week", "team", "gsis", "name", "qb_epa", "off_epa", "dst_epa"];
 const ROSTER_COLS = ["name", "pos", "jersey", "yrs_exp", "age", "sleeper_id", "status", "snaps"];
 
 // The positional tables the app leaves as arrays, made self-describing.
@@ -97,6 +101,7 @@ export function readable(root) {
       const o = {}; (y.teams[tm] || []).forEach((row, i) => { if (row) o[String((y.weeks || [])[i] ?? i + 1)] = zip(y.cols, row); });
       y.teams[tm] = o;
     }
+    if (Array.isArray(y.qb_games)) y.qb_games = y.qb_games.map(r => Array.isArray(r) ? zip(QB_GAME_COLS, r) : r);
   }
   for (const yr of Object.keys(root.ol_weekly || {})) {
     const y = root.ol_weekly[yr];
@@ -137,6 +142,19 @@ export function loadAll(seedDir) {
       if (!root.adv_weekly[yr]) root.adv_weekly[yr] = root.inseason.adv_weekly[yr];
     }
   }
+  // The Betrayal Index over each whole season, ranked by the app's own function.
+  const betrayal = {};
+  for (const yr of Object.keys(root.adv_weekly || {})) {
+    const games = root.adv_weekly[yr] && root.adv_weekly[yr].qb_games;
+    if (!Array.isArray(games) || !games.length) continue;
+    const r = betrayalRank(games, () => true);
+    const n1 = v => Math.round(v * 100) / 100;
+    betrayal[yr] = { weeks: r.weeks, min_starts: r.min, quarterbacks: r.rows.map(q => ({ name: q.name, team: q.team, starts: q.starts,
+      qb_epa_per_start: n1(q.qbPer), qb_rank: q.qbRank, dst_epa_per_start: n1(q.dstPer), dst_rank: q.dstRank, betrayal: q.gap })) };
+  }
+  if (Object.keys(betrayal).length) root.betrayal = betrayal;
+  const pb = readJson(path.join(seedDir, "triplecrown_seed.prospects.json"));
+  if (pb) root.prospects = pb;
   const coaching = {};
   for (const f of fs.readdirSync(seedDir)) {
     const m = f.match(/^triplecrown_seed\.coaching\.(\d{4})\.json(\.gz)?$/);
@@ -148,6 +166,39 @@ export function loadAll(seedDir) {
   if (!root.market_model) { const mm = readJson(path.join(seedDir, "market_model.json")); if (mm) root.market_model = mm; }
   return readable(root);
 }
+
+// ── What the MCP must cover ─────────────────────────────────────────────────
+// Every data file the app ships and every page of its Advanced view is listed here with the
+// seed section a chat reads it from. tests/test_mcp_worker.js fails when a file appears in
+// seeds/ or a page appears in the app without an entry, so a new feature cannot ship with
+// its data out of the MCP's reach. An entry is {section: "<top-level seed section>"} or, for
+// something that is not app data or is read live from another service, {skip: "<why>"}.
+export const SEED_FILE_COVERAGE = [
+  [/^triplecrown_seed\.json$/, { section: "seed" }],
+  [/^triplecrown_seed\.inseason\.json$/, { section: "inseason" }],
+  [/^triplecrown_seed\.adv_weekly\.json$/, { section: "adv_weekly" }],
+  [/^triplecrown_seed\.def_weekly\.json$/, { section: "def_weekly" }],
+  [/^triplecrown_seed\.ol_weekly\.json$/, { section: "ol_weekly" }],
+  [/^triplecrown_seed\.cfb_logs\.json$/, { section: "cfb_logs" }],
+  [/^triplecrown_seed\.prospects\.json$/, { section: "prospects" }],
+  [/^triplecrown_seed\.coaching\.\d{4}\.json$/, { section: "coaching" }],
+  [/^coach_records\.json$/, { section: "coach_records" }],
+  [/^market_model\.json$/, { section: "market_model" }],
+  [/^trade_values\.json$/, { section: "trade_values" }],
+  [/^roster_moves_baseline\.json$/, { section: "roster_moves_baseline" }],
+  [/^refresh-state\.json$/, { skip: "the refresh workflow's own bookkeeping (when each source was last pulled), not app data" }],
+  [/^manifest\.json$/, { skip: "written at deploy: content hashes of the files above" }],
+];
+export const ADVANCED_PAGE_COVERAGE = {
+  offense: { section: "nflverse" },        // nflverse/{season}/team: per-team values and ranks; adv_weekly for a week range
+  defense: { section: "nflverse" },
+  sos: { section: "sos" },
+  power: { section: "adv_weekly" },        // the six inputs by team and week (pass/run EPA both ways, points for/against)
+  betrayal: { section: "betrayal" },
+  prospects: { section: "prospects" },
+  playoffs: { skip: "seeded in the browser from ESPN's live standings and results; nothing is stored in the seed" },
+  draft: { skip: "ordered in the browser from ESPN's live standings; team needs come from seed sections already served (contracts, nflverse, additions)" },
+};
 
 const dump = (file, obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj)); };
 const size = v => Buffer.byteLength(JSON.stringify(v === undefined ? null : v));
