@@ -111,6 +111,9 @@ will pull half-finished edits into a commit that claims to have passed.
   `tests/test_mcp_worker.js` fails until it has one. A number the app computes in the browser
   (a rank, an index) should be baked as its own section by calling the app's function, the way
   `betrayal/` does, not left for a chat to re-derive.
+  Ask TripleCrown has to see it as well: give the section a root of the same name in `_ltRoots()`
+  (`src/js/93c-ai-local-tools.js`); `tests/test_ask_parity.js` fails when the MCP has a section the
+  on-device browser does not.
 - Never do O(board) work per cell in the rankings row renderer; `tests/test_rank_cols.js` pins it.
 
 ## The playbook diagrams

@@ -197,6 +197,7 @@ run_js_test test_played_weeks   "Week sliders on the season in progress: the who
 run_js_test test_slider_touch   "Week slider knobs on a touch screen: a 44px grab area above the rail, the drawn dot still on the rail's first and last week"
 run_js_test test_dvp_dst_popup  "Defenses tab: the D/ST column, the popup of players a matchup touches, and Games opening the sidebar on a desktop"
 run_js_test test_swing_fallback "Win-chance chart when ESPN is out of reach or the season is an earlier one, repaints held during a matchup swipe, the phone rankings table at full card width"
+run_js_test test_ask_parity "Ask TripleCrown reads what the MCP serves: every MCP section is an on-device app_data root, sidecars load when asked for"
 run_js_test test_betrayal_index "Betrayal Index: quarterback EPA rank against his defense and special teams rank per start, three-start bar, week filter, chart, table, its own Advanced page"
 run_js_test test_matchup_swipe "Matchup card pages between matchups on a swipe from anywhere on it: one paint per frame, flick and distance thresholds, scrolls and inner scrollers left alone, no repaint mid-swipe"
 run_js_test test_live_ingame    "In-game live stats: a one-minute cadence while games are on, five otherwise; the Live tab and banner say so"

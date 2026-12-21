@@ -811,7 +811,9 @@ function tcLeagueInPlay(lg){
   const started=(typeof hasSeasonStarted==='function' && hasSeasonStarted());
   if(!started) return true;
   if(lg.season!=null && typeof TC_SEASON!=='undefined' && String(lg.season)!==String(TC_SEASON.year)) return false;
-  if(lg.status) return lg.status==='in_season' || lg.status==='drafting';
+  // post_season is the fantasy playoffs: lineups are still set and matchups still played.
+  // (Left out, every league dropped off the live feed and the week hub the week the playoffs began.)
+  if(lg.status) return lg.status==='in_season' || lg.status==='post_season' || lg.status==='drafting';
   return true;   // an older saved profile without a status: decided at fetch time
 }
 function hubLeagueList(){

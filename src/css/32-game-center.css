@@ -786,3 +786,5 @@ body.gcm-open .gcm-scrim{background:rgba(0,0,0,.35);pointer-events:auto;}
 /* the network carrying the game, under the clock in the banner */
 .gc-src.gc-tv{display:inline-flex;align-items:center;justify-content:center;gap:4px;opacity:1;color:var(--text);font-weight:700;white-space:nowrap;}
 .gc-src.gc-tv svg{width:13px;height:13px;flex:none;opacity:.8;}
+.lf-more{display:block;margin:8px auto 4px;}
+.lf-reading{padding:8px 0 2px;}

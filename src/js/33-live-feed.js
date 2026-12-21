@@ -16,7 +16,10 @@
 var _lf = { rows:[], seen:{}, leagues:[], games:{}, seedHist:{}, nameIdx:null, nameIdxAt:0, seenAt:0,
   // how the players in the plays were found — read this when a name looks wrong
   stat:{ byId:0, byName:0, bySurname:0, unresolved:0 } };
-const LF_MAX_ROWS = 150;
+// The feed keeps the whole week (every game already played, back to Thursday night) and
+// shows it a page at a time, newest first.
+const LF_MAX_ROWS = 6000;
+const LF_PAGE = 150;
 
 // ── Names → the app's player ids ─────────────────────────────────────────────
 // A play names people as "A.Rodgers" with a team; the athletes ESPN lists carry their own
@@ -194,6 +197,16 @@ function lfOnBoard(teams){
     if(!games[eid]) games[eid]={ eid, sit:t.sit, home:t.home?code:t.opp, away:t.home?t.opp:code,
       hs:t.home?t.score:t.oppScore, as:t.home?t.oppScore:t.score };
   });
+  // The games already over this week: the feed reads them back too (lfSeedFinals), so what
+  // happened before the feed was opened is there to scroll to.
+  _lf.finals=_lf.finals||{};
+  Object.keys(teams).forEach(code=>{
+    const t=teams[code]; if(!t || t.state!=='post' || !t.eid) return;
+    const eid=String(t.eid);
+    if(!_lf.finals[eid]) _lf.finals[eid]={ eid, state:'post', home:t.home?code:t.opp, away:t.home?t.opp:code,
+      hs:t.home?t.score:t.oppScore, as:t.home?t.oppScore:t.score, kick:t.date?Date.parse(t.date)||0:0 };
+    if(!_lf.games[eid] || _lf.games[eid].state!=='post') _lf.games[eid]=_lf.finals[eid];
+  });
   let changed=0, added=0;
   const hadRows={}; _lf.rows.forEach(r=>{ hadRows[r.eid]=true; });   // games the feed already followed before this landing
   Object.keys(games).forEach(eid=>{
@@ -229,7 +242,28 @@ function lfOnBoard(teams){
   if(added && typeof lfRepaint==='function') lfRepaint();
   return changed;
 }
-function lfClear(){ _lf.rows=[]; _lf.seen={}; _lf.games={}; _lf.seedHist={}; _lf.seedAt={}; _lf.seenAt=0; }
+function lfClear(){ _lf.rows=[]; _lf.seen={}; _lf.games={}; _lf.finals={}; _lf.seedHist={}; _lf.seedAt={}; _lf.seenAt=0; _lf.page=1; }
+// The finished games of the week, read into the feed as history. Only while the feed is on
+// screen, the latest game first and two at a time: each summary that lands repaints the feed,
+// and that repaint asks for the next two, so sixteen games never go out in one burst.
+const LF_FINALS_AT_ONCE = 2;
+function lfSeedFinals(){
+  if(typeof gcSummary!=='function' || typeof _gcd==='undefined') return 0;
+  const f=_lf.finals||{}; _lf.seedAt=_lf.seedAt||{};
+  const todo=Object.keys(f).map(k=>f[k]).filter(g=>!_lf.seedAt[g.eid]).sort((a,b)=>(b.kick||0)-(a.kick||0));
+  const busy=Object.keys(f).filter(eid=>_lf.seedAt[eid] && _gcd.busy && _gcd.busy[eid]).length;
+  let asked=0, added=0;
+  todo.forEach(g=>{
+    const c=_gcd.sum[g.eid];
+    if(c && c.data){ _lf.seedAt[g.eid]=Date.now(); added+=lfIngestSummary(g, c.data, true); return; }   // already read for the Game Center
+    if(busy+asked>=LF_FINALS_AT_ONCE) return;
+    _lf.seedAt[g.eid]=Date.now(); _lf.seedHist[g.eid]=true; asked++;
+    try{ gcSummary({eid:g.eid, state:'post'}); }catch(e){}
+  });
+  if(added) lfSortTrim();
+  return asked;
+}
+function lfShowEarlier(){ _lf.page=(_lf.page||1)+1; lfRepaint(); }
 // A live game's summary is read once when it first shows in the feed and again every ten
 // minutes (the Game Center's own polling keeps the picked game's fresher than that); every
 // board landing folds whatever summary is cached into the rows.
@@ -256,12 +290,13 @@ function lfIngestSummary(g, sum, hist){
   const plays=(typeof gcPlays==='function') ? gcPlays(sum) : []; if(!plays.length) return 0;
   const eid=String(g.eid); let added=0; const now=Date.now();
   hist=!!hist;
+  const mine=_lf.rows.filter(r=>r.eid===eid), byKey={}; mine.forEach(r=>{ byKey[r.key]=r; });   // this game's rows, looked up once
   plays.forEach((p,i)=>{
     if(typeof GC_PAUSE_KINDS!=='undefined' && GC_PAUSE_KINDS.has(p.kind)) return;   // the game feed shows the stoppages; this cross-game feed skips them
     const id=String(p.id||''); if(!id) return;
     const key=`${eid}:${id}`;
     const scoreValue = p.scoring ? (/Touchdown/.test(p.type)?6:(/Field Goal/.test(p.type)?3:1)) : 0;
-    const prev=_lf.rows.find(r=>r.key===key);
+    const prev=byKey[key];
     if(prev){
       if(prev.src!=='sum') Object.assign(prev, { at:p.at||prev.at, q:p.q||prev.q, clock:p.clock||prev.clock, hs:p.hs!=null?p.hs:prev.hs, as:p.as!=null?p.as:prev.as, src:'sum' });
       return;
@@ -270,7 +305,7 @@ function lfIngestSummary(g, sum, hist){
     const read=lfReadPlay(lp);
     if(read.kind==='other' && !lp.text) return;
     // its place in time: just under the game's next play if the feed already has one, else its order in the game
-    const later=_lf.rows.filter(r=>r.eid===eid && Number(r.id)>Number(id));
+    const later=p.at ? [] : mine.filter(r=>Number(r.id)>Number(id));
     const at = p.at || (later.length ? Math.min.apply(null, later.map(r=>r.at))-(plays.length-i) : now-(plays.length-1-i));
     _lf.rows.push({ key, eid, id, at, src:'sum', hist, home:g.home, away:g.away, hs:p.hs!=null?p.hs:g.hs, as:p.as!=null?p.as:g.as, team:p.team||'',
       q:Number(p.q||0), clock:String(p.clock||''), down:Number(p.down||0), ddt:String(p.ddt||''), spot:String(p.spot||''),
@@ -316,14 +351,15 @@ function lfSelected(){
   return all.filter(l=>_lf.leagues.includes(l.id));
 }
 function lfToggleLeague(id){
+  _lf.page=1;
   id=String(id);
   const i=_lf.leagues.indexOf(id);
   if(i<0) _lf.leagues.push(id); else _lf.leagues.splice(i,1);
   if(typeof lfRepaint==='function') lfRepaint();
 }
-function lfSetAll(){ _lf.leagues=[]; if(typeof lfRepaint==='function') lfRepaint(); }
+function lfSetAll(){ _lf.page=1; _lf.leagues=[]; if(typeof lfRepaint==='function') lfRepaint(); }
 // Every league you are in: the plays that touch anyone you or a leaguemate rosters.
-function lfSetAllLeagues(){ _lf.leagues=lfLeagueList().map(l=>l.id); if(typeof lfRepaint==='function') lfRepaint(); }
+function lfSetAllLeagues(){ _lf.page=1; _lf.leagues=lfLeagueList().map(l=>l.id); if(typeof lfRepaint==='function') lfRepaint(); }
 function lfAllLeaguesOn(){ const all=lfLeagueList(); return all.length>0 && _lf.leagues.length===all.length; }
 // A league chip means my matchup in that league — my starters and the ones I am playing.
 // What this play moved in one league: Σ stat × setting over the players it involved.
@@ -360,11 +396,13 @@ function lfUnseen(){
   return n;
 }
 function lfMarkSeen(){ _lf.seenAt=Date.now(); }
-function lfRows(){
-  const out=[];
+// The rows under the filters in force, newest first, a page at a time (limit 0 = all of them).
+function lfRows(limit){
+  const out=[]; _lf.more=false;
   for(const r of _lf.rows){
     const rel=lfRelevance(r);
     if(!rel.show) continue;
+    if(limit && out.length>=limit){ _lf.more=true; break; }
     out.push(Object.assign({}, r, {tags:rel.tags}));
   }
   return out;
@@ -459,12 +497,15 @@ function lfRowHTML(r, sides){
 // header (one home for both the sidebar and the phone sheet).
 function lfBodyHTML(){
   const live=lfLiveCount();
-  const rows=lfRows();
+  const reading=lfSeedFinals();   // the week's finished games, read in behind the live ones
+  const rows=lfRows(LF_PAGE*(_lf.page||1));
+  const more=_lf.more ? `<button class="btn btn-ghost btn-sm lf-more" onclick="lfShowEarlier()">Show earlier plays</button>`
+    : (reading ? `<div class="ld-empty lf-reading">reading the week's earlier games…</div>` : '');
   const list = rows.length
-    ? (()=>{ const S=lfSideSets(); return `<div class="gcf lf-list">${rows.map(r=>lfRowHTML(r, S)).join('')}</div>`; })()
+    ? (()=>{ const S=lfSideSets(); return `<div class="gcf lf-list">${rows.map(r=>lfRowHTML(r, S)).join('')}${more}</div>`; })()
     : `<div class="ld-empty">${live
         ? (_lf.leagues.length ? 'no plays yet in your matchups' : 'waiting for the next play…')
-        : (_lf.rows.length ? 'nothing on right now — the last plays are above' : 'the feed fills as games kick off')}</div>`;
+        : (reading ? 'reading the week\'s games…' : _lf.rows.length ? (_lf.leagues.length ? 'no plays in your matchups this week yet' : 'nothing on right now — the last plays are above') : 'the feed fills as games kick off')}</div>`;
   lfMarkSeen();   // painted = seen
   return `<div class="lf-body">${lfChipsHTML()}${list}</div>`;
 }

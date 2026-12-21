@@ -42,13 +42,14 @@ const app=new Function(code+`
   const G=(o)=>Object.assign({state:'in', eid:'E1', score:6, oppScore:14, home:true, opp:'MIN', sit:{period:3, clock:'10:07', lastPlayId:'p1', lastPlay:LP({})}}, o);
   let feedPaints=0, detailPaints=0;
   lfRepaint=()=>{ feedPaints++; };
+  const __fetches=[]; const __sf=sleeperFetch; sleeperFetch=(u,o)=>{ __fetches.push(String(u)); return /summary/.test(String(u)) && /event=F\d/.test(String(u)) ? new Promise(()=>{}) : __sf(u,o); };
   gcDetailRepaint=()=>{ detailPaints++; };
   return { onBoard:lfOnBoard, rows:()=>_lf.rows, view:lfRows, clear:lfClear, read:lfReadPlay, stats:lfPlayStats, pid:lfPidFor,
     seed:(eid,sum)=>{ _gcd.sum[eid]={data:sum, at:Date.now()}; }, landed:lfSummaryLanded, seededAt:()=>_lf.seedAt, unseen:lfUnseen, markSeen:lfMarkSeen, viewRow:gcViewRowHTML, setView:(v)=>{ _gc.view=v; },
     summaryPaint:gcSummaryRepaint, stream:gcStreamOnBoard, setGame:(id)=>{ _gc.game=id; }, paints:()=>({feed:feedPaints,detail:detailPaints}), resetPaints:()=>{ feedPaints=detailPaints=0; },
     delta:lfDelta, rel:lfRelevance, leagues:lfLeagueList, toggle:lfToggleLeague, all:lfSetAll, sel:()=>_lf.leagues,
     initials:lfLeagueInitials, chipInner:lfLeagueChipInner, lg:()=>_pcardLg.byLeague,
-    setPcard:(o)=>{ _pcardLg={byLeague:o, at:Date.now(), loading:null}; }, setMu:(lid,wk,v)=>{ _gcMu.cache[lid+'|'+wk]=v; }, panel:lfPanelHTML, rowHTML:lfRowHTML, allLeagues:lfSetAllLeagues, sides:lfSideSets, stat:()=>_lf.stat, titleHTML:lfTitleHTML, LP, G, board:(t)=>{ _tcBoard={season:String(TC_SEASON.year), week:tcBoardWeek(), at:Date.now(), teams:t, busy:false, live:true}; }, MAX:LF_MAX_ROWS };
+    setPcard:(o)=>{ _pcardLg={byLeague:o, at:Date.now(), loading:null}; }, setMu:(lid,wk,v)=>{ _gcMu.cache[lid+'|'+wk]=v; }, panel:lfPanelHTML, rowHTML:lfRowHTML, allLeagues:lfSetAllLeagues, sides:lfSideSets, stat:()=>_lf.stat, titleHTML:lfTitleHTML, LP, G, board:(t)=>{ _tcBoard={season:String(TC_SEASON.year), week:tcBoardWeek(), at:Date.now(), teams:t, busy:false, live:true}; }, inPlay:tcLeagueInPlay, started:()=>hasSeasonStarted(), yr:()=>String(TC_SEASON.year), MAX:LF_MAX_ROWS, PAGE:LF_PAGE, more:()=>_lf.more, page:()=>_lf.page||1, earlier:lfShowEarlier, finals:()=>_lf.finals||{}, fetches:__fetches, done:(eid)=>{ _gcd.busy[eid]=false; } };
 `)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
 const LP=app.LP, G=app.G;
@@ -159,9 +160,60 @@ const LP=app.LP, G=app.G;
 
   console.log('=== it stays small ===');
   app.clear();
-  for(let i=0;i<app.MAX+20;i++) app.onBoard({NYJ:G({sit:{period:1, clock:'1:00', lastPlayId:'x'+i, lastPlay:LP({id:'x'+i, type:'Rush', yds:1, text:'A.Rodgers right end for 1 yard.', team:'NYJ'})}})});
-  chk(app.rows().length===app.MAX && app.rows()[0].id==='x'+(app.MAX+19), `the feed is capped at ${app.MAX} rows, newest first`);
-  chk(app.MAX===150, 'the bounded cache retains 150 recent plays across games');
+  for(let i=0;i<app.PAGE+20;i++) app.onBoard({NYJ:G({sit:{period:1, clock:'1:00', lastPlayId:'x'+i, lastPlay:LP({id:'x'+i, type:'Rush', yds:1, text:'A.Rodgers right end for 1 yard.', team:'NYJ'})}})});
+  chk(app.rows().length===app.PAGE+20 && app.MAX>=5000, 'the feed keeps the whole week in memory, not just the last few minutes');
+  let pg=app.view(app.PAGE);
+  chk(pg.length===app.PAGE && pg[0].id==='x'+(app.PAGE+19) && app.more(), `it shows ${app.PAGE} at a time, newest first, and knows there is more`);
+  let ph=app.panel(false);
+  chk((ph.match(/class="gcf-row|lf-row/g)||[]).length>0 && /lf-more" onclick="lfShowEarlier\(\)">Show earlier plays/.test(ph), 'with a button for the earlier plays');
+  app.earlier(); ph=app.panel(false);
+  chk(app.page()===2 && !/lf-more/.test(ph), 'which brings in the next page');
+  app.all();
+  chk(app.page()===1, 'changing the filter starts from the newest again');
+
+  console.log('=== a league in its playoffs is still a league in play ===');
+  chk(app.started(), 'the season is under way');
+  chk(app.inPlay({status:'in_season', season:app.yr()}) && app.inPlay({status:'post_season', season:app.yr()}), 'in_season and post_season (the fantasy playoffs) both count: the leagues do not vanish from the feed the week the playoffs begin');
+  chk(!app.inPlay({status:'complete', season:app.yr()}) && !app.inPlay({status:'post_season', season:String(Number(app.yr())-1)}), 'a finished league, or last year\'s, does not');
+
+  console.log('=== the games already over this week are in the feed too ===');
+  app.clear();
+  {
+    const PLf=(id,seq,type,text,clock,wall,extra)=>Object.assign({id, sequenceNumber:seq, type:{text:type}, text, period:{number:1}, clock:{displayValue:clock}, wallclock:wall, statYardage:0, awayScore:0, homeScore:0,
+      start:{down:1, shortDownDistanceText:'1st & 10', possessionText:'NYJ 25', yardsToEndzone:75}}, extra||{});
+    const fin=(eid,day)=>({drives:{previous:[{team:{abbreviation:'NYJ'}, plays:[
+      PLf(eid+'1',1,'Rush','B.Hall left end for 5 yards.','14:00',`2026-12-${day}T18:05:00Z`,{statYardage:5}),
+      PLf(eid+'2',2,'Pass Reception','A.Rodgers pass short left to G.Wilson for 20 yards.','13:20',`2026-12-${day}T18:06:00Z`,{statYardage:20})]}]}});
+    const F=(eid,day,o)=>Object.assign({state:'post', eid, score:20, oppScore:17, home:true, opp:'MIN', date:`2026-12-${day}T18:00Z`}, o);
+    // three finals on the board, nothing live; one of them was already read for the Game Center
+    app.seed('F1', fin('F1','17'));
+    const board={NYJ:F('F1','17'), MIN:F('F1','17',{home:false, opp:'NYJ', score:17, oppScore:20}), BUF:F('F2','20',{opp:'MIA'}), DAL:F('F3','21',{opp:'PHI'}), KC:F('F4','19',{opp:'LV'})};
+    app.onBoard(board);
+    chk(app.rows().length===0 && Object.keys(app.finals()).sort().join()==='F1,F2,F3,F4', 'a board landing notes the finished games; nothing is read until the feed is opened');
+    app.fetches.length=0;
+    const hp=app.panel(false);
+    const rf=app.rows();
+    chk(rf.length===2 && rf.every(r=>r.eid==='F1' && r.hist && r.src==='sum') && rf[0].id==='F12', 'opening the feed brings in a finished game\'s plays, newest first, as history');
+    chk(rf[0].home==='NYJ' && rf[0].away==='MIN' && rf[0].at===Date.parse('2026-12-17T18:06:00Z'), 'each with its own time and its game');
+    chk(app.fetches.length===2 && /F3/.test(app.fetches[0]) && /F2/.test(app.fetches[1]), 'the others are asked for two at a time, the latest game first');
+    chk(/reading the week's earlier games/.test(hp), 'and the feed says it is still reading');
+    chk(app.unseen()===0, 'history is not news: no badge for plays from games already over');
+    app.panel(false);
+    chk(app.fetches.length===2, 'a repaint while those two are out asks for nothing more');
+    // one lands (as the Game Center's reader hands it over): its plays join, and the next goes out
+    app.done('F3'); app.seed('F3', fin('F3','21')); app.landed('F3', fin('F3','21'));
+    app.panel(false);
+    const r3=app.rows();
+    chk(r3.length===4 && r3[0].eid==='F3' && r3[3].eid==='F1' && app.fetches.length===3 && /F4/.test(app.fetches[2]), 'as one lands its plays slot in by time and the next game is asked for');
+    // a league filter applies to history exactly as to live plays
+    app.setPcard({L1:{name:'Alpha', scoring:{rec:1, rec_yd:0.1, rush_yd:0.1, pass_yd:0.04}, byPid:{w1:{mine:true}, r1:{}}}});
+    app.toggle('L1');
+    const fl=app.view(0);
+    chk(fl.length===2 && fl.every(r=>r.id.endsWith('2') && r.tags.length===1 && r.tags[0].mine), 'a league picked: only the plays of that matchup, from the finished games too');
+    app.all();
+    chk(app.view(0).length===4, 'no league picked: every play again');
+    app.setPcard({});
+  }
 
   console.log('=== history: a live game\'s summary fills the feed back to kickoff ===');
   app.clear();

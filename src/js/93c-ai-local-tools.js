@@ -33,7 +33,7 @@ function tcLocalToolDefs(){
       inputSchema:{ type:'object', properties:{ league:{type:'string'} } } },
     { name:'standings', description:'The synced league’s standings and playoff picture (seed, record, points for, games back, clinched/alive/out) — or, in a Chopped league, who is still alive.',
       inputSchema:{ type:'object', properties:{} } },
-    { name:'app_data', description:'Browse ANY data the app holds, on-device. Roots: nflverse (every season: <season>.team.{offense, defense, tendencies, pace, …} with values + league ranks incl. Rush/Pass Success Rate; <season>.tendencies.teams.<TEAM>.{offense, defense} — play-calling tendencies: situations, predictability, sequencing, play action, motion, blitz habits, with .league beside; <season>.coaching_scheme.<TEAM> once its Playbook opened — formations and views, charted sets with estimated routes in the live season), inseason (the season sidecar: player_weekly, def_vs_pos, adv_weekly, schedule, games, nflverse.<season>.{team, players, qb_passing_weekly, rb_fan_weekly, ol_weekly, scheme_weekly, target_trees, ngs_weekly, def_weekly, tendencies, identity — per-week team identity counts: identity.{off,def}.traits name sixteen traits with the denominator each is counted against, identity.teams.<TEAM>.{off,def}.<week> = [denominators…, numerators…]}), leagues (every synced league’s hub result: lineup, adds, drops, faab.wire, rostered), snapshot (the Analyzer’s league: teamList with rosters and records), leaders (the weekly scoring leaders), games (this week’s scoreboard), season (week/phase). args: {path} dotted, e.g. "inseason.nflverse.2026.def_weekly.ernest jones" or "leagues"; {find?} keeps only keys containing this text. An object answers with its keys; a leaf with its value.',
+    { name:'app_data', description:'Browse ANY data the app holds, on-device. Roots: nflverse (every season: <season>.team.{offense, defense, tendencies, pace, …} with values + league ranks incl. Rush/Pass Success Rate; <season>.tendencies.teams.<TEAM>.{offense, defense} — play-calling tendencies: situations, predictability, sequencing, play action, motion, blitz habits, with .league beside; <season>.coaching_scheme.<TEAM> once its Playbook opened — formations and views, charted sets with estimated routes in the live season), inseason (the season sidecar: player_weekly, def_vs_pos, adv_weekly, schedule, games, nflverse.<season>.{team, players, qb_passing_weekly, rb_fan_weekly, ol_weekly, scheme_weekly, target_trees, ngs_weekly, def_weekly, tendencies, identity — per-week team identity counts: identity.{off,def}.traits name sixteen traits with the denominator each is counted against, identity.teams.<TEAM>.{off,def}.<week> = [denominators…, numerators…]}), leagues (every synced league’s hub result: lineup, adds, drops, faab.wire, rostered), snapshot (the Analyzer’s league: teamList with rosters and records), leaders (the weekly scoring leaders), games (this week’s scoreboard), season (week/phase); plus every section the TripleCrown MCP server serves, under the same names: seed (projections by team and position), ecr, history, contracts, sharp, sos, coordinators, coach_records, hc_history, additions, dynasty_values, trade_values, cfb, cfb_logs, prospects (the coming draft class and the scouting ranking), adv_weekly.<season> (team box scores by week, and qb_games — one row per quarterback start), betrayal.<season> (the Betrayal Index: each quarterback’s own EPA rank against his defense + special teams rank), def_weekly, ol_weekly, coaching, market_model, team_names. args: {path} dotted, e.g. "inseason.nflverse.2026.def_weekly.ernest jones" or "leagues"; {find?} keeps only keys containing this text. An object answers with its keys; a leaf with its value.',
       inputSchema:{ type:'object', properties:{ path:{type:'string'}, find:{type:'string'} }, required:['path'] } },
   ];
 }
@@ -48,7 +48,9 @@ const TC_LOCAL_TOOL_HINT = ' Local app tools (instant): league_team{name} — an
   +'lineup{league?} — my optimal lineup, START/SIT calls and adds per league; standings{} — the synced league’s '
   +'standings and playoff picture; app_data{path,find?} — browse ANY table the app holds (roots: nflverse — '
   +'every season’s team tables, tendencies and coaching payloads; inseason, leagues, snapshot, leaders, games, '
-  +'season). The app is in season: use these before saying data is not at hand.';
+  +'season; and every section of the seed by name — seed, ecr, history, contracts, sos, coordinators, '
+  +'coach_records, additions, dynasty_values, trade_values, cfb, prospects, adv_weekly, betrayal (the Betrayal '
+  +'Index by season), def_weekly, ol_weekly, coaching). The app is in season: use these before saying data is not at hand.';
 
 function _ltNorm(s){ return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
 function _ltSnap(){
@@ -348,8 +350,65 @@ function _ltRoots(){
     leaders:(typeof _ld!=='undefined')?_ld.rows:null,
     games:(typeof _gc!=='undefined' && typeof gcGames==='function' && wk!=null)?gcGames(_gc.boards[wk]||_gc.boards.current||{}):null,
     season:(typeof TC_SEASON!=='undefined')?TC_SEASON:null,
+    // ── every section the MCP server serves, under the MCP's own names, so a question asked
+    // here reads what a question asked through the connector reads (tests/test_ask_parity.js
+    // holds the two lists together) ──
+    seed:_ltG(()=>SEED), ecr:_ltG(()=>ECR), history:_ltG(()=>HISTORY), history_seasons:_ltG(()=>HISTORY_SEASONS),
+    contracts:_ltG(()=>CONTRACTS), sharp:_ltG(()=>SHARP), sharp_season:_ltG(()=>SHARP_SEASON), sos:_ltG(()=>SOS),
+    team_names:_ltG(()=>TEAM_NAMES), coordinators:_ltG(()=>COORDINATORS), coach_records:_ltG(()=>COACH_RECORDS),
+    hc_history:_ltG(()=>HC_HISTORY), hc_playcallers:_ltG(()=>HC_PLAYCALLERS), additions:_ltG(()=>ADDITIONS),
+    ktc:_ltG(()=>KTC), dynasty_values:_ltG(()=>DYNASTY_VALUES), trade_values:_ltG(()=>TRADE_VALUES),
+    market_model:_ltG(()=>MARKET_MODEL), cfb:_ltG(()=>CFB), cfb_logs:_ltG(()=>CFB_LOGS),
+    sumer:_ltG(()=>SUMER), sumer_seasons:_ltG(()=>SUMER_SEASONS),
+    state:(typeof TC_SEASON!=='undefined')?TC_SEASON:null,
+    prospects:_ltG(()=>PROSPECTS),
+    adv_weekly:_ltBySeason('adv_weekly'), def_weekly:_ltBySeason('def_weekly'), ol_weekly:_ltBySeason('ol_weekly'),
+    coaching:_ltBySeason('coaching_scheme'),
+    betrayal:_ltBetrayal(),
   };
 }
+// A global that may not exist in this build (or not yet): null, never a throw.
+function _ltG(f){ try{ const v=f(); return v==null ? null : v; }catch(e){ return null; } }
+// A lazily loaded nflverse section, gathered across the seasons that hold it: {season: block}.
+function _ltBySeason(section){
+  if(typeof NFLVERSE==='undefined' || !NFLVERSE) return null;
+  const out={}; let n=0;
+  Object.keys(NFLVERSE).forEach(s=>{ const b=NFLVERSE[s] && NFLVERSE[s][section]; if(b){ out[s]=b; n++; } });
+  return n ? out : null;
+}
+// The Betrayal Index for each season whose quarterback starts are loaded, in the shape the
+// MCP serves it (tools/mcp_worker/bake_seed.js): the app's own ranking over the whole season.
+function _ltBetrayal(){
+  const adv=_ltBySeason('adv_weekly'); if(!adv || typeof betrayalRank!=='function') return null;
+  const out={}; let n=0; const n2=(v)=>Math.round(v*100)/100;
+  Object.keys(adv).forEach(s=>{
+    const g=adv[s].qb_games; if(!Array.isArray(g) || !g.length) return;
+    const r=betrayalRank(g, ()=>true);
+    out[s]={ weeks:r.weeks, min_starts:r.min, quarterbacks:r.rows.map(q=>({ name:q.name, team:q.team, starts:q.starts,
+      qb_epa_per_start:n2(q.qbPer), qb_rank:q.qbRank, dst_epa_per_start:n2(q.dstPer), dst_rank:q.dstRank, betrayal:q.gap })) };
+    n++;
+  });
+  return n ? out : null;
+}
+// Sections that sit in their own file until something asks: fetch the one a path names
+// before it is read, so "not loaded yet" is not the answer to a first question.
+const TC_APP_DATA_LAZY = { adv_weekly:'adv_weekly', betrayal:'adv_weekly', def_weekly:'def_weekly', ol_weekly:'ol_weekly' };
+async function _ltEnsureFor(path){
+  const root=String(path||'').trim().split(/[./]/)[0];
+  try{
+    if(TC_APP_DATA_LAZY[root] && typeof ensureNflverseSection==='function'){
+      const seg=String(path).split(/[./]/)[1];
+      await Promise.race([ensureNflverseSection(TC_APP_DATA_LAZY[root], /^\d{4}$/.test(seg||'')?seg:undefined), new Promise(r=>setTimeout(r, 6000))]);
+    }
+    if(root==='prospects' && typeof ensureProspectBoard==='function') await Promise.race([ensureProspectBoard(), new Promise(r=>setTimeout(r, 6000))]);
+    if(root==='cfb_logs' && typeof ensureCfbLogs==='function') await Promise.race([ensureCfbLogs(), new Promise(r=>setTimeout(r, 6000))]);
+  }catch(e){}
+}
+// MCP sections the on-device browser does not carry, and why (test_ask_parity.js reads this).
+const TC_APP_DATA_NOT_LOCAL = {
+  builder_version:'a stamp of the seed builder, not data a question is answered from',
+  roster_moves_baseline:'a frozen verification copy of the offseason moves; the app reads the live ones (additions)',
+};
 function _ltPlain(v){
   if(v instanceof Map){ const o={}; let n=0; for(const [k,x] of v){ if(n++>=200){ o['…']=`${v.size-200} more`; break; } o[String(k)]=x; } return o; }
   if(v instanceof Set) return Array.from(v);
@@ -401,7 +460,7 @@ async function tcLocalToolCall(name, args){
       case 'week_usage':      return await _ltWeekUsage(args);
       case 'lineup':          return await _ltLineup(args);
       case 'standings':       return _ltStandings();
-      case 'app_data':        return _ltAppData(args);
+      case 'app_data':        await _ltEnsureFor(args && args.path); return _ltAppData(args);
     }
   }catch(e){ return 'lookup failed locally: '+String(e&&e.message||e); }
   return null;
