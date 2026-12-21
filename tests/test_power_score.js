@@ -9,7 +9,7 @@ global.document={getElementById:(id)=>mkEl(id),querySelector:()=>null,querySelec
 global.window={};global.Chart=function(){return{destroy(){}}};global.confirm=()=>1;global.btoa=s=>s;global.FileReader=function(){};global.Range=function(){};global.AbortController=class{constructor(){this.signal={}}abort(){}};global.localStorage={getItem:()=>null,setItem(){},removeItem(){}};global.fetch=()=>Promise.reject(new Error('offline'));
 const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
-  table:advPowerTable, traj:advPowerTrajectory, chip:_advTeamPowerScore, sos:renderSOSView, focus:(c)=>{ _sosPowerFocus=c; }, setTab:(t)=>{ _sosChartTab=t; }, tab:()=>_sosChartTab, setTeam:(t)=>{ currentTeam=t; },
+  table:advPowerTable, traj:advPowerTrajectory, chip:_advTeamPowerScore, sos:renderSOSView, nav:advNavHTML, focus:(c)=>{ _sosPowerFocus=c; }, setTab:(t)=>{ _sosChartTab=t; }, tab:()=>_sosChartTab, setTeam:(t)=>{ currentTeam=t; },
   setPack:(season,pack)=>{ NFLVERSE[season]=Object.assign(NFLVERSE[season]||{}, {adv_weekly:pack, team:{}}); _advPowerMemo={}; },
   nvTeamOnly:(y)=>{ NFLVERSE[String(y)]={team:{CIN:{}}}; _advPowerKick={}; _advPowerMemo={}; },
   setEnsure:(f)=>{ ensureNflverseSection=f; },
@@ -94,7 +94,22 @@ app.focus(null);
 app.setRange(()=>[2,2]); g=app.sos();
 chk(/within weeks 2–2 only \(the week range above\)/.test(g) && (g.match(/class="pw-node"/g)||[]).length===3 && /class="pw-xlbl"[^>]*>2</.test(g) && !/class="pw-xlbl"[^>]*>1</.test(g), 'a narrowed range plots only those weeks, ranked on those weeks alone');
 chk(/sr-td-val">2nd<\/span>/.test(g) && /Power Score: average league rank[^<]*weeks 2–2/.test(g), 'the table column follows the same window');
-app.setRange(()=>[1,18]); app.setTab('sos');
+app.setRange(()=>[1,18]);
+console.log('=== the schedule table stays on the Schedule page ===');
+app.setTab('power'); g=app.sos();
+chk(/class="sr-league-table pw-table"/.test(g) && !/sos-table/.test(g) && !/SOS RANK|OPP WIN TOTAL|VEGAS WIN TOTAL/.test(g) && /POWER SCORE/.test(g), 'the Power Score page lists the teams by power score, without the schedule columns');
+chk(g.indexOf("sosPowerFocus('AAA')", g.indexOf('pw-table')) < g.indexOf("sosPowerFocus('CCC')", g.indexOf('pw-table')), 'and that list runs in power-score order');
+for(const t of ['playoffs','draft','prospects']){ app.setTab(t); g=app.sos();
+  chk(!/sos-table|pw-table|SOS RANK|Power Score: average league rank/.test(g) && g.length>0, 'the '+t+' page stands alone: no schedule table or power note under it'); }
+app.setTab('sos'); g=app.sos();
+chk(/class="sr-league-table sos-table"/.test(g) && /SOS RANK/.test(g) && /OPP WIN TOTAL/.test(g) && /VEGAS WIN TOTAL/.test(g) && /POWER SCORE/.test(g), 'the Schedule page keeps its full table');
+console.log('=== the Advanced navigation block ===');
+let nv=app.nav('<button class="sr-tab active">One</button><button class="sr-tab">Two</button>', '<span class="x-extra"></span>');
+chk(/^<div class="adv-nav"><div class="sr-cat-row adv-tabs">/.test(nv) && /advTab\('offense'\)|advTab\('sos'\)/.test(nv), 'the pages lead the block, on their own rail');
+chk(/<div class="adv-subrow"><div class="sr-league-tabs adv-subtabs" role="tablist"[^>]*>.*One.*Two.*<\/div><span class="x-extra">/.test(nv), 'the open page\'s tables follow as the second rail, with any extra control beside it');
+nv=app.nav('');
+chk(!/adv-subrow|adv-subtabs/.test(nv) && /adv-tabs/.test(nv), 'a page with no tables of its own shows the page rail alone');
+chk(/\.adv-nav \.sr-cat-row,\.adv-nav \.adv-subtabs\{flex-wrap:nowrap/.test(fs.readFileSync(require('path').join(__dirname,'..','index.html'),'utf8')), 'neither rail wraps: a long row scrolls sideways');
 
 console.log('=== a covered past season shows nothing (not the wrong fallback) until adv_weekly loads ===');
 // The bug: the team-header badge rendered before the lazy adv_weekly sidecar loaded, so the

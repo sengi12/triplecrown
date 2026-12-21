@@ -2879,6 +2879,30 @@ button.tc-keys-k:focus-visible{outline:2px solid var(--accent);outline-offset:2p
   .sos-bar-col{flex:0 0 42px;min-width:42px;}
   .sos-bar-slot{height:118px;}
 }
+
+/* ── Advanced view navigation ────────────────────────────────────────────────
+   Two levels, each one line: the pages as pills, and the tables of the open page as
+   text tabs on a hairline beneath them. A row too long for the screen scrolls
+   sideways instead of wrapping into a stack of buttons above the table. */
+.adv-nav{margin:12px 0 10px;}
+.adv-nav .sr-cat-row,.adv-nav .adv-subtabs{flex-wrap:nowrap;position:relative;margin:0;
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+.adv-nav .sr-cat-row{padding:2px 22px 2px 0;
+  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);
+          mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);}
+.adv-subrow{display:flex;align-items:center;gap:8px;margin-top:8px;
+  border-bottom:1px solid var(--border);}
+.adv-nav .adv-subtabs{flex:1 1 auto;min-width:0;gap:2px;padding:0 22px 0 0;margin-bottom:-1px;
+  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);
+          mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);}
+.adv-nav .adv-subtabs .sr-tab,
+.adv-nav .adv-subtabs .sr-tab:hover,
+.adv-nav .adv-subtabs .sr-tab.active{background:none;border:none;border-radius:0;box-shadow:none;
+  border-bottom:2px solid transparent;padding:8px 11px 9px;min-height:36px;font-weight:700;}
+.adv-nav .adv-subtabs .sr-tab{color:var(--muted);}
+.adv-nav .adv-subtabs .sr-tab:hover{color:var(--text);}
+.adv-nav .adv-subtabs .sr-tab.active{color:var(--text);border-bottom-color:var(--accent);}
+.adv-subrow > :not(.adv-subtabs){flex:0 0 auto;}
 /* Season tabs */
 .season-bar{display:flex;align-items:center;gap:6px;padding:6px 16px;
   background:var(--surface);border-bottom:1px solid var(--border);overflow-x:auto;}
@@ -30393,7 +30417,11 @@ function renderSharpLeague(){
 
   // The SOS view is its own "table" selection.
   if(sharpTable==='__sos__' && hasSOS){
-    host.innerHTML = headerBar + leagueWeekRange + renderCategoryTabs() + renderSOSView();
+    // the week filter drives the schedule and power pages; the bracket, the draft order and the
+    // prospect board are whole-season pages, so it stays off them
+    const wk=(_sosChartTab==='playoffs'||_sosChartTab==='draft'||_sosChartTab==='prospects') ? '' : leagueWeekRange;
+    host.innerHTML = headerBar + advNavHTML('') + wk + renderSOSView();
+    advNavReveal();
     return;
   }
 
@@ -30402,14 +30430,15 @@ function renderSharpLeague(){
     sharpTable = keys[0];
   }
   if(!sharpTable){ // no tables in this category
-    host.innerHTML = headerBar + renderCategoryTabs() + `<div class="sr-desc">No tables in this category.</div>`;
+    host.innerHTML = headerBar + advNavHTML('') + `<div class="sr-desc">No tables in this category.</div>`;
     return;
   }
   const baseTbl=SRC[sharpTable];
   // a table that only the post-season charting can fill: the tabs stay, the note says when
   const tabsHtml=(cur)=>keys.map(k=>`<button class="sr-tab ${k===cur?'active':''}" onclick="setSharpTable('${k}')">${SRC[k].title||k}${SRC[k].estimated?tcEstMark(SRC[k].estimated.note||'Estimated'):''}</button>`).join('');
   if(baseTbl.pending){
-    host.innerHTML = headerBar + leagueWeekRange + renderCategoryTabs() + `<div class="sr-league-tabs">${tabsHtml(sharpTable)}</div><div class="sr-desc">${escHtml(baseTbl.pending)}</div>`;
+    host.innerHTML = headerBar + advNavHTML(tabsHtml(sharpTable)) + leagueWeekRange + `<div class="sr-desc">${escHtml(baseTbl.pending)}</div>`;
+    advNavReveal();
     return;
   }
   const tbl=(typeof _advTableForRange==='function') ? _advTableForRange(sharpTable, baseTbl, '__LEAGUE__') : baseTbl;
@@ -30520,11 +30549,28 @@ function renderSharpLeague(){
     }).join('');
     return `<tr${rowScope}><td class="sr-td-team"><span class="sr-td-team-inner"><img src="${NFL_LOGO(r.code)}" class="sr-logo" loading="lazy" decoding="async" onerror="this.style.display='none'">${r.code}</span></td>${cells}</tr>`;
   }).join('');
-  host.innerHTML = headerBar + leagueWeekRange + renderCategoryTabs() + `
-    <div class="sr-league-tabs">${tableTabs}${lagBtn}</div>
+  host.innerHTML = headerBar + advNavHTML(tableTabs, lagBtn) + leagueWeekRange + `
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto">
       <table class="sr-league-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
     </div>`;
+  advNavReveal();
+}
+// The Advanced view's navigation as one block: the pages on a single rail, and under it the
+// tables of the open page as quieter text tabs. Neither rail wraps: a row too long for the
+// screen scrolls sideways, so the table starts at the same height on every page.
+function advNavHTML(subTabs, extra){
+  const sub = subTabs ? `<div class="adv-subrow"><div class="sr-league-tabs adv-subtabs" role="tablist" aria-label="Tables">${subTabs}</div>${extra||''}</div>` : '';
+  return `<div class="adv-nav">${renderCategoryTabs()}${sub}</div>`;
+}
+// Bring the open tab into view on a rail that scrolls. scrollLeft, not scrollIntoView, which
+// would also scroll the page.
+function advNavReveal(){
+  if(typeof document==='undefined' || !document.querySelectorAll) return;
+  document.querySelectorAll('.adv-nav .sr-cat-row, .adv-nav .adv-subtabs').forEach(rail=>{
+    const on=rail.querySelector('.active'); if(!on) return;
+    const l=on.offsetLeft, w=on.offsetWidth, vw=rail.clientWidth;
+    if(l < rail.scrollLeft+12 || l+w > rail.scrollLeft+vw-12) rail.scrollLeft=Math.max(0, l-(vw-w)/2);
+  });
 }
 
 // Offense / Defense / SOS category selector row for the league-wide view.
@@ -30661,7 +30707,9 @@ function renderSOSView(){
   if(power) entries.forEach(e=>{ const r=power.rows.find(x=>x.team===e.code); e.power=r||null; e.powerRank=r?r.leagueRank:null; });
   // Table beneath
   let sortDir=sharpSortDir;
-  const sortCol=sharpSortCol||'rank';
+  // the Power Score page lists by power score: its table has no schedule column to sort on
+  const onPower=_sosChartTab==='power' && !!(power && traj);
+  const sortCol=onPower ? 'power' : (sharpSortCol||'rank');
   const rows=entries.slice().sort((a,b)=>{
     let av,bv;
     if(sortCol==='win_total'){ av=a.win_total; bv=b.win_total; }
@@ -30686,12 +30734,12 @@ function renderSOSView(){
       ? `<span class="sr-td-spark">${advSparkSvg(traj[e.code].map(t=>({y:'wk '+t.week, v:t.avg, r:t.rank})), false, null)}</span>` : '';
     return `<td class="sr-td ${sharpRankClass(p.leagueRank)}" title="${escAttr(tip)}"><span class="sr-td-val">${ordinal(p.leagueRank)}</span><span class="sr-td-rank">${p.avg.toFixed(1)}</span>${tr}</td>`;
   };
-  const body=rows.map(e=>`<tr class="${power?'pw-row':''} ${power&&_sosPowerFocus===e.code?'pw-row-focus':''}"${power?` onclick="sosPowerFocus('${e.code}')" title="Follow ${escAttr(teamDisplayName(e.code))} on the Power Score chart"`:''}>
+  const body=(sosCols)=>rows.map(e=>`<tr class="${power?'pw-row':''} ${power&&_sosPowerFocus===e.code?'pw-row-focus':''}"${power?` onclick="sosPowerFocus('${e.code}')" title="Follow ${escAttr(teamDisplayName(e.code))} on the Power Score chart"`:''}>
     <td class="sr-td-team"><span class="sr-td-team-inner sr-team-jump" onclick="event.stopPropagation();tcGotoTeamProjections('${e.code}')" title="Open ${teamDisplayName(e.code)}'s projections"><img src="${NFL_LOGO(e.code)}" class="sr-logo" onerror="this.style.display='none'">${teamDisplayName(e.code)}</span></td>
     ${powerCell(e)}
-    <td class="sr-td ${sharpRankClass(e.rank)}"><span class="sr-td-val">${ordinal(e.rank)}</span></td>
+    ${sosCols?`<td class="sr-td ${sharpRankClass(e.rank)}"><span class="sr-td-val">${ordinal(e.rank)}</span></td>
     <td class="sr-td"><span class="sr-td-val">${e.oppTotal!=null?e.oppTotal.toFixed(1):'—'}</span></td>
-    <td class="sr-td"><span class="sr-td-val">${e.win_total!=null?e.win_total:'—'}</span></td>
+    <td class="sr-td"><span class="sr-td-val">${e.win_total!=null?e.win_total:'—'}</span></td>`:''}
   </tr>`).join('');
   const powerTh = power ? th('power', `${pwSeason} POWER SCORE`) : '';
   const powerNote = power ? `<div class="la-note la-note-min">Power Score: average league rank of offensive pass and run EPA/play, defensive pass and run EPA/play allowed, points scored and points allowed${power.actualPoints?'':' (drive expected points until the sidecar refreshes)'} · weeks ${power.lo}–${Math.min(power.hi, power.weeks[power.weeks.length-1])} · the sparkline is the rank after each week · the small number is the average rank</div>` : '';
@@ -30702,18 +30750,17 @@ function renderSOSView(){
   const doOn=(typeof renderNflDraftOrder==='function');
   const pbOn=(typeof renderProspectPage==='function');
   const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : (_sosChartTab==='prospects' && pbOn) ? 'prospects' : 'sos';
-  const chartTabs = (powerChart || poOn) ? `<div class="sr-league-tabs pw-tabs">
-      <button class="sr-tab ${tabNow==='sos'?'active':''}" onclick="sosChartTab('sos')">Strength of Schedule</button>
-      ${powerChart?`<button class="sr-tab ${tabNow==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button>`:''}
-      ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}
-      ${doOn?`<button class="sr-tab ${tabNow==='draft'?'active':''}" onclick="sosChartTab('draft')">Draft Order</button>`:''}
-      ${pbOn?`<button class="sr-tab ${tabNow==='prospects'?'active':''}" onclick="sosChartTab('prospects')">Prospects</button>`:''}</div>` : '';
   const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : tabNow==='prospects' ? renderProspectPage(pwSeason) : `<div class="card sos-card">${chart}</div>`;
+  // The schedule table belongs to the Schedule page. The Power Score page keeps the team list it
+  // is driven from (a row picks the team the chart follows), without the schedule columns; the
+  // bracket, the draft order and the prospect board stand alone.
+  if(tabNow!=='sos' && tabNow!=='power') return chartCard;
+  const sosCols = tabNow==='sos';
   return `${chartCard}
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto;margin-top:12px">
-      <table class="sr-league-table sos-table"><thead><tr>
-        <th class="sr-th-team">TEAM</th>${powerTh}${th('rank',PROJ_SEASON+' SOS RANK')}${th('opp','OPP WIN TOTAL')}${th('win_total','VEGAS WIN TOTAL')}
-      </tr></thead><tbody>${body}</tbody></table>
+      <table class="sr-league-table ${sosCols?'sos-table':'pw-table'}"><thead><tr>
+        <th class="sr-th-team">TEAM</th>${powerTh}${sosCols?th('rank',PROJ_SEASON+' SOS RANK')+th('opp','OPP WIN TOTAL')+th('win_total','VEGAS WIN TOTAL'):''}
+      </tr></thead><tbody>${body(sosCols)}</tbody></table>
     </div>${powerNote}`;
 }
 // ── Power Score through the season: a bump chart ─────────────────────────────
@@ -47363,6 +47410,9 @@ function laMaybeAutoRefreshSnapshot(reason){
 function renderLeagueAnalyzer(){
   const host=document.getElementById('content'); if(!host) return;
   if(currentPhase!=='League') return;
+  // A matchup card under a finger is not swapped out by a repaint from elsewhere (a score
+  // poll, a chart landing): it is held and runs when the swipe ends (99b-la-inseason.js).
+  if(typeof _laMuSwiping!=='undefined' && _laMuSwiping){ _laInsRerenderHeld=true; return; }
   if(typeof tcNavNote==='function') tcNavNote();
   // laVorMap/laProjMap are memoized on _laDerivedSig(): projection edits bump the build
   // epoch and rebuild them; plain tab/chip re-renders reuse the maps.
@@ -49414,67 +49464,87 @@ function _laBindMuHeroSwipe(host){
     requestAnimationFrame(()=>{ hero.style.transition='transform .18s ease-out'; hero.style.transform='translateX(0px)'; });
   }
   const total=Number(hero.dataset.muTotal||0); if(total<2) return;
-  let x0=null,y0=null,claimed=false;
-  // The two neighbours ride along beside the card: next on the right, previous on the left,
-  // built the first time the finger heads that way.
-  const ghosts={};
+  let x0=null,y0=null,t0=0,claimed=false,lost=false,W=0,raf=0,pend=0,watch=0;
+  // The two neighbours ride along beside the card: next on the right, previous on the left.
+  // They are BUILT ahead of the finger, in an idle moment after the card paints: rendering a
+  // whole matchup inside the first touchmove was the hitch at the start of every swipe.
+  const built={}, ghosts={};
+  const build=(d)=>{ if(!(d in built)) built[d]=_laMuNeighbourHero(d, total)||null; return built[d]; };
+  if(typeof window!=='undefined' && ('ontouchstart' in window || (typeof navigator!=='undefined' && navigator.maxTouchPoints>0))){
+    const idle=window.requestIdleCallback ? (f)=>window.requestIdleCallback(f,{timeout:600}) : (f)=>setTimeout(f,120);
+    idle(()=>{ if(hero.isConnected!==false && !_laMuSwiping){ build(1); if(total>2) idle(()=>{ if(hero.isConnected!==false && !_laMuSwiping) build(-1); }); } });
+  }
   const ghostFor=(d)=>{
     if(d in ghosts) return ghosts[d];
-    const g=_laMuNeighbourHero(d, total); ghosts[d]=g||null;
+    const g=(total===2 && built[-d] && !ghosts[-d]) ? built[-d] : build(d);   // two matchups: one neighbour, either way
+    ghosts[d]=g||null;
     const par=hero.parentNode;
     if(g && par){
       par.classList.add('la-mu-swiping');
       g.classList.add('la-mu-ghost');
-      g.style.top=hero.offsetTop+'px'; g.style.left=hero.offsetLeft+'px'; g.style.width=hero.offsetWidth+'px';
-      g.style.transition='none'; g.style.transform=`translateX(${d*(hero.offsetWidth+LA_MU_SWIPE_GAP)}px)`;
+      g.style.top=hero.offsetTop+'px'; g.style.left=hero.offsetLeft+'px'; g.style.width=W+'px';
+      g.style.transition='none'; g.style.transform=`translate3d(${d*(W+LA_MU_SWIPE_GAP)}px,0,0)`;
       par.appendChild(g);
     }
     return ghosts[d];
   };
   const place=(dx, anim)=>{
-    const w=hero.offsetWidth||320, tr=anim?'transform .18s ease-out':'none';
-    hero.style.transition=tr; hero.style.transform=`translateX(${dx}px)`;
-    [1,-1].forEach(d=>{ const g=ghosts[d]; if(g){ g.style.transition=tr; g.style.transform=`translateX(${dx+d*(w+LA_MU_SWIPE_GAP)}px)`; } });
+    const tr=anim?'transform .2s cubic-bezier(.2,.8,.2,1)':'none';
+    hero.style.transition=tr; hero.style.transform=dx||anim?`translate3d(${dx}px,0,0)`:'';
+    [1,-1].forEach(d=>{ const g=ghosts[d]; if(g){ g.style.transition=tr; g.style.transform=`translate3d(${dx+d*(W+LA_MU_SWIPE_GAP)}px,0,0)`; } });
   };
   const clear=()=>{
     [1,-1].forEach(d=>{ const g=ghosts[d]; if(g && g.parentNode) g.parentNode.removeChild(g); delete ghosts[d]; });
     if(hero.parentNode) hero.parentNode.classList.remove('la-mu-swiping');
+    hero.style.transition=''; hero.style.transform='';
   };
-  hero.addEventListener('touchstart',e=>{ const t=e.touches[0];
-    // Only the SCORE HEADER pages between matchups (team names, score, win bars, pager dots).
-    // A swipe starting on the starters/bench rows falls through to the pane-swipe engine, so
-    // the roster area changes VIEWS left/right like everywhere else in the Season tab.
-    const hdr = e.target && e.target.closest && e.target.closest('.la-mu-fhead,.la-mu-fscore,.la-mu-fproj,.la-mu-pager');
-    if(!hdr){ x0=null; return; }
+  const giveUp=()=>{ clearTimeout(watch); if(raf){ cancelAnimationFrame(raf); raf=0; } x0=null; claimed=false; place(0,true); setTimeout(()=>{ clear(); _laMuSwipeEnd(); }, 210); };
+  hero.addEventListener('touchstart',e=>{
+    if(e.touches.length!==1){ x0=null; return; }
+    const t=e.touches[0];
     if(_laMuSwiping) _laMuSwipeEnd();   // a swipe that never reported its end must not hold repaints
-    x0=t.clientX; y0=t.clientY; claimed=false;
-    hero.style.transition='none'; },{passive:true});
+    // The WHOLE card pages between matchups — score, win chance, rosters. It used to be the
+    // score header alone, with the rest of the card changing tabs instead, so a swipe across
+    // most of the card never moved it. The tab bar above is the way between views.
+    x0=t.clientX; y0=t.clientY; t0=Date.now(); claimed=false; lost=false; W=hero.offsetWidth||320;
+  },{passive:true});
   hero.addEventListener('touchmove',e=>{
-    if(x0==null) return; const t=e.touches[0];
+    if(x0==null || lost) return; const t=e.touches[0];
     const dx=t.clientX-x0, dy=t.clientY-y0;
-    if(!claimed && Math.abs(dx)>10 && Math.abs(dx)>Math.abs(dy)*1.4) claimed=true;
-    if(claimed){
-      e.stopPropagation();
-      // The card follows the finger and the matchup it is heading for comes in beside it.
-      _laMuSwiping=true;
-      if(dx) ghostFor(dx<0?1:-1);
-      place(dx, false);
+    if(!claimed){
+      if(Math.abs(dy)>10 && Math.abs(dy)>Math.abs(dx)){ lost=true; return; }          // a scroll, not a swipe
+      if(Math.abs(dx)<8 || Math.abs(dx)<Math.abs(dy)*1.2) return;
+      // a table that scrolls sideways under the finger keeps its own gesture
+      if(typeof tsScrollerClaims==='function' && e.target && e.target!==hero){ let n=e.target, own=false;
+        while(n && n!==hero){ if(n.scrollWidth>n.clientWidth+2 && /(auto|scroll)/.test(getComputedStyle(n).overflowX)){ own=true; break; } n=n.parentNode; }
+        if(own){ lost=true; return; } }
+      claimed=true; _laMuSwiping=true;
     }
+    e.stopPropagation();
+    // The card follows the finger and the matchup it is heading for comes in beside it;
+    // one paint per frame however many touch events arrive.
+    pend=dx;
+    if(!raf) raf=requestAnimationFrame(()=>{ raf=0; if(x0==null) return; if(pend) ghostFor(pend<0?1:-1); place(pend, false); });
+    clearTimeout(watch); watch=setTimeout(()=>{ if(claimed && x0!=null) giveUp(); }, 4000);   // a touch that never ends
   },{passive:true});
   const settle=(e)=>{
     if(x0==null) return; const t=e.changedTouches[0];
-    const dx=t.clientX-x0, dy=t.clientY-y0; x0=null;
-    if(claimed && Math.abs(dx)>55 && Math.abs(dx)>Math.abs(dy)*1.4){
+    const dx=t.clientX-x0, dy=t.clientY-y0, dt=Date.now()-t0; x0=null; clearTimeout(watch);
+    if(raf){ cancelAnimationFrame(raf); raf=0; }
+    // Past a fifth of the card, or a quick flick: land on the neighbour. Otherwise back.
+    const far=Math.abs(dx)>Math.max(55, W*0.2), flick=Math.abs(dx)>28 && dt<260;
+    if(claimed && e.type!=='touchcancel' && (far||flick) && Math.abs(dx)>Math.abs(dy)){
       e.stopPropagation();
-      const w=hero.offsetWidth||320, d=dx<0?1:-1, g=ghostFor(d);
-      place(-d*(w+LA_MU_SWIPE_GAP), true);
+      const d=dx<0?1:-1, g=ghostFor(d);
+      place(-d*(W+LA_MU_SWIPE_GAP), true);
       // with the neighbour already in place the landing needs no second slide
       laState._muSlideIn = g ? null : d;
-      setTimeout(()=>{ clear(); _laMuSwiping=false; _laInsRerenderHeld=false; laMuFocusStep(d, total); }, 190);
+      setTimeout(()=>{ clear(); _laMuSwiping=false; _laInsRerenderHeld=false; laMuFocusStep(d, total); }, 210);
     } else if(claimed){
       place(0, true);
-      setTimeout(()=>{ clear(); _laMuSwipeEnd(); }, 200);
+      setTimeout(()=>{ clear(); _laMuSwipeEnd(); }, 210);
     }
+    claimed=false;
   };
   hero.addEventListener('touchend',settle,{passive:true});
   hero.addEventListener('touchcancel',settle,{passive:true});
@@ -49637,7 +49707,7 @@ function laMatchupView(s){
         ${bench}
         <button class="btn btn-ghost btn-sm la-mu-bnbtn" onclick="laToggleMuBench()">${laState.muBench?'Hide bench':'Show bench'}</button>
       </div>
-      ${pairList.length>1?`<div class="la-mu-swipehint">swipe the scoreboard for the league's other matchups · swipe the rosters to change views</div>`:''}
+      ${pairList.length>1?`<div class="la-mu-swipehint">swipe this card for the league's other matchups</div>`:''}
     </div>`;
   }
   const board = pairList.map((pr,k)=>{

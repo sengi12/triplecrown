@@ -293,67 +293,87 @@ function _laBindMuHeroSwipe(host){
     requestAnimationFrame(()=>{ hero.style.transition='transform .18s ease-out'; hero.style.transform='translateX(0px)'; });
   }
   const total=Number(hero.dataset.muTotal||0); if(total<2) return;
-  let x0=null,y0=null,claimed=false;
-  // The two neighbours ride along beside the card: next on the right, previous on the left,
-  // built the first time the finger heads that way.
-  const ghosts={};
+  let x0=null,y0=null,t0=0,claimed=false,lost=false,W=0,raf=0,pend=0,watch=0;
+  // The two neighbours ride along beside the card: next on the right, previous on the left.
+  // They are BUILT ahead of the finger, in an idle moment after the card paints: rendering a
+  // whole matchup inside the first touchmove was the hitch at the start of every swipe.
+  const built={}, ghosts={};
+  const build=(d)=>{ if(!(d in built)) built[d]=_laMuNeighbourHero(d, total)||null; return built[d]; };
+  if(typeof window!=='undefined' && ('ontouchstart' in window || (typeof navigator!=='undefined' && navigator.maxTouchPoints>0))){
+    const idle=window.requestIdleCallback ? (f)=>window.requestIdleCallback(f,{timeout:600}) : (f)=>setTimeout(f,120);
+    idle(()=>{ if(hero.isConnected!==false && !_laMuSwiping){ build(1); if(total>2) idle(()=>{ if(hero.isConnected!==false && !_laMuSwiping) build(-1); }); } });
+  }
   const ghostFor=(d)=>{
     if(d in ghosts) return ghosts[d];
-    const g=_laMuNeighbourHero(d, total); ghosts[d]=g||null;
+    const g=(total===2 && built[-d] && !ghosts[-d]) ? built[-d] : build(d);   // two matchups: one neighbour, either way
+    ghosts[d]=g||null;
     const par=hero.parentNode;
     if(g && par){
       par.classList.add('la-mu-swiping');
       g.classList.add('la-mu-ghost');
-      g.style.top=hero.offsetTop+'px'; g.style.left=hero.offsetLeft+'px'; g.style.width=hero.offsetWidth+'px';
-      g.style.transition='none'; g.style.transform=`translateX(${d*(hero.offsetWidth+LA_MU_SWIPE_GAP)}px)`;
+      g.style.top=hero.offsetTop+'px'; g.style.left=hero.offsetLeft+'px'; g.style.width=W+'px';
+      g.style.transition='none'; g.style.transform=`translate3d(${d*(W+LA_MU_SWIPE_GAP)}px,0,0)`;
       par.appendChild(g);
     }
     return ghosts[d];
   };
   const place=(dx, anim)=>{
-    const w=hero.offsetWidth||320, tr=anim?'transform .18s ease-out':'none';
-    hero.style.transition=tr; hero.style.transform=`translateX(${dx}px)`;
-    [1,-1].forEach(d=>{ const g=ghosts[d]; if(g){ g.style.transition=tr; g.style.transform=`translateX(${dx+d*(w+LA_MU_SWIPE_GAP)}px)`; } });
+    const tr=anim?'transform .2s cubic-bezier(.2,.8,.2,1)':'none';
+    hero.style.transition=tr; hero.style.transform=dx||anim?`translate3d(${dx}px,0,0)`:'';
+    [1,-1].forEach(d=>{ const g=ghosts[d]; if(g){ g.style.transition=tr; g.style.transform=`translate3d(${dx+d*(W+LA_MU_SWIPE_GAP)}px,0,0)`; } });
   };
   const clear=()=>{
     [1,-1].forEach(d=>{ const g=ghosts[d]; if(g && g.parentNode) g.parentNode.removeChild(g); delete ghosts[d]; });
     if(hero.parentNode) hero.parentNode.classList.remove('la-mu-swiping');
+    hero.style.transition=''; hero.style.transform='';
   };
-  hero.addEventListener('touchstart',e=>{ const t=e.touches[0];
-    // Only the SCORE HEADER pages between matchups (team names, score, win bars, pager dots).
-    // A swipe starting on the starters/bench rows falls through to the pane-swipe engine, so
-    // the roster area changes VIEWS left/right like everywhere else in the Season tab.
-    const hdr = e.target && e.target.closest && e.target.closest('.la-mu-fhead,.la-mu-fscore,.la-mu-fproj,.la-mu-pager');
-    if(!hdr){ x0=null; return; }
+  const giveUp=()=>{ clearTimeout(watch); if(raf){ cancelAnimationFrame(raf); raf=0; } x0=null; claimed=false; place(0,true); setTimeout(()=>{ clear(); _laMuSwipeEnd(); }, 210); };
+  hero.addEventListener('touchstart',e=>{
+    if(e.touches.length!==1){ x0=null; return; }
+    const t=e.touches[0];
     if(_laMuSwiping) _laMuSwipeEnd();   // a swipe that never reported its end must not hold repaints
-    x0=t.clientX; y0=t.clientY; claimed=false;
-    hero.style.transition='none'; },{passive:true});
+    // The WHOLE card pages between matchups — score, win chance, rosters. It used to be the
+    // score header alone, with the rest of the card changing tabs instead, so a swipe across
+    // most of the card never moved it. The tab bar above is the way between views.
+    x0=t.clientX; y0=t.clientY; t0=Date.now(); claimed=false; lost=false; W=hero.offsetWidth||320;
+  },{passive:true});
   hero.addEventListener('touchmove',e=>{
-    if(x0==null) return; const t=e.touches[0];
+    if(x0==null || lost) return; const t=e.touches[0];
     const dx=t.clientX-x0, dy=t.clientY-y0;
-    if(!claimed && Math.abs(dx)>10 && Math.abs(dx)>Math.abs(dy)*1.4) claimed=true;
-    if(claimed){
-      e.stopPropagation();
-      // The card follows the finger and the matchup it is heading for comes in beside it.
-      _laMuSwiping=true;
-      if(dx) ghostFor(dx<0?1:-1);
-      place(dx, false);
+    if(!claimed){
+      if(Math.abs(dy)>10 && Math.abs(dy)>Math.abs(dx)){ lost=true; return; }          // a scroll, not a swipe
+      if(Math.abs(dx)<8 || Math.abs(dx)<Math.abs(dy)*1.2) return;
+      // a table that scrolls sideways under the finger keeps its own gesture
+      if(typeof tsScrollerClaims==='function' && e.target && e.target!==hero){ let n=e.target, own=false;
+        while(n && n!==hero){ if(n.scrollWidth>n.clientWidth+2 && /(auto|scroll)/.test(getComputedStyle(n).overflowX)){ own=true; break; } n=n.parentNode; }
+        if(own){ lost=true; return; } }
+      claimed=true; _laMuSwiping=true;
     }
+    e.stopPropagation();
+    // The card follows the finger and the matchup it is heading for comes in beside it;
+    // one paint per frame however many touch events arrive.
+    pend=dx;
+    if(!raf) raf=requestAnimationFrame(()=>{ raf=0; if(x0==null) return; if(pend) ghostFor(pend<0?1:-1); place(pend, false); });
+    clearTimeout(watch); watch=setTimeout(()=>{ if(claimed && x0!=null) giveUp(); }, 4000);   // a touch that never ends
   },{passive:true});
   const settle=(e)=>{
     if(x0==null) return; const t=e.changedTouches[0];
-    const dx=t.clientX-x0, dy=t.clientY-y0; x0=null;
-    if(claimed && Math.abs(dx)>55 && Math.abs(dx)>Math.abs(dy)*1.4){
+    const dx=t.clientX-x0, dy=t.clientY-y0, dt=Date.now()-t0; x0=null; clearTimeout(watch);
+    if(raf){ cancelAnimationFrame(raf); raf=0; }
+    // Past a fifth of the card, or a quick flick: land on the neighbour. Otherwise back.
+    const far=Math.abs(dx)>Math.max(55, W*0.2), flick=Math.abs(dx)>28 && dt<260;
+    if(claimed && e.type!=='touchcancel' && (far||flick) && Math.abs(dx)>Math.abs(dy)){
       e.stopPropagation();
-      const w=hero.offsetWidth||320, d=dx<0?1:-1, g=ghostFor(d);
-      place(-d*(w+LA_MU_SWIPE_GAP), true);
+      const d=dx<0?1:-1, g=ghostFor(d);
+      place(-d*(W+LA_MU_SWIPE_GAP), true);
       // with the neighbour already in place the landing needs no second slide
       laState._muSlideIn = g ? null : d;
-      setTimeout(()=>{ clear(); _laMuSwiping=false; _laInsRerenderHeld=false; laMuFocusStep(d, total); }, 190);
+      setTimeout(()=>{ clear(); _laMuSwiping=false; _laInsRerenderHeld=false; laMuFocusStep(d, total); }, 210);
     } else if(claimed){
       place(0, true);
-      setTimeout(()=>{ clear(); _laMuSwipeEnd(); }, 200);
+      setTimeout(()=>{ clear(); _laMuSwipeEnd(); }, 210);
     }
+    claimed=false;
   };
   hero.addEventListener('touchend',settle,{passive:true});
   hero.addEventListener('touchcancel',settle,{passive:true});
@@ -516,7 +536,7 @@ function laMatchupView(s){
         ${bench}
         <button class="btn btn-ghost btn-sm la-mu-bnbtn" onclick="laToggleMuBench()">${laState.muBench?'Hide bench':'Show bench'}</button>
       </div>
-      ${pairList.length>1?`<div class="la-mu-swipehint">swipe the scoreboard for the league's other matchups · swipe the rosters to change views</div>`:''}
+      ${pairList.length>1?`<div class="la-mu-swipehint">swipe this card for the league's other matchups</div>`:''}
     </div>`;
   }
   const board = pairList.map((pr,k)=>{

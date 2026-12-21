@@ -218,7 +218,11 @@ function renderSharpLeague(){
 
   // The SOS view is its own "table" selection.
   if(sharpTable==='__sos__' && hasSOS){
-    host.innerHTML = headerBar + leagueWeekRange + renderCategoryTabs() + renderSOSView();
+    // the week filter drives the schedule and power pages; the bracket, the draft order and the
+    // prospect board are whole-season pages, so it stays off them
+    const wk=(_sosChartTab==='playoffs'||_sosChartTab==='draft'||_sosChartTab==='prospects') ? '' : leagueWeekRange;
+    host.innerHTML = headerBar + advNavHTML('') + wk + renderSOSView();
+    advNavReveal();
     return;
   }
 
@@ -227,14 +231,15 @@ function renderSharpLeague(){
     sharpTable = keys[0];
   }
   if(!sharpTable){ // no tables in this category
-    host.innerHTML = headerBar + renderCategoryTabs() + `<div class="sr-desc">No tables in this category.</div>`;
+    host.innerHTML = headerBar + advNavHTML('') + `<div class="sr-desc">No tables in this category.</div>`;
     return;
   }
   const baseTbl=SRC[sharpTable];
   // a table that only the post-season charting can fill: the tabs stay, the note says when
   const tabsHtml=(cur)=>keys.map(k=>`<button class="sr-tab ${k===cur?'active':''}" onclick="setSharpTable('${k}')">${SRC[k].title||k}${SRC[k].estimated?tcEstMark(SRC[k].estimated.note||'Estimated'):''}</button>`).join('');
   if(baseTbl.pending){
-    host.innerHTML = headerBar + leagueWeekRange + renderCategoryTabs() + `<div class="sr-league-tabs">${tabsHtml(sharpTable)}</div><div class="sr-desc">${escHtml(baseTbl.pending)}</div>`;
+    host.innerHTML = headerBar + advNavHTML(tabsHtml(sharpTable)) + leagueWeekRange + `<div class="sr-desc">${escHtml(baseTbl.pending)}</div>`;
+    advNavReveal();
     return;
   }
   const tbl=(typeof _advTableForRange==='function') ? _advTableForRange(sharpTable, baseTbl, '__LEAGUE__') : baseTbl;
@@ -345,11 +350,28 @@ function renderSharpLeague(){
     }).join('');
     return `<tr${rowScope}><td class="sr-td-team"><span class="sr-td-team-inner"><img src="${NFL_LOGO(r.code)}" class="sr-logo" loading="lazy" decoding="async" onerror="this.style.display='none'">${r.code}</span></td>${cells}</tr>`;
   }).join('');
-  host.innerHTML = headerBar + leagueWeekRange + renderCategoryTabs() + `
-    <div class="sr-league-tabs">${tableTabs}${lagBtn}</div>
+  host.innerHTML = headerBar + advNavHTML(tableTabs, lagBtn) + leagueWeekRange + `
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto">
       <table class="sr-league-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
     </div>`;
+  advNavReveal();
+}
+// The Advanced view's navigation as one block: the pages on a single rail, and under it the
+// tables of the open page as quieter text tabs. Neither rail wraps: a row too long for the
+// screen scrolls sideways, so the table starts at the same height on every page.
+function advNavHTML(subTabs, extra){
+  const sub = subTabs ? `<div class="adv-subrow"><div class="sr-league-tabs adv-subtabs" role="tablist" aria-label="Tables">${subTabs}</div>${extra||''}</div>` : '';
+  return `<div class="adv-nav">${renderCategoryTabs()}${sub}</div>`;
+}
+// Bring the open tab into view on a rail that scrolls. scrollLeft, not scrollIntoView, which
+// would also scroll the page.
+function advNavReveal(){
+  if(typeof document==='undefined' || !document.querySelectorAll) return;
+  document.querySelectorAll('.adv-nav .sr-cat-row, .adv-nav .adv-subtabs').forEach(rail=>{
+    const on=rail.querySelector('.active'); if(!on) return;
+    const l=on.offsetLeft, w=on.offsetWidth, vw=rail.clientWidth;
+    if(l < rail.scrollLeft+12 || l+w > rail.scrollLeft+vw-12) rail.scrollLeft=Math.max(0, l-(vw-w)/2);
+  });
 }
 
 // Offense / Defense / SOS category selector row for the league-wide view.
@@ -486,7 +508,9 @@ function renderSOSView(){
   if(power) entries.forEach(e=>{ const r=power.rows.find(x=>x.team===e.code); e.power=r||null; e.powerRank=r?r.leagueRank:null; });
   // Table beneath
   let sortDir=sharpSortDir;
-  const sortCol=sharpSortCol||'rank';
+  // the Power Score page lists by power score: its table has no schedule column to sort on
+  const onPower=_sosChartTab==='power' && !!(power && traj);
+  const sortCol=onPower ? 'power' : (sharpSortCol||'rank');
   const rows=entries.slice().sort((a,b)=>{
     let av,bv;
     if(sortCol==='win_total'){ av=a.win_total; bv=b.win_total; }
@@ -511,12 +535,12 @@ function renderSOSView(){
       ? `<span class="sr-td-spark">${advSparkSvg(traj[e.code].map(t=>({y:'wk '+t.week, v:t.avg, r:t.rank})), false, null)}</span>` : '';
     return `<td class="sr-td ${sharpRankClass(p.leagueRank)}" title="${escAttr(tip)}"><span class="sr-td-val">${ordinal(p.leagueRank)}</span><span class="sr-td-rank">${p.avg.toFixed(1)}</span>${tr}</td>`;
   };
-  const body=rows.map(e=>`<tr class="${power?'pw-row':''} ${power&&_sosPowerFocus===e.code?'pw-row-focus':''}"${power?` onclick="sosPowerFocus('${e.code}')" title="Follow ${escAttr(teamDisplayName(e.code))} on the Power Score chart"`:''}>
+  const body=(sosCols)=>rows.map(e=>`<tr class="${power?'pw-row':''} ${power&&_sosPowerFocus===e.code?'pw-row-focus':''}"${power?` onclick="sosPowerFocus('${e.code}')" title="Follow ${escAttr(teamDisplayName(e.code))} on the Power Score chart"`:''}>
     <td class="sr-td-team"><span class="sr-td-team-inner sr-team-jump" onclick="event.stopPropagation();tcGotoTeamProjections('${e.code}')" title="Open ${teamDisplayName(e.code)}'s projections"><img src="${NFL_LOGO(e.code)}" class="sr-logo" onerror="this.style.display='none'">${teamDisplayName(e.code)}</span></td>
     ${powerCell(e)}
-    <td class="sr-td ${sharpRankClass(e.rank)}"><span class="sr-td-val">${ordinal(e.rank)}</span></td>
+    ${sosCols?`<td class="sr-td ${sharpRankClass(e.rank)}"><span class="sr-td-val">${ordinal(e.rank)}</span></td>
     <td class="sr-td"><span class="sr-td-val">${e.oppTotal!=null?e.oppTotal.toFixed(1):'—'}</span></td>
-    <td class="sr-td"><span class="sr-td-val">${e.win_total!=null?e.win_total:'—'}</span></td>
+    <td class="sr-td"><span class="sr-td-val">${e.win_total!=null?e.win_total:'—'}</span></td>`:''}
   </tr>`).join('');
   const powerTh = power ? th('power', `${pwSeason} POWER SCORE`) : '';
   const powerNote = power ? `<div class="la-note la-note-min">Power Score: average league rank of offensive pass and run EPA/play, defensive pass and run EPA/play allowed, points scored and points allowed${power.actualPoints?'':' (drive expected points until the sidecar refreshes)'} · weeks ${power.lo}–${Math.min(power.hi, power.weeks[power.weeks.length-1])} · the sparkline is the rank after each week · the small number is the average rank</div>` : '';
@@ -527,18 +551,17 @@ function renderSOSView(){
   const doOn=(typeof renderNflDraftOrder==='function');
   const pbOn=(typeof renderProspectPage==='function');
   const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : (_sosChartTab==='prospects' && pbOn) ? 'prospects' : 'sos';
-  const chartTabs = (powerChart || poOn) ? `<div class="sr-league-tabs pw-tabs">
-      <button class="sr-tab ${tabNow==='sos'?'active':''}" onclick="sosChartTab('sos')">Strength of Schedule</button>
-      ${powerChart?`<button class="sr-tab ${tabNow==='power'?'active':''}" onclick="sosChartTab('power')">Power Score</button>`:''}
-      ${poOn?`<button class="sr-tab ${tabNow==='playoffs'?'active':''}" onclick="sosChartTab('playoffs')">Playoff Picture</button>`:''}
-      ${doOn?`<button class="sr-tab ${tabNow==='draft'?'active':''}" onclick="sosChartTab('draft')">Draft Order</button>`:''}
-      ${pbOn?`<button class="sr-tab ${tabNow==='prospects'?'active':''}" onclick="sosChartTab('prospects')">Prospects</button>`:''}</div>` : '';
   const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : tabNow==='prospects' ? renderProspectPage(pwSeason) : `<div class="card sos-card">${chart}</div>`;
+  // The schedule table belongs to the Schedule page. The Power Score page keeps the team list it
+  // is driven from (a row picks the team the chart follows), without the schedule columns; the
+  // bracket, the draft order and the prospect board stand alone.
+  if(tabNow!=='sos' && tabNow!=='power') return chartCard;
+  const sosCols = tabNow==='sos';
   return `${chartCard}
     <div class="card sr-table-wrap" style="padding:0;overflow-x:auto;margin-top:12px">
-      <table class="sr-league-table sos-table"><thead><tr>
-        <th class="sr-th-team">TEAM</th>${powerTh}${th('rank',PROJ_SEASON+' SOS RANK')}${th('opp','OPP WIN TOTAL')}${th('win_total','VEGAS WIN TOTAL')}
-      </tr></thead><tbody>${body}</tbody></table>
+      <table class="sr-league-table ${sosCols?'sos-table':'pw-table'}"><thead><tr>
+        <th class="sr-th-team">TEAM</th>${powerTh}${sosCols?th('rank',PROJ_SEASON+' SOS RANK')+th('opp','OPP WIN TOTAL')+th('win_total','VEGAS WIN TOTAL'):''}
+      </tr></thead><tbody>${body(sosCols)}</tbody></table>
     </div>${powerNote}`;
 }
 // ── Power Score through the season: a bump chart ─────────────────────────────

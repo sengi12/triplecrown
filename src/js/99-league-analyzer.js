@@ -1469,6 +1469,9 @@ function laMaybeAutoRefreshSnapshot(reason){
 function renderLeagueAnalyzer(){
   const host=document.getElementById('content'); if(!host) return;
   if(currentPhase!=='League') return;
+  // A matchup card under a finger is not swapped out by a repaint from elsewhere (a score
+  // poll, a chart landing): it is held and runs when the swipe ends (99b-la-inseason.js).
+  if(typeof _laMuSwiping!=='undefined' && _laMuSwiping){ _laInsRerenderHeld=true; return; }
   if(typeof tcNavNote==='function') tcNavNote();
   // laVorMap/laProjMap are memoized on _laDerivedSig(): projection edits bump the build
   // epoch and rebuild them; plain tab/chip re-renders reuse the maps.

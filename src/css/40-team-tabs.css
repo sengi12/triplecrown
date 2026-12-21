@@ -252,3 +252,27 @@
   .sos-bar-col{flex:0 0 42px;min-width:42px;}
   .sos-bar-slot{height:118px;}
 }
+
+/* ── Advanced view navigation ────────────────────────────────────────────────
+   Two levels, each one line: the pages as pills, and the tables of the open page as
+   text tabs on a hairline beneath them. A row too long for the screen scrolls
+   sideways instead of wrapping into a stack of buttons above the table. */
+.adv-nav{margin:12px 0 10px;}
+.adv-nav .sr-cat-row,.adv-nav .adv-subtabs{flex-wrap:nowrap;position:relative;margin:0;
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+.adv-nav .sr-cat-row{padding:2px 22px 2px 0;
+  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);
+          mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);}
+.adv-subrow{display:flex;align-items:center;gap:8px;margin-top:8px;
+  border-bottom:1px solid var(--border);}
+.adv-nav .adv-subtabs{flex:1 1 auto;min-width:0;gap:2px;padding:0 22px 0 0;margin-bottom:-1px;
+  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);
+          mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);}
+.adv-nav .adv-subtabs .sr-tab,
+.adv-nav .adv-subtabs .sr-tab:hover,
+.adv-nav .adv-subtabs .sr-tab.active{background:none;border:none;border-radius:0;box-shadow:none;
+  border-bottom:2px solid transparent;padding:8px 11px 9px;min-height:36px;font-weight:700;}
+.adv-nav .adv-subtabs .sr-tab{color:var(--muted);}
+.adv-nav .adv-subtabs .sr-tab:hover{color:var(--text);}
+.adv-nav .adv-subtabs .sr-tab.active{color:var(--text);border-bottom-color:var(--accent);}
+.adv-subrow > :not(.adv-subtabs){flex:0 0 auto;}
