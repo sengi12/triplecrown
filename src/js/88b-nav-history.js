@@ -34,7 +34,7 @@ function tcNavSnap(){
 // What makes two snapshots the same page.
 function tcNavKey(s){
   if(!s) return '';
-  if(s.phase==='AdvancedLeague') return `adv|${s.adv && s.adv.table==='__sos__' ? ((s.adv.chart==='power'||s.adv.chart==='playoffs'||s.adv.chart==='draft'||s.adv.chart==='prospects') ? s.adv.chart : 'sos') : ((s.adv && s.adv.cat)||'offense')}`;
+  if(s.phase==='AdvancedLeague') return `adv|${s.adv && s.adv.table==='__sos__' ? ((s.adv.chart==='power'||s.adv.chart==='betrayal'||s.adv.chart==='playoffs'||s.adv.chart==='draft'||s.adv.chart==='prospects') ? s.adv.chart : 'sos') : ((s.adv && s.adv.cat)||'offense')}`;
   if(s.phase==='League') return `league|${(s.la&&s.la.step)||''}|${(s.la&&s.la.tab)||''}|${(s.la&&s.la.tab==='season'&&s.la.pane)||''}`;
   if(s.phase==='Games') return `games|${(s.gc&&s.gc.tab)||'games'}`;
   if(s.phase==='Rankings' && s.scope==='all') return 'rankings';

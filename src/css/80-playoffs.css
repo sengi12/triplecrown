@@ -209,3 +209,43 @@
 .pbc-tile b{font-size:18px;line-height:1.2;}
 .pbc-tile small{font-size:11px;color:var(--muted);line-height:1.25;}
 .pbc-def{margin-top:12px;}
+
+/* ── Betrayal Index (Advanced) ───────────────────────────────────────────────
+   One column per quarterback: a filled dot at his own rank, a hollow dot at his
+   defense and special teams' rank, the line between them red (betrayed) or blue
+   (propped up). */
+.bt-card{--bt-red:#ff5d6c;--bt-blue:#5b9dff;}
+.bt-red{--bt-c:var(--bt-red,#ff5d6c);} .bt-blue{--bt-c:var(--bt-blue,#5b9dff);} .bt-even{--bt-c:var(--muted);}
+.bt-grid{stroke:var(--border);stroke-width:1;opacity:.55;}
+.bt-ylbl{fill:var(--muted);font-size:10px;font-weight:800;font-family:var(--mono);}
+.bt-yhead{font-size:9px;letter-spacing:.4px;text-transform:uppercase;}
+.bt-col{cursor:pointer;}
+.bt-hit{fill:transparent;}
+.bt-col:hover .bt-hit{fill:rgba(255,255,255,.035);}
+.bt-name{fill:var(--text);font-size:10.5px;font-weight:800;letter-spacing:.1px;}
+.bt-line{stroke:var(--bt-c);stroke-width:4;stroke-linecap:round;opacity:.9;}
+.bt-qb{fill:var(--text);stroke:var(--surface);stroke-width:1.5;}
+.bt-dst{fill:var(--surface);stroke:var(--bt-c);stroke-width:2.5;}
+.bt-col.bt-dim{opacity:.22;}
+.bt-col.bt-focus .bt-line{stroke-width:6;opacity:1;}
+.bt-col.bt-focus .bt-name{fill:var(--bt-c);}
+.bt-col.bt-focus .bt-hit{fill:rgba(255,255,255,.05);}
+.bt-leaders{display:flex;flex-wrap:wrap;gap:8px 18px;margin:4px 2px 8px;}
+.bt-lead{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.bt-lead-h{font-size:9.5px;font-weight:900;letter-spacing:.7px;color:var(--bt-c);}
+.bt-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font-size:11px;
+  border:1px solid var(--border);background:var(--surface2);cursor:pointer;white-space:nowrap;}
+.bt-chip b{font-weight:800;color:var(--text);}
+.bt-chip span{font-family:var(--mono);font-weight:900;color:var(--bt-c);}
+.bt-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0 2px 8px;font-size:10.5px;color:var(--muted);}
+.bt-legend span{display:inline-flex;align-items:center;gap:5px;}
+.bt-k{display:inline-block;width:10px;height:10px;border-radius:50%;box-sizing:border-box;}
+.bt-k-qb{background:var(--text);} .bt-k-dst{border:2.5px solid var(--muted);}
+.bt-k-red,.bt-k-blue{width:16px;height:4px;border-radius:2px;}
+.bt-k-red{background:var(--bt-red,#ff5d6c);} .bt-k-blue{background:var(--bt-blue,#5b9dff);}
+.bt-table .bt-who{gap:9px;cursor:pointer;}
+.bt-table .bt-shot{width:28px;height:28px;border-radius:50%;object-fit:cover;background:var(--surface2);flex:0 0 28px;}
+.bt-table .bt-nm{display:flex;flex-direction:column;line-height:1.15;text-align:left;}
+.bt-table .bt-tm{font-size:9px;color:var(--muted);font-weight:700;}
+.bt-table .bt-gap{font-family:var(--mono);font-weight:900;color:var(--bt-c,var(--text));}
+.bt-table .bt-gap.bt-red{color:#ff5d6c;} .bt-table .bt-gap.bt-blue{color:#5b9dff;}

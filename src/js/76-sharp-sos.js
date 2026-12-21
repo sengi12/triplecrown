@@ -378,7 +378,7 @@ function advNavReveal(){
 // The Advanced view's pages, as one flat row: the two families of team-stat tables, then the
 // three league pictures. (Schedule, Power Score and Playoffs used to be a chart toggle inside a
 // "Strength of Schedule" category — three taps down from a page that was itself hard to find.)
-const SOS_CHART_TABS = ['sos','power','playoffs','draft','prospects'];
+const SOS_CHART_TABS = ['sos','power','betrayal','playoffs','draft','prospects'];
 function advTabNow(){
   if(sharpTable!=='__sos__') return sharpCategory==='defense' ? 'defense' : 'offense';
   return SOS_CHART_TABS.includes(_sosChartTab) ? _sosChartTab : 'sos';
@@ -402,6 +402,7 @@ function renderCategoryTabs(){
   if(hasSOS){
     out+=btn('sos','Schedule','Strength of schedule');
     out+=btn('power','Power Score','Power score, week by week');
+    if(typeof renderBetrayalIndex==='function') out+=btn('betrayal','Betrayal Index','Each quarterback against his own defense and special teams: who is let down, who is carried');
     if(typeof renderNflPlayoffPicture==='function') out+=btn('playoffs','Playoffs','The playoff picture and bracket');
     if(typeof renderNflDraftOrder==='function') out+=btn('draft','Draft Order','Next spring\'s first round if the season ended today, with each club\'s needs');
     if(typeof renderProspectPage==='function') out+=btn('prospects','Prospects','The coming draft class: the scouting ranking and our production score, every one a player card');
@@ -550,8 +551,9 @@ function renderSOSView(){
   const poOn=(typeof renderNflPlayoffPicture==='function');
   const doOn=(typeof renderNflDraftOrder==='function');
   const pbOn=(typeof renderProspectPage==='function');
-  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : (_sosChartTab==='prospects' && pbOn) ? 'prospects' : 'sos';
-  const chartCard = tabNow==='power' ? powerChart : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : tabNow==='prospects' ? renderProspectPage(pwSeason) : `<div class="card sos-card">${chart}</div>`;
+  const btOn=(typeof renderBetrayalIndex==='function');
+  const tabNow=(_sosChartTab==='power' && powerChart) ? 'power' : (_sosChartTab==='betrayal' && btOn) ? 'betrayal' : (_sosChartTab==='playoffs' && poOn) ? 'playoffs' : (_sosChartTab==='draft' && doOn) ? 'draft' : (_sosChartTab==='prospects' && pbOn) ? 'prospects' : 'sos';
+  const chartCard = tabNow==='power' ? powerChart : tabNow==='betrayal' ? renderBetrayalIndex(pwSeason) : tabNow==='playoffs' ? renderNflPlayoffPicture(pwSeason) : tabNow==='draft' ? renderNflDraftOrder(pwSeason) : tabNow==='prospects' ? renderProspectPage(pwSeason) : `<div class="card sos-card">${chart}</div>`;
   // The schedule table belongs to the Schedule page. The Power Score page keeps the team list it
   // is driven from (a row picks the team the chart follows), without the schedule columns; the
   // bracket, the draft order and the prospect board stand alone.

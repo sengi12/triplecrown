@@ -424,6 +424,8 @@ def truncate_inseason(blk, max_week):
         packed["weeks"] = [wks[i] for i in keep]
         packed["teams"] = {tm: [rows[i] for i in keep if i < len(rows)]
                            for tm, rows in (packed.get("teams") or {}).items()}
+        if packed.get("qb_games"):
+            packed["qb_games"] = [r for r in packed["qb_games"] if int(r[0]) <= mw]
     pw = (blk.get("player_weekly") or {}).get("players") or {}
     for gid in list(pw):
         pw[gid]["w"] = {wk: v for wk, v in pw[gid]["w"].items() if int(wk) <= mw}

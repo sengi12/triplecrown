@@ -1569,7 +1569,71 @@ def adv_weekly_team(season):
             row = out.loc[(tm, wk)]
             rows.append([round(float(row[c]), 6) for c in cols])
         packed["teams"][tm] = rows
+    # The quarterback games behind the Betrayal Index ride in the same pack: one row per start.
+    try:
+        packed["qb_games"] = betrayal_qb_games(season)
+    except Exception as e:
+        print(f"  [adv_weekly] qb_games failed ({e}) — omitting")
     return packed
+
+
+def betrayal_qb_games(season):
+    """One row per quarterback start, for the Betrayal Index: what the quarterback added
+    himself and what the rest of his team (defense and special teams) added in that game.
+
+    Rows are ``[week, team, gsis_id, full_name, qb_epa, off_epa, dst_epa]``:
+      qb_epa   EPA on the plays the starter was the passer (sacks and scrambles included)
+               or the runner
+      off_epa  EPA on all of his team's plays from scrimmage
+      dst_epa  the team's net EPA for the game minus off_epa: every snap of defense, every
+               kick and return, from this team's side
+
+    The starter is the passer on most of the team's first ten dropbacks.
+    """
+    cols = ["game_id", "play_id", "season_type", "week", "posteam", "defteam", "play_type",
+            "special_teams_play", "qb_dropback", "epa", "qb_epa",
+            "passer_player_id", "rusher_player_id"]
+    pbp = _load_pbp(season, cols)
+    pbp = pbp[(pbp["season_type"] == "REG") & pbp["posteam"].notna() & pbp["defteam"].notna()].copy()
+    if pbp.empty:
+        return []
+    pbp["posteam"] = pbp["posteam"].replace(NFLVERSE_TO_SEED)
+    pbp["defteam"] = pbp["defteam"].replace(NFLVERSE_TO_SEED)
+    pbp["week"] = pd.to_numeric(pbp["week"], errors="coerce")
+    pbp = pbp[pbp["week"].notna()].copy()
+    pbp["week"] = pbp["week"].astype(int)
+    pbp["epa"] = pd.to_numeric(pbp["epa"], errors="coerce").fillna(0.0)
+    qe = pd.to_numeric(pbp["qb_epa"], errors="coerce") if "qb_epa" in pbp.columns else pbp["epa"]
+    pbp["qb_epa"] = qe.fillna(pbp["epa"])
+    st = pd.to_numeric(pbp["special_teams_play"], errors="coerce").fillna(0) if "special_teams_play" in pbp.columns else 0
+    special = (st > 0) | pbp["play_type"].isin(["punt", "kickoff", "field_goal", "extra_point"])
+    pbp["scrim"] = ~special
+    pbp = pbp.sort_values(["game_id", "play_id"])
+
+    key = ["game_id", "week"]
+    for_ = pbp.groupby(key + ["posteam"])["epa"].sum()
+    against = pbp.groupby(key + ["defteam"])["epa"].sum()
+    off = pbp[pbp["scrim"]].groupby(key + ["posteam"])["epa"].sum()
+
+    try:
+        roster = _aux_csv(ROSTER_URL.format(season=season), usecols=["gsis_id", "full_name"]).drop_duplicates("gsis_id")
+        names = {str(r["gsis_id"]): str(r["full_name"]).strip() for _, r in roster.iterrows()
+                 if pd.notna(r["gsis_id"]) and pd.notna(r["full_name"])}
+    except Exception:
+        names = {}
+
+    db = pbp[(pd.to_numeric(pbp["qb_dropback"], errors="coerce") == 1) & pbp["passer_player_id"].notna()]
+    rows = []
+    for (gid, wk, tm), g in db.groupby(key + ["posteam"], sort=True):
+        qb = g.head(10)["passer_player_id"].astype(str).value_counts().idxmax()
+        gp = pbp[(pbp["game_id"] == gid) & (pbp["posteam"] == tm)]
+        mine = gp[(gp["passer_player_id"].astype(str) == qb) | (gp["rusher_player_id"].astype(str) == qb)]
+        o = float(off.get((gid, wk, tm), 0.0))
+        net = float(for_.get((gid, wk, tm), 0.0)) - float(against.get((gid, wk, tm), 0.0))
+        rows.append([int(wk), str(tm), qb, names.get(qb, ""),
+                     round(float(mine["qb_epa"].sum()), 2), round(o, 2), round(net - o, 2)])
+    rows.sort(key=lambda r: (r[0], r[1]))
+    return rows
 
 # ── PFR's weekly charting: the in-season stand-in for its season files ──────────
 # PFR's season aggregates (advstats_season_*.csv) can carry the columns and no rows for a
