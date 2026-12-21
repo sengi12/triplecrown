@@ -11,7 +11,7 @@ global.Chart=function(){return{destroy(){}}};global.confirm=()=>true;global.btoa
 const fs=require('fs');
 const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return {
-  laSwingBuild, laSwingSVG, laSwingRecapHTML, laSwingPlayEvents, laSwingGameFrac, laSwingWindows, laSwingX, laSwingSectionHTML, laSwingDrawWidth, laSwingPhrase, laState,
+  laSwingBuild, laSwingSVG, laSwingRecapHTML, laSwingPlayEvents, lfNameIndex, laSwingGameFrac, laSwingWindows, laSwingX, laSwingSectionHTML, laSwingDrawWidth, laSwingPhrase, laState,
   setPlayers:(s)=>{sleeperPlayers=s;}, setSnapshot:(s)=>{leagueSnapshot=s;}, setSleeperFetch:(f)=>{sleeperFetch=f;} };`)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
 const near=(a,b,e)=>Math.abs(a-b)<(e||1e-6);
@@ -99,6 +99,19 @@ chk(ev.length===2 && ev[0].kind==='rec' && ev[0].stats.p1 && ev[0].stats.p1.pass
     'a reception is read for the passer and the receiver by Sleeper id; the timeout is dropped');
 chk(ev[1].kind==='final' && ev[1].at===Date.parse('2026-10-11T20:00:00Z') && ev[0].at===Date.parse('2026-10-11T17:05:00Z'), 'the end of the game is an event with its wall clock');
 chk(ev[0].yds===25, 'a play carries its yards for the highlight');
+// The card is drawn again on every poll and every swipe: a summary already read is not read
+// again, and the player table is not counted once per name (that cost a phone seconds).
+chk(app.laSwingPlayEvents(SUM, 'e1')===ev, 'the same summary read again is the same list, not a second reading');
+chk(app.laSwingPlayEvents(JSON.parse(JSON.stringify(SUM)), 'e1')!==ev, 'a fresh summary (a new play landed) is read anew');
+{ const big={}; for(let i=0;i<12000;i++) big['x'+i]={name:'Aa Bb'+i, team:'XXX', pos:'WR'};
+  big.p1={name:'Joe Burrow', team:'CIN', pos:'QB'}; big.p2={name:"Ja'Marr Chase", team:'CIN', pos:'WR'};
+  app.setPlayers(big); app.lfNameIndex();
+  const plays=[]; for(let i=0;i<3000;i++) plays.push({id:'b'+i, sequenceNumber:i, type:{text:'Pass Reception'}, text:'(10:00) J.Burrow pass short right to J.Chase for 5 yards.', period:{number:1}, clock:{displayValue:'10:00'}, statYardage:5});
+  const t=Date.now(); const big_ev=app.laSwingPlayEvents({drives:{previous:[{team:{abbreviation:'CIN'}, plays}]}}, 'e9'); const ms=Date.now()-t;
+  chk(big_ev.length===3000 && big_ev[2999].stats.p2 && big_ev[2999].stats.p2.rec===1 && ms<400, 'a full slate of plays against the full player table reads in well under half a second ('+ms+' ms)');
+  const other={p9:{name:'Joe Burrow', team:'CIN', pos:'QB'}}; app.setPlayers(other);
+  chk(app.lfNameIndex()['CIN|j.burrow'][0].pid==='p9', 'a replaced player table is indexed again at once');
+  app.setPlayers({p1:{name:'Joe Burrow', team:'CIN', pos:'QB'}, p2:{name:"Ja'Marr Chase", team:'CIN', pos:'WR'}}); app.lfNameIndex(); }
 
 console.log('=== in the card ===');
 app.laState.swingHide=false;

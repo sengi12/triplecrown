@@ -14758,7 +14758,14 @@ const LF_MAX_ROWS = 150;
 // ids. Both roads lead to a Sleeper id: the espn_id map first, then TEAM|A.rodgers.
 function lfNameIndex(){
   const sp=(typeof sleeperPlayers!=='undefined' && sleeperPlayers) ? sleeperPlayers : null;
+  // Called for every name in every play. Counting the player table (eleven thousand keys)
+  // each time made one reading of a week's plays cost half a second on a desktop and seconds
+  // on a phone, so the count is taken once per run of the script: the mark set here is
+  // cleared as soon as the current work yields, and players added after that are seen.
+  if(_lf.nameIdx && _lf.nameIdxSrc===sp && _lf.nameIdxHot) return _lf.nameIdx;
   const n=sp?Object.keys(sp).length:0;
+  _lf.nameIdxSrc=sp;
+  if(!_lf.nameIdxHot){ _lf.nameIdxHot=true; Promise.resolve().then(()=>{ _lf.nameIdxHot=false; }); }
   if(_lf.nameIdx && _lf.nameIdxAt===n) return _lf.nameIdx;
   const idx={};
   if(sp) for(const pid in sp){
@@ -54820,7 +54827,19 @@ function laSwingGameFrac(q, clock){
 }
 // One game summary → the plays as events: when, how far into the game, what the play did
 // in fantasy stats (by Sleeper id), and the game's end.
+// Read once per summary: the same game is in every matchup of the league, and the card is
+// redrawn on each poll and each swipe. A fresh summary is a new object, so it is read anew;
+// so is one read before the player names it resolves against changed.
+var _laSwingEvMemo=(typeof WeakMap!=='undefined') ? new WeakMap() : null;
 function laSwingPlayEvents(sum, eid){
+  const idx=(typeof lfNameIndex==='function') ? lfNameIndex() : null;
+  const m=(_laSwingEvMemo && sum && typeof sum==='object') ? _laSwingEvMemo.get(sum) : null;
+  if(m && m.eid===String(eid) && m.idx===idx) return m.out;
+  const out=_laSwingReadPlays(sum, eid);
+  if(_laSwingEvMemo && sum && typeof sum==='object') _laSwingEvMemo.set(sum, {eid:String(eid), idx, out});
+  return out;
+}
+function _laSwingReadPlays(sum, eid){
   const plays=(typeof gcPlays==='function') ? gcPlays(sum) : [];
   const out=[];
   plays.forEach(p=>{

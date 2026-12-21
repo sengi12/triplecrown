@@ -23,7 +23,14 @@ const LF_MAX_ROWS = 150;
 // ids. Both roads lead to a Sleeper id: the espn_id map first, then TEAM|A.rodgers.
 function lfNameIndex(){
   const sp=(typeof sleeperPlayers!=='undefined' && sleeperPlayers) ? sleeperPlayers : null;
+  // Called for every name in every play. Counting the player table (eleven thousand keys)
+  // each time made one reading of a week's plays cost half a second on a desktop and seconds
+  // on a phone, so the count is taken once per run of the script: the mark set here is
+  // cleared as soon as the current work yields, and players added after that are seen.
+  if(_lf.nameIdx && _lf.nameIdxSrc===sp && _lf.nameIdxHot) return _lf.nameIdx;
   const n=sp?Object.keys(sp).length:0;
+  _lf.nameIdxSrc=sp;
+  if(!_lf.nameIdxHot){ _lf.nameIdxHot=true; Promise.resolve().then(()=>{ _lf.nameIdxHot=false; }); }
   if(_lf.nameIdx && _lf.nameIdxAt===n) return _lf.nameIdx;
   const idx={};
   if(sp) for(const pid in sp){
