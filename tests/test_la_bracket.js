@@ -171,6 +171,8 @@ console.log('=== a median league in playoff week: results are not weeks, and the
   chk(!br.rounds[0].live && br.rounds[0].final && br.rounds[0].pending, 'the finished round reads final, not live');
   chk(q[0].a.row.seed===4 && q[0].a.won && q[0].b.lost && q[1].a.row.seed===3 && q[1].a.won && q[1].b.row.seed===6, 'higher points advance, the better seed drawn on top');
   chk(seedsOf(sf[0]).join()==='1,4' && seedsOf(sf[1]).join()==='2,3', 'winners are carried into the semifinals: 1 v 4, 2 v 3');
+  chk(br.rounds[0].items.map(it=>it.bye?'bye'+it.bye.seed:it.g.a.row.seed+'v'+it.g.b.row.seed).join()==='bye1,4v5,bye2,3v6', 'each bye is drawn beside the game whose winner it meets, not beside the other bye');
+  chk(br.rounds[1].items.map(it=>seedsOf(it.g).join('v')).join()==='1v4,2v3', 'the semifinals sit in the order the final takes them');
   chk(!sf[0].done && sf[0].a.pts===0 && !br.champ, 'a round not yet played has no winner (0-0 is not a result)');
   const card=app.card(s);
   chk(/wk 15 · final/.test(card) && /until Sleeper confirms/.test(card), 'the card says the round is final and where the winners came from');
