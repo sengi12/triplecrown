@@ -244,7 +244,7 @@ function laBaflWeekData(wk){
   if(_laBafl.ref!==ref){ _laBafl.byWeek={}; _laBafl.ref=ref; }
   const season=s.season||(typeof TC_SEASON!=='undefined'&&TC_SEASON.year);
   const d=_laBafl.byWeek[wk]=_laBafl.byWeek[wk]||{ stats:null, statsAt:0, proj:null, projAt:0, prog:null, progAt:0, busy:{} };
-  const now=Date.now(), current=(typeof laCurrentWeek==='function')&&wk===laCurrentWeek();
+  const now=Date.now(), current=(typeof laLeagueWeek==='function')&&wk===laLeagueWeek();
   const stillHere=()=>(typeof laSnapshotRef!=='function'||laSnapshotRef()===ref) && (typeof laActivePane!=='function'||['matchup','lineup'].includes(laActivePane())) && laMuWeek()===wk;
   const land=(what)=>{ if(stillHere() && typeof _laInsRerender==='function') _laInsRerender(); };
   // Stats: completed weeks are immutable (fetchWeekStats caches them for good); the current

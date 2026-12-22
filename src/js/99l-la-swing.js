@@ -394,7 +394,7 @@ function laSwingSectionHTML(wk, a, b, o){
   const pct=Math.round(last.p*100);
   const state = built.decided ? (last.p>.5?'<b class="la-swing-won">Won</b>':last.p<.5?'<b class="la-swing-lost">Lost</b>':'<b>Tied</b>')
     : `<b>${Math.min(99,Math.max(1,pct))}%</b> to win`;
-  const sub = inp.pending ? `${inp.pending} game${inp.pending>1?'s':''} still loading` : (built.decided ? 'final' : (wk===laCurrentWeek()?'live':''));
+  const sub = inp.pending ? `${inp.pending} game${inp.pending>1?'s':''} still loading` : (built.decided ? 'final' : (wk===laLeagueWeek()?'live':''));
   const myName=(o&&o.names&&o.names.mine)||'';
   _laSwing.last=built; _laSwing.names=inp.names; _laSwing.meta=inp.who||{};
   const n=built.series.length;

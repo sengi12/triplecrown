@@ -120,7 +120,7 @@ function _bkList(a){ return a.length<=1 ? (a[0]||'') : `${a.slice(0,-1).join(', 
 function bkDraw(rounds, opts){
   const o=opts||{};
   const cols=rounds.map((rd, ri)=>{
-    const items=rd.items.map(it=>`<div class="bk-game${it.bye?' bk-bye':''}${it.cls?' '+it.cls:''}">${it.sides.join('')}${it.bye?'<div class="bk-byelbl">bye</div>':''}</div>`);
+    const items=rd.items.map(it=>`<div class="bk-game${it.bye?' bk-bye':''}${it.cls?' '+it.cls:''}"${it.attrs||''}>${it.sides.join('')}${it.bye?'<div class="bk-byelbl">bye</div>':''}</div>`);
     let body;
     if(!o.reseed && items.length>1 && items.length%2===0){
       // Fixed: neighbours share an elbow into the game they feed.

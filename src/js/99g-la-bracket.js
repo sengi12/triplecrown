@@ -57,7 +57,7 @@ function laBracketEnsure(s){
   const ref=(typeof laSnapshotRef==='function') ? laSnapshotRef(s) : String(s.leagueId);
   if(_laBr.ref!==ref){ _laBr={ ref, rows:null, fetching:false, at:0 }; }
   const fmt=laBracketFormat(s);
-  const cur=(typeof laCurrentWeek==='function') ? laCurrentWeek() : 0;
+  const cur=(typeof laLeagueWeek==='function') ? laLeagueWeek() : 0;
   if(cur < fmt.weekStart) return;                               // nothing to ask for before the playoffs
   if(_laBr.fetching || (_laBr.rows && Date.now()-_laBr.at < 5*60*1000)) return;
   _laBr.fetching=true;
@@ -90,12 +90,12 @@ function laBracketActual(s){
   const fmt=laBracketFormat(s);
   const pic=laPlayoffPicture(s);
   const rowOf={}; pic.rows.forEach(r=>{ rowOf[Number(r.t.rosterId)]=r; });
-  const cur=(typeof laCurrentWeek==='function') ? laCurrentWeek() : 0;
+  const cur=(typeof laLeagueWeek==='function') ? laLeagueWeek() : 0;
   const maxR=Math.max(...main.map(m=>Number(m.r)||1));
   // Sleeper names a game's winner a day or so after the week ends. Until it does, a round
   // whose weeks are all behind the NFL week is settled by its points (a dead heat waits for
   // Sleeper), and that winner is carried into the next round's open slot.
-  const nflWk=(typeof TC_SEASON!=='undefined') ? Number(TC_SEASON.week||0) : 0;
+  const nflWk=cur>18 ? 19 : ((typeof TC_SEASON!=='undefined') ? Number(TC_SEASON.week||0) : 0);   // an earlier season: every round is over
   const over=(weeks)=> nflWk>Math.max(...weeks);
   const winOf={};                                              // match id -> roster id that advanced
   const rounds=[];
@@ -125,7 +125,9 @@ function laBracketActual(s){
       // What feeds each drawn side: an earlier game, or (a club placed straight into round two) a bye.
       const feed=(tid, from)=> (from && from.w!=null) ? {m:Number(from.w)} : (r===2 && tid!=null && rowOf[tid]) ? {bye:tid} : null;
       const fA=feed(ta, m.t1_from), fB=feed(tb, m.t2_from);
-      return { a:flip?B:A, b:flip?A:B, done:w!=null, m:Number(m.m), feed:flip?[fB,fA]:[fA,fB] };
+      // A game that has kicked off (or is this week's) opens in the matchup pane on a tap.
+      const go=(ta!=null && tb!=null && rowOf[ta] && rowOf[tb] && meta.weeks[0]<=Math.max(cur, nflWk)) ? {week:(meta.weeks.filter(x=>x<=cur).pop()||meta.weeks[0]), roster:ta} : null;
+      return { a:flip?B:A, b:flip?A:B, done:w!=null, m:Number(m.m), feed:flip?[fB,fA]:[fA,fB], go };
     });
     // A club that first appears in round two without having played round one had the bye.
     const byes = r===1 ? main.filter(m=>Number(m.r)===2).flatMap(m=>[[m.t1,m.t1_from],[m.t2,m.t2_from]])
@@ -183,7 +185,7 @@ function laBracketCardHTML(s){
     // Being played: Sleeper's games as they are, nothing to pick.
     const side=(x)=>`<div class="bk-side ${x.won?'bk-win':x.lost?'bk-lose':''}">${_laBracketSideHTML(x, s, br)}</div>`;
     cols=bkDraw(br.rounds.map(rd=>({ label:rd.label, sub:wkTxt(rd.weeks)+(rd.live?' · live':rd.final?' · final':''),
-      items:rd.items.map(it=>it.bye ? {bye:true, sides:[side({row:it.bye})]} : {sides:[side(it.g.a), side(it.g.b)]}) })),
+      items:rd.items.map(it=>it.bye ? {bye:true, sides:[side({row:it.bye})]} : {sides:[side(it.g.a), side(it.g.b)], cls:it.g.go?'bk-go':'', attrs:it.g.go?` role="button" tabindex="0" title="Open this matchup" onclick="laBracketGo(${it.g.go.week},${it.g.go.roster})"`:''}) })),
       {reseed:fmt.reseed, champion: br.champ ? side({row:br.champ, won:true}) : ''});
   } else {
     cols=bkPickedHTML(br.cfg, (k, ctx)=>_laBracketSideHTML({row:by(k)}, s, {actual:ctx.round>0}), {nameOf});

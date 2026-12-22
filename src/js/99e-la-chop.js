@@ -71,9 +71,9 @@ function laChopEliminated(s, wk){
 
 function laChopView(s){
   if(s.provider==='espn') return _laEspnInseasonNote();
-  const wk=laMuWeek(), cur=laCurrentWeek();
+  const wk=laMuWeek(), cur=Math.min(laLeagueWeek(), Math.max(laCurrentWeek(), laMuDefaultWeek()));
   const weekSel = `<select class="la-tc-sel la-wk-sel" onchange="laSetMuWeek(this.value)">
-    ${Array.from({length:cur},(_,i)=>cur-i).map(w=>`<option value="${w}" ${w===wk?'selected':''}>Week ${w}${w===cur?' · current':''}</option>`).join('')}</select>`;
+    ${Array.from({length:cur},(_,i)=>cur-i).map(w=>`<option value="${w}" ${w===wk?'selected':''}>Week ${w}${(w===cur && laLeagueWeek()<=18)?' · current':''}</option>`).join('')}</select>`;
   const head=`<div class="la-ins-bar"><span class="la-ins-lbl">CHOPPING BLOCK</span>${weekSel}${wk===cur?`<span class="draft-live">LIVE</span>`:''}</div>`;
   const data=_laMu.byWeek[wk];
   if(!data){ laFetchMatchups(wk); return `${head}<div class="card la-ins-empty"><div class="empty-body">Loading week ${wk}…</div></div>`; }

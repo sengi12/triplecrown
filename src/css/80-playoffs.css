@@ -251,3 +251,7 @@
 .bt-table .bt-gap.bt-red{color:#ff5d6c;} .bt-table .bt-gap.bt-blue{color:#5b9dff;}
 .bt-name-tm{fill:var(--muted);font-size:8.5px;font-weight:800;}
 .bt-chip-tm{font-style:normal;font-size:9px;color:var(--muted);font-weight:800;margin-left:2px;}
+
+/* a played bracket game opens its matchup */
+.bk-game.bk-go{cursor:pointer;}
+.bk-game.bk-go:hover,.bk-game.bk-go:focus-visible{border-color:var(--accent,#4f8cff);outline:none;}

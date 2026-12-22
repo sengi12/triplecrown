@@ -12,7 +12,7 @@ const app=new Function(code+`return { TC_SEASON, format:laBracketFormat, project
   order:_bkOrder, pick:(id,k,sd)=>{ (_bkPicks[id]=_bkPicks[id]||{})[k]=sd; }, clearPicks:()=>{ _bkPicks={}; }, scen:bkScenarios, compute:bkCompute, open:bkOpen, standings:laStandingsView, fmt:_laPlayoffFormat,
   setBracket:(ref, rows)=>{ _laBr={ref, rows, fetching:false, at:Date.now()}; }, ref:(s)=>laSnapshotRef(s), getBr:()=>_laBr,
   setMu:(wk, rows)=>{ _laMu.byWeek[wk]={rows, fetchedAt:Date.now(), sig:''}; },
-  setFetch:(f)=>{ sleeperFetch=f; }, setSnapshot:(s)=>{leagueSnapshot=s;}, setPhaseVar:(p)=>{currentPhase=p;} };`)();
+  clearMu:()=>{ _laMu.byWeek={}; _laMu.fetching={}; }, leagueWeek:()=>laLeagueWeek(), muWeek:()=>laMuWeek(), go:(w,r)=>laBracketGo(w,r), st:()=>laState, hist:()=>laHistoricalSeason(), setFetch:(f)=>{ sleeperFetch=f; }, setSnapshot:(s)=>{leagueSnapshot=s;}, setPhaseVar:(p)=>{currentPhase=p;} };`)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
 const T=(id,w,l,pf)=>({rosterId:id, ownerId:'u'+id, owner:'o'+id, teamName:'Team '+id, wins:w, losses:l, ties:0, fpts:pf, fptsAgainst:1000, division:null, streak:'', players:[]});
 // Twelve teams after 12 of 14 weeks; team id = its seed.
@@ -179,6 +179,35 @@ console.log('=== a median league in playoff week: results are not weeks, and the
   app.setBracket(app.ref(s), app.getBr().rows.map(m=>m.m===1?Object.assign({},m,{w:3,l:6}):m));
   chk(app.actual(s).rounds[1].games[0].b.row.seed===5, 'once Sleeper names a winner, Sleeper\'s call stands over the points');
   app.TC_SEASON.week=13; app.TC_SEASON.displayWeek=null;
+}
+
+
+console.log('=== an earlier season of the league: every week is played, none is current ===');
+{
+  const M=(id,w,pf)=>({rosterId:id, ownerId:'p'+id, owner:'o'+id, teamName:'Old '+id, wins:w, losses:14-w, ties:0, fpts:pf, fptsAgainst:1000, division:null, streak:'', players:[]});
+  const pt=[M(1,12,1500),M(2,11,1450),M(3,10,1400),M(4,9,1350),M(5,8,1300),M(6,7,1250),M(7,5,1200),M(8,4,1100)];
+  const s={provider:'sleeper', leagueId:'LP', season:'2025', myUserId:'p2', rosterPositions:['QB'], playoffs:{teams:6, weekStart:15, divisions:0, divNames:{}, seedType:0, type:0, roundType:0}, teamList:pt,
+    seasonChain:[{season:'2026', leagueId:'LN'},{season:'2025', leagueId:'LP'}]};
+  app.setSnapshot(s); app.TC_SEASON.year=2026; app.TC_SEASON.week=15; app.TC_SEASON.displayWeek=null;
+  chk(app.hist()==='2025' && app.leagueWeek()>18, 'the 2025 league, looked at in week 15 of 2026, is past its last week');
+  chk(app.muWeek()===17, 'its matchups open on the title week, not on this season\'s week');
+  app.clearMu(); const asked=[]; app.setFetch(async(u)=>{ asked.push(u); return []; });
+  app.setBracket(app.ref(s), [{m:1,r:1,w:4,l:5,t1:4,t2:5},{m:2,r:1,w:3,l:6,t1:3,t2:6},{m:3,r:2,w:1,l:4,t1:1,t2:null,t2_from:{w:1}},{m:4,r:2,w:2,l:3,t1:2,t2:null,t2_from:{w:2}},{p:1,m:6,r:3,w:1,l:2,t1:null,t2:null,t1_from:{w:3},t2_from:{w:4}}]);
+  let br=app.actual(s);
+  chk([15,16,17].every(w=>asked.some(u=>new RegExp('/matchups/'+w+'$').test(u))), 'every round\'s scores are asked for — the later rounds too');
+  app.setMu(15,[{roster_id:4,points:110},{roster_id:5,points:90},{roster_id:3,points:120},{roster_id:6,points:80}]);
+  app.setMu(16,[{roster_id:1,points:130},{roster_id:4,points:100},{roster_id:2,points:125},{roster_id:3,points:99}]);
+  app.setMu(17,[{roster_id:1,points:140.5},{roster_id:2,points:139}]);
+  br=app.actual(s);
+  chk(br.rounds.every(rd=>!rd.live && rd.final) && br.champ && br.champ.seed===1, 'no round is live; all are final and the champion is named');
+  chk(seedsOf(br.rounds[1].games[0]).join()==='1,4' && br.rounds[1].games[0].a.pts===130 && br.rounds[2].games[0].a.pts===140.5 && br.rounds[2].games[0].b.pts===139, 'the semifinals and the final carry their scores');
+  const card=app.card(s);
+  chk((card.match(/onclick="laBracketGo\(/g)||[]).length===5 && /laBracketGo\(17,1\)/.test(card), 'every played game opens its matchup: five games, the final on week 17');
+  app.go(16, 2);
+  chk(app.st().muWeek===16 && app.st().seasonPane==='matchup' && app.st().muFocusRoster===2, 'a tap goes to that week\'s matchup pane with that club\'s game asked for');
+  app.go(17, 1);
+  chk(app.st().muWeek===null && app.muWeek()===17, 'the title week is the pane\'s own default');
+  app.st().muFocusRoster=null; app.st().seasonPane=null; app.setSnapshot(null); app.TC_SEASON.week=13;
 }
 
 console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);
