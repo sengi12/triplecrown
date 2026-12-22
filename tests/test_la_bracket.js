@@ -142,5 +142,42 @@ app.setBracket('someone-else', [{r:1, m:1, t1:1, t2:2, w:2, l:1, p:1}]);
 app.card(S);
 chk(app.getBr().ref===app.ref(S) && app.getBr().rows===null, 'another league\'s bracket is never shown for this one');
 
+
+console.log('=== a median league in playoff week: results are not weeks, and the round just played settles on points ===');
+{
+  // Twelve teams, 14 weeks, a second result every week against the league median (28 results).
+  const M=(id,w,pf)=>({rosterId:id, ownerId:'m'+id, owner:'o'+id, teamName:'Club '+id, wins:w, losses:28-w, ties:0, fpts:pf, fptsAgainst:1000, division:null, streak:'', players:[]});
+  const mt=[M(12,26,2014),M(9,25,1654),M(10,20,1683),M(6,18,1645),M(3,17,1580),M(7,17,1530),M(11,17,1456),M(2,9,1412),M(4,7,1231),M(8,6,1200),M(1,5,1094),M(5,1,1004)];
+  const ms=(po)=>({provider:'sleeper', leagueId:'LM', season:'2026', myUserId:'m6', rosterPositions:['QB'], playoffs:Object.assign({teams:6, weekStart:15, divisions:0, divNames:{}, seedType:0, type:0, roundType:0}, po||{}), teamList:mt});
+  chk(app.fmt({settings:{league_average_match:1}}).median===true && app.fmt({settings:{}}).median===false, 'the snapshot keeps the median-game setting');
+  for(const po of [{median:true}, {}]){
+    const html=app.standings(ms(po));
+    chk(!/28 of 14/.test(html) && /regular season final · 14 weeks/.test(html), `the header counts weeks, not results (${po.median?'setting kept':'older snapshot, read from the records'})`);
+    chk(/6 in the playoffs/.test(html) && /6 out/.test(html) && !/on the bubble/.test(html), 'a finished regular season has no bubble: six in, six out');
+    chk(/against the league median/.test(html), 'the 26-2 records are explained');
+  }
+  // Sleeper's bracket the morning after the quarterfinals: no winner named yet.
+  const s=ms({median:true});
+  app.setBracket(app.ref(s), [{m:1,r:1,l:null,w:null,t1:6,t2:3},{m:2,r:1,l:null,w:null,t1:7,t2:10},{m:3,r:2,l:null,w:null,t1:12,t2:null,t2_from:{w:1}},{m:4,r:2,l:null,w:null,t1:9,t2:null,t2_from:{w:2}},
+    {p:5,m:5,r:2,l:null,w:null,t1:null,t2:null,t2_from:{l:2},t1_from:{l:1}},{p:1,m:6,r:3,l:null,w:null,t1:null,t2:null,t2_from:{w:4},t1_from:{w:3}},{p:3,m:7,r:3,l:null,w:null,t1:null,t2:null,t2_from:{l:4},t1_from:{l:3}}]);
+  app.setMu(15, [{roster_id:6,points:137.74},{roster_id:3,points:128.36},{roster_id:7,points:111.66},{roster_id:10,points:144.38},{roster_id:12,points:129.68},{roster_id:9,points:0}]);
+  app.setMu(16, mt.map(x=>({roster_id:x.rosterId, points:0})));
+  app.TC_SEASON.week=15; app.TC_SEASON.displayWeek=15;
+  let br=app.actual(s);
+  chk(br.rounds[0].live && !br.rounds[0].games[0].done && br.rounds[1].games[0].b.label==='winner to come', 'while week 15 is on, nothing is settled');
+  app.TC_SEASON.week=16;                                         // the NFL week has turned; Sleeper has not named winners
+  br=app.actual(s);
+  const q=br.rounds[0].games, sf=br.rounds[1].games;
+  chk(!br.rounds[0].live && br.rounds[0].final && br.rounds[0].pending, 'the finished round reads final, not live');
+  chk(q[0].a.row.seed===4 && q[0].a.won && q[0].b.lost && q[1].a.row.seed===3 && q[1].a.won && q[1].b.row.seed===6, 'higher points advance, the better seed drawn on top');
+  chk(seedsOf(sf[0]).join()==='1,4' && seedsOf(sf[1]).join()==='2,3', 'winners are carried into the semifinals: 1 v 4, 2 v 3');
+  chk(!sf[0].done && sf[0].a.pts===0 && !br.champ, 'a round not yet played has no winner (0-0 is not a result)');
+  const card=app.card(s);
+  chk(/wk 15 · final/.test(card) && /until Sleeper confirms/.test(card), 'the card says the round is final and where the winners came from');
+  app.setBracket(app.ref(s), app.getBr().rows.map(m=>m.m===1?Object.assign({},m,{w:3,l:6}):m));
+  chk(app.actual(s).rounds[1].games[0].b.row.seed===5, 'once Sleeper names a winner, Sleeper\'s call stands over the points');
+  app.TC_SEASON.week=13; app.TC_SEASON.displayWeek=null;
+}
+
 console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);
 if(pass!==total) process.exit(1);

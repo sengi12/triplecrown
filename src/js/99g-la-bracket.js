@@ -92,23 +92,42 @@ function laBracketActual(s){
   const rowOf={}; pic.rows.forEach(r=>{ rowOf[Number(r.t.rosterId)]=r; });
   const cur=(typeof laCurrentWeek==='function') ? laCurrentWeek() : 0;
   const maxR=Math.max(...main.map(m=>Number(m.r)||1));
+  // Sleeper names a game's winner a day or so after the week ends. Until it does, a round
+  // whose weeks are all behind the NFL week is settled by its points (a dead heat waits for
+  // Sleeper), and that winner is carried into the next round's open slot.
+  const nflWk=(typeof TC_SEASON!=='undefined') ? Number(TC_SEASON.week||0) : 0;
+  const over=(weeks)=> nflWk>Math.max(...weeks);
+  const winOf={};                                              // match id -> roster id that advanced
   const rounds=[];
   for(let r=1;r<=maxR;r++){
     const meta=fmt.rounds[r-1] || {n:r, weeks:[fmt.weekStart+r-1], label:`Round ${r}`};
+    const finished=over(meta.weeks);
+    let pending=false;
     const games=main.filter(m=>Number(m.r)===r).sort((a,b)=>Number(a.m)-Number(b.m)).map(m=>{
-      const side=(tid, from)=>{
-        if(tid!=null && typeof tid!=='object' && rowOf[Number(tid)]){
-          const row=rowOf[Number(tid)];
-          return { row, pts:_laBracketPts(tid, meta.weeks), won:m.w!=null && Number(m.w)===Number(tid), lost:m.l!=null && Number(m.l)===Number(tid) };
-        }
+      const idOf=(tid, from)=>{
+        if(tid!=null && typeof tid!=='object') return Number(tid);
+        return (from && from.w!=null && winOf[Number(from.w)]!=null) ? winOf[Number(from.w)] : null;
+      };
+      const ta=idOf(m.t1, m.t1_from), tb=idOf(m.t2, m.t2_from);
+      const pa=(ta!=null) ? _laBracketPts(ta, meta.weeks) : null, pb=(tb!=null) ? _laBracketPts(tb, meta.weeks) : null;
+      let w=(m.w!=null) ? Number(m.w) : null, l=(m.l!=null) ? Number(m.l) : null;
+      if(w==null && finished && ta!=null && tb!=null && pa!=null && pb!=null && pa!==pb && (pa>0 || pb>0)){
+        w=pa>pb?ta:tb; l=pa>pb?tb:ta; pending=true;
+      }
+      if(w!=null) winOf[Number(m.m)]=w;
+      const side=(tid, from, pts)=>{
+        if(tid!=null && rowOf[tid]) return { row:rowOf[tid], pts, won:w!=null && w===tid, lost:l!=null && l===tid };
         return { label: (from && from.w!=null) ? 'winner to come' : 'to be decided' };
       };
-      return { a:side(m.t1, m.t1_from), b:side(m.t2, m.t2_from), done:m.w!=null };
+      const A=side(ta, m.t1_from, pa), B=side(tb, m.t2_from, pb);
+      // The better seed on top, as a bracket is read.
+      const flip=A.row && B.row && B.row.seed<A.row.seed;
+      return { a:flip?B:A, b:flip?A:B, done:w!=null };
     });
     // A club that first appears in round two without having played round one had the bye.
     const byes = r===1 ? main.filter(m=>Number(m.r)===2).flatMap(m=>[[m.t1,m.t1_from],[m.t2,m.t2_from]])
       .filter(([tid,from])=>tid!=null && typeof tid!=='object' && !from && rowOf[Number(tid)]).map(([tid])=>rowOf[Number(tid)]) : [];
-    rounds.push({ ...meta, games, byes, live: meta.weeks.includes(cur) });
+    rounds.push({ ...meta, games, byes, live: meta.weeks.includes(cur) && !finished, final: finished && games.length>0 && games.every(g=>g.done), pending });
     // Ask for the round's scores if they are not in the cache yet (played or in play only).
     if(typeof laFetchMatchups==='function') meta.weeks.forEach(w=>{ if(w<=cur && !(typeof _laMu!=='undefined' && _laMu.byWeek[w])) laFetchMatchups(w, true); });
   }
@@ -145,7 +164,7 @@ function laBracketCardHTML(s){
   if(br.actual){
     // Being played: Sleeper's games as they are, nothing to pick.
     const side=(x)=>`<div class="bk-side ${x.won?'bk-win':x.lost?'bk-lose':''}">${_laBracketSideHTML(x, s, br)}</div>`;
-    cols=bkDraw(br.rounds.map(rd=>({ label:rd.label, sub:wkTxt(rd.weeks)+(rd.live?' · live':''),
+    cols=bkDraw(br.rounds.map(rd=>({ label:rd.label, sub:wkTxt(rd.weeks)+(rd.live?' · live':rd.final?' · final':''),
       items:(rd.byes||[]).filter(Boolean).map(row=>({bye:true, sides:[side({row})]}))
         .concat(rd.games.map(g=>({sides:[side(g.a), side(g.b)]}))) })),
       {reseed:fmt.reseed, champion: br.champ ? side({row:br.champ, won:true}) : ''});
@@ -169,6 +188,6 @@ function laBracketCardHTML(s){
     ${cols}
     ${scen}
     ${sniff}
-    <div class="la-std-note">${fmt.spots} of ${s.teamList.length} make it${fmt.byes?` · top ${fmt.byes} seed${fmt.byes>1?'s':''} get a bye`:''} · ${rule}${twoWk}. ${br.actual?'Who advanced and who meets whom comes from Sleeper.':'Seeds follow the standings above — wins, then points for' + (br.pic.byDivision?', division leaders first':'') + '.'}</div>
+    <div class="la-std-note">${fmt.spots} of ${s.teamList.length} make it${fmt.byes?` · top ${fmt.byes} seed${fmt.byes>1?'s':''} get a bye`:''} · ${rule}${twoWk}. ${br.actual?(br.rounds.some(rd=>rd.pending)?'Who meets whom comes from Sleeper; the round just played is settled by its points until Sleeper confirms it.':'Who advanced and who meets whom comes from Sleeper.'):'Seeds follow the standings above — wins, then points for' + (br.pic.byDivision?', division leaders first':'') + '.'}</div>
   </div>`;
 }

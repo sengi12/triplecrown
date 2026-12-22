@@ -3226,5 +3226,6 @@ function _laPlayoffFormat(lg){
   for(let i=1;i<=divisions;i++){ divNames[i]=md['division_'+i]||('Division '+i); }
   return { teams:Number(st.playoff_teams)||0, weekStart:Number(st.playoff_week_start)||0,
            divisions, divNames, seedType:Number(st.playoff_seed_type)||0, type:Number(st.playoff_type)||0,
-           roundType:Number(st.playoff_round_type)||0 };
+           roundType:Number(st.playoff_round_type)||0,
+           median:Number(st.league_average_match)===1 };   // each week also counts a game against the league median
 }

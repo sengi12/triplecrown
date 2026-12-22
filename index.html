@@ -49479,7 +49479,8 @@ function _laPlayoffFormat(lg){
   for(let i=1;i<=divisions;i++){ divNames[i]=md['division_'+i]||('Division '+i); }
   return { teams:Number(st.playoff_teams)||0, weekStart:Number(st.playoff_week_start)||0,
            divisions, divNames, seedType:Number(st.playoff_seed_type)||0, type:Number(st.playoff_type)||0,
-           roundType:Number(st.playoff_round_type)||0 };
+           roundType:Number(st.playoff_round_type)||0,
+           median:Number(st.league_average_match)===1 };   // each week also counts a game against the league median
 }
 // ═════════════════════════════════════════════════════════════════════════════
 // League Analyzer — in-season tools (Matchup · Lineup · DvP · Trends)
@@ -53510,9 +53511,21 @@ function laStdRegularWeeks(s){
   const ws=Number(p.weekStart)||0;
   return ws>1 ? ws-1 : 14;                 // Sleeper's default: playoffs start week 15
 }
+// Results a team gets per week: two in a league that also plays everyone against the league
+// median (Sleeper's league_average_match), so a 14-week season is 28 results and a record
+// reads 26-2. Snapshots taken before the setting was kept are read from the records
+// themselves: more results than weeks can only be the median game.
+function laStdGamesPerWeek(s){
+  const p=(s&&s.playoffs)||{};
+  if(p.median===true) return 2;
+  const reg=laStdRegularWeeks(s);
+  const most=Math.max(0, ...((s&&s.teamList)||[]).map(t=>(Number(t.wins)||0)+(Number(t.losses)||0)+(Number(t.ties)||0)));
+  return most>reg ? 2 : 1;
+}
 function laStdRows(s){
   const teams=(s&&s.teamList)||[];
-  const reg=laStdRegularWeeks(s);
+  const gpw=laStdGamesPerWeek(s);
+  const reg=laStdRegularWeeks(s)*gpw;
   return teams.map(t=>{
     const w=Number(t.wins)||0, l=Number(t.losses)||0, ti=Number(t.ties)||0;
     const played=w+l+ti;
@@ -53547,10 +53560,14 @@ function laPlayoffPicture(s){
   const outsideCeiling = outside.length ? Math.max(...outside.map(r=>r.w+r.remaining)) : -1;   // the best any outsider can finish
   const lineWins = inside.length ? Math.min(...inside.map(r=>r.w)) : 0;                        // the line's current record
   const lineRow = inside[inside.length-1];
+  // The regular season is over once nobody has a game left: the line is final then, points
+  // tiebreak and all — above it is in, below it is out, nobody is "on the bubble".
+  const final = n>0 && rows.every(r=>r.played>0 && r.remaining===0);
   rows.forEach((r,i)=>{
     const isIn = i<spots;
     let status;
-    if(isIn && r.w > outsideCeiling) status='clinched';
+    if(final) status = isIn ? 'clinched' : 'out';
+    else if(isIn && r.w > outsideCeiling) status='clinched';
     else if(isIn) status='in';
     else if(r.w + r.remaining < lineWins) status='out';
     else status='bubble';
@@ -53558,14 +53575,14 @@ function laPlayoffPicture(s){
     // Games behind the last seed (a half game per unmatched win or loss).
     r.gb = lineRow ? ((lineRow.w - r.w) + (r.l - lineRow.l))/2 : 0;
   });
-  return { rows, spots, regularWeeks:laStdRegularWeeks(s), byDivision: rows.some(r=>r.divLeader) };
+  return { rows, spots, regularWeeks:laStdRegularWeeks(s), gamesPerWeek:laStdGamesPerWeek(s), final, byDivision: rows.some(r=>r.divLeader) };
 }
 const LA_STD_STATUS = { clinched:['Clinched','la-std-clinched'], in:['In','la-std-in'], bubble:['Bubble','la-std-bubble'], out:['Out','la-std-out'] };
 function laStandingsView(s){
   if(!s || !Array.isArray(s.teamList) || !s.teamList.length) return '<div class="la-empty">No standings yet.</div>';
   const pic=laPlayoffPicture(s);
   const p=s.playoffs||{};
-  const played=Math.max(...pic.rows.map(r=>r.played), 0);
+  const played=Math.min(pic.regularWeeks, Math.ceil(Math.max(...pic.rows.map(r=>r.played), 0)/pic.gamesPerWeek));   // weeks, not results
   const divName=(d)=>(p.divNames&&p.divNames[d])||`Div ${d}`;
   const rec=(r)=>`${r.w}-${r.l}${r.ti?`-${r.ti}`:''}`;
   const fmtGb=(g)=>g<=0?'–':(Number.isInteger(g)?String(g):g.toFixed(1));
@@ -53590,14 +53607,16 @@ function laStandingsView(s){
   const bracket=(typeof laBracketCardHTML==='function') ? laBracketCardHTML(s) : '';
   return `<div class="la-std">
     <div class="la-std-head">
-      <div class="la-std-title">Standings <span class="la-std-sub">${played} of ${pic.regularWeeks} regular-season weeks played · ${weeksLeft} to go${pic.byDivision?' · division leaders seeded first':''}</span></div>
-      <div class="la-std-sum"><span class="la-std-pill la-std-clinched">${counts.clinched} clinched</span><span class="la-std-pill la-std-in">${counts.in} in</span><span class="la-std-pill la-std-bubble">${counts.bubble} on the bubble</span><span class="la-std-pill la-std-out">${counts.out} out</span></div>
+      <div class="la-std-title">Standings <span class="la-std-sub">${pic.final?`regular season final · ${pic.regularWeeks} weeks`:`${played} of ${pic.regularWeeks} regular-season weeks played · ${weeksLeft} to go`}${pic.gamesPerWeek>1?' · records count a second game each week against the league median':''}${pic.byDivision?' · division leaders seeded first':''}</span></div>
+      <div class="la-std-sum">${pic.final
+        ? `<span class="la-std-pill la-std-clinched">${counts.clinched} in the playoffs</span><span class="la-std-pill la-std-out">${counts.out} out</span>`
+        : `<span class="la-std-pill la-std-clinched">${counts.clinched} clinched</span><span class="la-std-pill la-std-in">${counts.in} in</span><span class="la-std-pill la-std-bubble">${counts.bubble} on the bubble</span><span class="la-std-pill la-std-out">${counts.out} out</span>`}</div>
     </div>
     ${bracket}
     <div class="la-std-wrap"><table class="la-std-table">
       <thead><tr><th>#</th><th>Team</th><th>W-L</th><th>PF</th><th>PA</th><th>STRK</th><th title="Games behind the last playoff seed">GB</th><th>Picture</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-    <div class="la-std-note">Sleeper's order: wins, then points for. Clinched = no team below the line can catch that record even by winning out; Out = winning out cannot reach the line's record. Points tiebreaks are not assumed either way.</div>
+    <div class="la-std-note">${pic.final?"Sleeper's order: wins, then points for. The regular season is over, so the line is final.":"Sleeper's order: wins, then points for. Clinched = no team below the line can catch that record even by winning out; Out = winning out cannot reach the line's record. Points tiebreaks are not assumed either way."}</div>
   </div>`;
 }
 // ═════════════════════════════════════════════════════════════════════════════
@@ -53694,23 +53713,42 @@ function laBracketActual(s){
   const rowOf={}; pic.rows.forEach(r=>{ rowOf[Number(r.t.rosterId)]=r; });
   const cur=(typeof laCurrentWeek==='function') ? laCurrentWeek() : 0;
   const maxR=Math.max(...main.map(m=>Number(m.r)||1));
+  // Sleeper names a game's winner a day or so after the week ends. Until it does, a round
+  // whose weeks are all behind the NFL week is settled by its points (a dead heat waits for
+  // Sleeper), and that winner is carried into the next round's open slot.
+  const nflWk=(typeof TC_SEASON!=='undefined') ? Number(TC_SEASON.week||0) : 0;
+  const over=(weeks)=> nflWk>Math.max(...weeks);
+  const winOf={};                                              // match id -> roster id that advanced
   const rounds=[];
   for(let r=1;r<=maxR;r++){
     const meta=fmt.rounds[r-1] || {n:r, weeks:[fmt.weekStart+r-1], label:`Round ${r}`};
+    const finished=over(meta.weeks);
+    let pending=false;
     const games=main.filter(m=>Number(m.r)===r).sort((a,b)=>Number(a.m)-Number(b.m)).map(m=>{
-      const side=(tid, from)=>{
-        if(tid!=null && typeof tid!=='object' && rowOf[Number(tid)]){
-          const row=rowOf[Number(tid)];
-          return { row, pts:_laBracketPts(tid, meta.weeks), won:m.w!=null && Number(m.w)===Number(tid), lost:m.l!=null && Number(m.l)===Number(tid) };
-        }
+      const idOf=(tid, from)=>{
+        if(tid!=null && typeof tid!=='object') return Number(tid);
+        return (from && from.w!=null && winOf[Number(from.w)]!=null) ? winOf[Number(from.w)] : null;
+      };
+      const ta=idOf(m.t1, m.t1_from), tb=idOf(m.t2, m.t2_from);
+      const pa=(ta!=null) ? _laBracketPts(ta, meta.weeks) : null, pb=(tb!=null) ? _laBracketPts(tb, meta.weeks) : null;
+      let w=(m.w!=null) ? Number(m.w) : null, l=(m.l!=null) ? Number(m.l) : null;
+      if(w==null && finished && ta!=null && tb!=null && pa!=null && pb!=null && pa!==pb && (pa>0 || pb>0)){
+        w=pa>pb?ta:tb; l=pa>pb?tb:ta; pending=true;
+      }
+      if(w!=null) winOf[Number(m.m)]=w;
+      const side=(tid, from, pts)=>{
+        if(tid!=null && rowOf[tid]) return { row:rowOf[tid], pts, won:w!=null && w===tid, lost:l!=null && l===tid };
         return { label: (from && from.w!=null) ? 'winner to come' : 'to be decided' };
       };
-      return { a:side(m.t1, m.t1_from), b:side(m.t2, m.t2_from), done:m.w!=null };
+      const A=side(ta, m.t1_from, pa), B=side(tb, m.t2_from, pb);
+      // The better seed on top, as a bracket is read.
+      const flip=A.row && B.row && B.row.seed<A.row.seed;
+      return { a:flip?B:A, b:flip?A:B, done:w!=null };
     });
     // A club that first appears in round two without having played round one had the bye.
     const byes = r===1 ? main.filter(m=>Number(m.r)===2).flatMap(m=>[[m.t1,m.t1_from],[m.t2,m.t2_from]])
       .filter(([tid,from])=>tid!=null && typeof tid!=='object' && !from && rowOf[Number(tid)]).map(([tid])=>rowOf[Number(tid)]) : [];
-    rounds.push({ ...meta, games, byes, live: meta.weeks.includes(cur) });
+    rounds.push({ ...meta, games, byes, live: meta.weeks.includes(cur) && !finished, final: finished && games.length>0 && games.every(g=>g.done), pending });
     // Ask for the round's scores if they are not in the cache yet (played or in play only).
     if(typeof laFetchMatchups==='function') meta.weeks.forEach(w=>{ if(w<=cur && !(typeof _laMu!=='undefined' && _laMu.byWeek[w])) laFetchMatchups(w, true); });
   }
@@ -53747,7 +53785,7 @@ function laBracketCardHTML(s){
   if(br.actual){
     // Being played: Sleeper's games as they are, nothing to pick.
     const side=(x)=>`<div class="bk-side ${x.won?'bk-win':x.lost?'bk-lose':''}">${_laBracketSideHTML(x, s, br)}</div>`;
-    cols=bkDraw(br.rounds.map(rd=>({ label:rd.label, sub:wkTxt(rd.weeks)+(rd.live?' · live':''),
+    cols=bkDraw(br.rounds.map(rd=>({ label:rd.label, sub:wkTxt(rd.weeks)+(rd.live?' · live':rd.final?' · final':''),
       items:(rd.byes||[]).filter(Boolean).map(row=>({bye:true, sides:[side({row})]}))
         .concat(rd.games.map(g=>({sides:[side(g.a), side(g.b)]}))) })),
       {reseed:fmt.reseed, champion: br.champ ? side({row:br.champ, won:true}) : ''});
@@ -53771,7 +53809,7 @@ function laBracketCardHTML(s){
     ${cols}
     ${scen}
     ${sniff}
-    <div class="la-std-note">${fmt.spots} of ${s.teamList.length} make it${fmt.byes?` · top ${fmt.byes} seed${fmt.byes>1?'s':''} get a bye`:''} · ${rule}${twoWk}. ${br.actual?'Who advanced and who meets whom comes from Sleeper.':'Seeds follow the standings above — wins, then points for' + (br.pic.byDivision?', division leaders first':'') + '.'}</div>
+    <div class="la-std-note">${fmt.spots} of ${s.teamList.length} make it${fmt.byes?` · top ${fmt.byes} seed${fmt.byes>1?'s':''} get a bye`:''} · ${rule}${twoWk}. ${br.actual?(br.rounds.some(rd=>rd.pending)?'Who meets whom comes from Sleeper; the round just played is settled by its points until Sleeper confirms it.':'Who advanced and who meets whom comes from Sleeper.'):'Seeds follow the standings above — wins, then points for' + (br.pic.byDivision?', division leaders first':'') + '.'}</div>
   </div>`;
 }
 // ═════════════════════════════════════════════════════════════════════════════
