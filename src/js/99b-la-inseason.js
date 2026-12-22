@@ -30,8 +30,31 @@ function laNextWeek(){
   const w = (typeof TC_SEASON!=='undefined') ? Math.min(18, Number(TC_SEASON.week||0)) : 0;
   return w>laCurrentWeek() ? w : null;
 }
-function laMuWeek(){ return laState.muWeek!=null ? laState.muWeek : laCurrentWeek(); }
-function laSetMuWeek(w){ laState.muWeek = (Number(w)===laCurrentWeek()) ? null : Number(w); laState.muFocus=null; laRerenderKeepScroll(); }
+// The LEAGUE's week. laCurrentWeek is this NFL season's; an earlier season of the league (the
+// season picker) is over — every week of it is played, none is "current" or live — so it reads
+// as past the last week. Matchups, the bracket and the chop board ask this one.
+function laLeagueWeek(){
+  return (typeof laHistoricalSeason==='function' && laHistoricalSeason()) ? 19 : laCurrentWeek();
+}
+// The last week an earlier season has to show: its championship week (17 unless the league's
+// playoff settings say otherwise).
+function laPastLastWeek(){
+  const s=leagueSnapshot;
+  try{ if(s && typeof laBracketFormat==='function'){ const r=laBracketFormat(s).rounds; const w=r.length ? Math.max(...r[r.length-1].weeks) : 0; if(w>=14 && w<=18) return w; } }catch(e){}
+  return 17;
+}
+// The week the matchup pane opens on: this week, or an earlier season's title week.
+function laMuDefaultWeek(){ return laLeagueWeek()>18 ? laPastLastWeek() : laCurrentWeek(); }
+function laMuWeek(){ return laState.muWeek!=null ? laState.muWeek : laMuDefaultWeek(); }
+function laSetMuWeek(w){ laState.muWeek = (Number(w)===laMuDefaultWeek()) ? null : Number(w); laState.muFocus=null; laRerenderKeepScroll(); }
+// From the bracket: open that game in the matchup pane (its week, that pairing in front).
+function laBracketGo(week, rosterId){
+  laState.muWeek = (Number(week)===laMuDefaultWeek()) ? null : Number(week);
+  laState.muFocus=null; laState.muFocusRoster=Number(rosterId);
+  laState.tabChosen=true; laState.laTab='season'; laState.seasonPane='matchup';
+  if(typeof renderLeagueAnalyzer==='function') renderLeagueAnalyzer();
+  try{ const el=document.querySelector('.la-mu-hero'); if(el && el.scrollIntoView) el.scrollIntoView({block:'start', behavior:'smooth'}); else if(typeof window!=='undefined' && window.scrollTo) window.scrollTo(0,0); }catch(e){}
+}
 
 // ── The Season tab: four panes behind one tab ────────────────────────────────
 // The in-season tools are PANES inside a single "Season" tab (icon chips), not four more
@@ -161,7 +184,7 @@ async function laFetchMatchups(week, silent){
 function laLivePollSync(){
   const want = typeof currentPhase!=='undefined' && currentPhase==='League'
     && leagueSnapshot
-    && (laActivePane()==='matchup'||laActivePane()==='chop') && laMuWeek()===laCurrentWeek()
+    && (laActivePane()==='matchup'||laActivePane()==='chop') && laMuWeek()===laLeagueWeek()
     && (typeof TC_SEASON!=='undefined' && (TC_SEASON.phase==='regular'||TC_SEASON.phase==='post'))
     && (typeof document==='undefined' || document.visibilityState==='visible');
   if(want && !_laMu.pollTimer){
@@ -383,10 +406,11 @@ function _laBindMuHeroSwipe(host){
 // those cards when BAFL Mode is on.
 function laMatchupView(s){
   if(s.provider==='espn') return _laEspnInseasonNote();
-  const wk=laMuWeek(), cur=laCurrentWeek();
-  const nxt=laNextWeek();
+  const wk=laMuWeek(), cur=laLeagueWeek();
+  const past=cur>18;
+  const nxt=past ? null : laNextWeek();
   // an earlier season of the league (the season picker) has every week to look back on
-  const top=(typeof laHistoricalSeason==='function' && laHistoricalSeason()) ? 17 : (nxt||cur);
+  const top=past ? Math.max(17, laPastLastWeek()) : (nxt||cur);
   const weekSel = `<select class="la-tc-sel la-wk-sel" onchange="laSetMuWeek(this.value)">
     ${Array.from({length:top},(_,i)=>top-i).map(w=>`<option value="${w}" ${w===wk?'selected':''}>Week ${w}${w===cur?' · current':(w===nxt?' · next':'')}</option>`).join('')}
   </select>`;
@@ -469,6 +493,11 @@ function laMatchupView(s){
   const pairList=Object.keys(pairs).map(k=>pairs[k]).filter(pr=>pr.length===2);
   const myIdx=my ? pairList.findIndex(pr=>pr.some(r=>r.roster_id===my.rosterId)) : -1;
   if(myIdx>0){ const [mp]=pairList.splice(myIdx,1); pairList.unshift(mp); }
+  if(laState.muFocusRoster!=null){                             // sent here from the bracket: that game in front
+    const at=pairList.findIndex(pr=>pr.some(r=>Number(r.roster_id)===Number(laState.muFocusRoster)));
+    if(at>=0) laState.muFocus=at;
+    laState.muFocusRoster=null;
+  }
   let focus=Math.min(Math.max(0, laState.muFocus!=null?laState.muFocus:0), Math.max(0,pairList.length-1));
   const baflCs=(bafl&&baflWd&&baflWd.stats)?laBaflCatStats(data.rows, baflWd.stats):null;
   const baflPcs=(bafl&&baflCs)?laBaflProjFor(data.rows, baflWd):null;
@@ -1374,7 +1403,7 @@ function _laWpEntry(wk){
 // to, a fetch kicked off when they are missing or (the current week) stale.
 function laWeekProjFeed(wk, kick){
   const d=_laWpEntry(wk); if(!d) return null;
-  const cur = (typeof laCurrentWeek==='function') && wk===laCurrentWeek();
+  const cur = (typeof laLeagueWeek==='function') && wk===laLeagueWeek();
   if(kick!==false && !d.busy && d.fails<3 && typeof sleeperFetch==='function'
      && (!d.rows || (cur && Date.now()-d.at>LA_WEEK_PROJ_TTL))){
     d.busy=true;
