@@ -62,7 +62,7 @@ app.TC_SEASON.year=2026; app.TC_SEASON.phase='regular'; app.TC_SEASON.week=2;   
   const info=app.info(); chk(/share of his team’s targets/.test(info) && /wk 2<\/b>\) is set against the one before it \(<b>wk 1/.test(info) && /pooled over the window’s games/.test(info) && /Held out/.test(info), 'the ⓘ explains the metric, the live window, the pooling and the hold-outs');
   const upH=h.slice(0, h.indexOf('TRENDING DOWN')), dnH=h.slice(h.indexOf('TRENDING DOWN'), h.indexOf('TRENDING ON SLEEPER'));
   chk(/Tee Higgins/.test(upH) && /Jaxon Smith-Njigba/.test(dnH), 'Higgins (2 → 9 targets) trends up, JSN (11 → 4) down');
-  chk(/Tee Higgins[\s\S]*?6\.1% → <b>27\.3%<\/b> tgt share/.test(upH) && /\+21\.2%<\/b><span class="la-trnd-cap">tgt share · wk 2 vs wk 1/.test(upH), 'a receiver’s line shows the share before and after (2/33 → 9/33) and the verdict names the metric and the weeks');
+  chk(/Tee Higgins[\s\S]*?6\.1% → <b>27\.3%<\/b> tgt share/.test(upH) && /\+21\.2%<\/b><span class="la-trnd-cap">tgt share<\/span>/.test(upH) && /WK 2 VS WK 1/i.test(h), 'a receiver’s line shows the share before and after (2/33 → 9/33); the verdict names the metric, the board’s header the weeks');
   chk(/Star Back[\s\S]*?15\.0 → <b>25\.0<\/b> touches\/gm/.test(upH) && /\+10\.0<\/b><span class="la-trnd-cap">touches\/gm/.test(upH), 'a back trends on touches per game (15 → 25), no percent sign');
   chk(/Free Back/.test(dnH) && /20\.0 → <b>7\.0<\/b> touches\/gm/.test(dnH), 'Free Back (20 → 7 touches) trends down');
   chk(/TRENDING ON SLEEPER/.test(h), 'and the Sleeper board still rides under it');

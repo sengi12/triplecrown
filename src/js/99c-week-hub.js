@@ -856,7 +856,7 @@ async function hubLoadAll(force){
   try{
     if(typeof ensureInseasonSidecar==='function') await ensureInseasonSidecar();
     if(typeof loadSleeperPlayers==='function') await loadSleeperPlayers(true);
-    const wk = (typeof laCurrentWeek==='function') ? laCurrentWeek() : 1;
+    const wk = (typeof laPlanWeek==='function') ? laPlanWeek() : 1;
     const byId = new Map(); buildProjectionList().forEach(p=>{ if(p.player_id!=null) byId.set(String(p.player_id), p); });
     let trending=null; try{ trending=await hubTrending(); }catch(e){ trending=null; }
     let weekProj=null; try{ weekProj = (typeof laWeekProjLoad==='function') ? await laWeekProjLoad(wk) : null; }catch(e){ weekProj=null; }
@@ -955,7 +955,7 @@ function _hubActionsHTML(res, open){
 let _hubSnapMemo={sig:'', res:null};
 function hubSnapshotResult(s){
   if(!s || !s.teamList || typeof hubAnalyzeLeague!=='function') return null;
-  const wk=(typeof laCurrentWeek==='function')?laCurrentWeek():1;
+  const wk=(typeof laPlanWeek==='function')?laPlanWeek():1;
   const mu=(typeof _laMu!=='undefined' && _laMu.byWeek && _laMu.byWeek[wk])||null;
   const ref=(typeof laSnapshotRef==='function')?String(laSnapshotRef(s)):String(s.leagueId);
   const sig=`${ref}~${wk}~${mu?mu.sig:''}~${(typeof TC_INSEASON!=='undefined'&&TC_INSEASON&&TC_INSEASON.asof)||''}~${(typeof buildPlayerScoringSig==='function')?buildPlayerScoringSig():''}~${(typeof laWeekProjAt==='function')?laWeekProjAt(wk):0}`;
@@ -1016,7 +1016,7 @@ function hubBidChipHTML(faab, res, pos, cls){
 const LA_WHY_LABEL={vacancy:'role opened', spike:'usage spike', schedule:'soft schedule', efficiency:'efficient'};
 function laWaiverSectionHTML(s){
   if(typeof hasSeasonStarted!=='function' || !hasSeasonStarted()) return '';
-  const wk=(typeof laCurrentWeek==='function')?laCurrentWeek():1;
+  const wk=(typeof laPlanWeek==='function')?laPlanWeek():1;
   if(typeof _laMu!=='undefined' && !(_laMu.byWeek&&_laMu.byWeek[wk]) && typeof laFetchMatchups==='function') laFetchMatchups(wk, true);
   const res=hubSnapshotResult(s);
   if(!res || !res.mine) return '';
@@ -1066,7 +1066,9 @@ function laThisWeekCardHTML(s){ return laWaiverSectionHTML(s); }
 const LA_WIRE_BOARD_N = 30;
 function laWireBoardHTML(res){
   const pos=(typeof laState!=='undefined' && laState.chopPos)||'ALL';
-  const rows=hubWireBoard(res, pos).slice(0, LA_WIRE_BOARD_N);
+  // Outside a chop market the board is "who is worth a bid": a free agent at or below
+  // replacement is worth nothing by definition, and thirty of them are thirty rows of $0.
+  const rows=hubWireBoard(res, pos).filter(r=> (res.faab && res.faab.chop) || (r.vor||0)>0 || (r.faab && r.faab.bid>0)).slice(0, LA_WIRE_BOARD_N);
   const chips=['ALL','QB','RB','WR','TE'].map(p=>`<button class="pos-filter-btn ${pos===p?'active':''}" onclick="laSetChopPos('${p}')">${p}</button>`).join('');
   const c=res.faab.chop;
   const detail=(r)=> c ? `${escHtml(r.pos)}${r.rank||'?'} by projection · ${escHtml(HUB_CHOP_BAND_LABEL[r.faab.band]||r.faab.band||'')}`
@@ -1075,7 +1077,7 @@ function laWireBoardHTML(res){
   return `<div class="la-ins-bar la-cmkt-bar"><span class="la-ins-lbl">${c?'CHOP MARKET':'WIRE VALUES'}</span>
       <span class="la-ins-sub">every free agent priced · ${c ? `${c.alive} of ${c.total} alive · ${c.n?`${c.n} past releases`:'the three-season study'}` : `${res.dynasty?'dynasty chart':'rest-of-season'} value over replacement, split across the league`}</span>
       <div class="pos-filter la-cmkt-pos">${chips}</div></div>
-    <div class="card la-trnd-card la-cmkt-board">${list||'<div class="la-wv-none">No free agents to price.</div>'}</div>`;
+    <div class="card la-trnd-card la-cmkt-board">${list||`<div class="la-wv-none">${c?'No free agents to price.':'Nobody on the wire is worth more than what is freely available'+(pos!=='ALL'?' at '+pos:'')+'.'}</div>`}</div>`;
 }
 // The wire's prices for any other view that lists free agents by name (the Waivers tab's
 // two lenses, the Trends boards): name|pos → the wire row, from the same result.
@@ -1095,7 +1097,7 @@ function laSetChopPos(p){
   if(typeof laRerenderKeepScroll==='function') laRerenderKeepScroll(); else if(typeof renderLeagueAnalyzer==='function') renderLeagueAnalyzer();
 }
 function hubViewHTML(s){
-  const wk = hubState.week || ((typeof laCurrentWeek==='function')?laCurrentWeek():1);
+  const wk = hubState.week || ((typeof laPlanWeek==='function')?laPlanWeek():1);
   if(!hubState.leagues.length && !hubState.busy && !hubState.loadedAt && !hubState.error) setTimeout(()=>hubLoadAll(false), 0);
   const cards = hubState.leagues.map(l=>hubState.results[l.league_id] ? _hubLeagueCard(hubState.results[l.league_id]) : `<div class="card hub-league"><div class="hub-lg-head"><b>${escHtml(l.name||'League')}</b><span class="hub-lg-sum">${hubState.busy?'…':''}</span></div></div>`).join('');
   return `<div class="hub-head"><div class="team-qb-name">week ${wk} · every synced league ${(typeof tcInfoBtn==='function')?tcInfoBtn('weekhub','What this is'):''}</div>

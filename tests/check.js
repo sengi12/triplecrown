@@ -42530,6 +42530,10 @@ function laPastLastWeek(){
 }
 // The week the matchup pane opens on: this week, or an earlier season's title week.
 function laMuDefaultWeek(){ return laLeagueWeek()>18 ? laPastLastWeek() : laCurrentWeek(); }
+// The week to PLAN for — set a lineup, work the wire, read the matchups ahead. While the
+// tracker holds the week just played (Monday night to Wednesday morning, recap time), that
+// week has no decisions left in it: the plan is next week's.
+function laPlanWeek(){ return laNextWeek() || laCurrentWeek(); }
 function laMuWeek(){ return laState.muWeek!=null ? laState.muWeek : laMuDefaultWeek(); }
 function laSetMuWeek(w){ laState.muWeek = (Number(w)===laMuDefaultWeek()) ? null : Number(w); laState.muFocus=null; laRerenderKeepScroll(); }
 // From the bracket: open that game in the matchup pane (its week, that pairing in front).
@@ -42558,14 +42562,18 @@ function laSeasonView(s, paneOverride){
   // A Chopped league has no matchups — the week's lowest total is out — so its first pane
   // is the Chopping Block (99e-la-chop.js) in place of Matchup.
   const chopped=(typeof laIsChopped==='function')&&laIsChopped(s);
+  const pastSeason=!!(typeof laHistoricalSeason==='function' && laHistoricalSeason());
   let pane=paneOverride||laActivePane()||(chopped?'chop':'matchup');
   if(chopped && pane==='matchup') pane='chop'; else if(!chopped && pane==='chop') pane='matchup';
   // Standings & the playoff picture (99f-la-standings.js): a head-to-head league's second
   // pane; a Chopped league has no standings to speak of (it has a Chopping Block).
   const panes=[chopped?['chop','Chop','axe']:['matchup','Matchup','versus']]
     .concat(chopped?[]:[['standings','Standings','trophy']])
-    .concat([['lineup','Lineup','clipboard'],['dvp','Defense','shield'],['oline','O-Line','wall'],['trends','Trends','chart']]);
+    // Lineup, Defense, O-Line and Trends are this week's tools, built on this season's data:
+    // an earlier season of the league keeps what happened — its matchups and its standings.
+    .concat(pastSeason?[]:[['lineup','Lineup','clipboard'],['dvp','Defense','shield'],['oline','O-Line','wall'],['trends','Trends','chart']]);
   if(chopped && pane==='standings') pane='chop';
+  if(pastSeason && !panes.some(x=>x[0]===pane)) pane=panes[0][0];
   // phase-tabs + data-swipe-primary: within the Season tab, left/right swipes slide between
   // these PANES (the outer icon bar stays tappable); swiping on past the last pane continues
   // to the Team tab (data-swipe-next) — Season is the first tab, so nothing lies before it. Touches inside the matchup hero are claimed by the
@@ -42682,6 +42690,64 @@ if(typeof document!=='undefined' && document.addEventListener)
   document.addEventListener('visibilitychange', ()=>{ try{ laLivePollSync(); }catch(e){} });
 
 // ── Matchup / Scoreboard view ────────────────────────────────────────────────
+
+// ── An earlier season's week, as it was ───────────────────────────────────────
+// Looking back at a past season (the season picker), a player's club, opponent and projection
+// must be THAT week's — not this season's roster, schedule or model. Sleeper keeps both feeds
+// for every past week: the stat lines say which club he actually played for (the projection
+// feed's club can lag a trade), the projections say what he was expected to score. The game
+// itself — home or away, and how it ended — is the season's schedule (ensureWeeklyOppSchedule).
+const LA_PAST_STATS_URL = (season, wk)=>`https://api.sleeper.com/stats/nfl/${season}/${wk}?season_type=regular`+LA_WEEK_PROJ_POS.map(p=>`&position[]=${p}`).join('');
+var _laPast = { byKey:{} };
+function laPastWeekRows(season, wk){
+  if(!season || !wk) return null;
+  const key=`${season}|${wk}`;
+  const d=_laPast.byKey[key] = _laPast.byKey[key] || { rows:null, busy:false, fails:0 };
+  if(typeof ensureWeeklyOppSchedule==='function' && !(typeof _weeklyOppBySeason!=='undefined' && _weeklyOppBySeason[String(season)])){
+    try{ const pr=ensureWeeklyOppSchedule(season); if(pr && pr.then) pr.then(ok=>{ if(ok) _laInsRerender(); }, ()=>{}); }catch(e){}
+  }
+  if(!d.rows && !d.busy && d.fails<3 && typeof sleeperFetch==='function'){
+    d.busy=true;
+    const safe=(u)=>sleeperFetch(u).then(x=>Array.isArray(x)?x:[], ()=>null);
+    Promise.all([safe(LA_WEEK_PROJ_URL(season, wk)), safe(LA_PAST_STATS_URL(season, wk))]).then(([proj, stats])=>{
+      if(proj===null && stats===null){ d.fails++; return; }
+      const rows={};
+      (proj||[]).forEach(r=>{ const pid=r.player_id; if(pid==null) return;
+        rows[String(pid)]={ team:r.team||null, opp:r.opponent||null, proj:r.stats||null, played:false }; });
+      (stats||[]).forEach(r=>{ const pid=r.player_id; if(pid==null) return;
+        const x=rows[String(pid)] = rows[String(pid)] || { team:null, opp:null, proj:null };
+        if(r.team){ x.team=r.team; x.opp=r.opponent||x.opp; }      // where he actually played
+        x.played=true; });
+      if(!Object.keys(rows).length){ d.fails++; return; }
+      d.rows=rows; _laInsRerender();
+    }).finally(()=>{ d.busy=false; });
+  }
+  return d.rows;
+}
+// One player's past week: {team, opp, proj, played}, or null (not loaded, or he was nowhere).
+function laPastWeekRow(season, wk, p){
+  const rows=laPastWeekRows(season, wk);
+  if(!rows || !p) return null;
+  const id = p.id!=null ? String(p.id) : '';
+  return (id && rows[id]) || (p.pos==='DEF' ? rows[String(p.team||'').toUpperCase()] : null) || null;
+}
+// That week's game for a club, from the season's schedule: {opp, home, pf, pa, res} | {bye} | null.
+function laPastGame(season, team, wk){
+  const tm=String(team||'').toUpperCase(); if(!tm) return null;
+  const by=(typeof weekOpponentMap==='function') ? weekOpponentMap(tm, season) : null;
+  if(!by) return null;
+  return by[wk] || by[String(wk)] || {bye:true};
+}
+function laPastGameLineHTML(season, row, wk){
+  if(!row || !row.team) return '';
+  const g=laPastGame(season, row.team, wk);
+  if(g && g.bye) return `<span class="la-gm la-gm-bye">BYE</span>`;
+  const opp=(g && g.opp) || row.opp; if(!opp) return '';
+  const at=(g && g.home===false) ? '@' : 'vs';
+  // opponent first: on a narrow card the line is cut from the right, and "vs GB" must survive
+  const res=(g && g.res) ? ` <span class="la-gm-res la-gm-res-${g.res}">${g.res} ${g.pf}–${g.pa}</span>` : '';
+  return `<span class="la-gm"><span class="la-gm-opp">${at} ${escHtml(opp)}</span>${res}</span>`;
+}
 
 // ── Shared in-season helpers ─────────────────────────────────────────────────
 // Schedule line for a team-week: "Sun 1:00 PM vs TB" / "@ HOU" / "BYE". schedule_meta rides
@@ -42892,7 +42958,7 @@ function _laBindMuHeroSwipe(host){
 function laMatchupView(s){
   if(s.provider==='espn') return _laEspnInseasonNote();
   const wk=laMuWeek(), cur=laLeagueWeek();
-  const past=cur>18;
+  const past=(cur>18 && typeof laHistoricalSeason==='function') ? laHistoricalSeason() : null;   // the earlier season's year, or null
   const nxt=past ? null : laNextWeek();
   // an earlier season of the league (the season picker) has every week to look back on
   const top=past ? Math.max(17, laPastLastWeek()) : (nxt||cur);
@@ -42956,16 +43022,18 @@ function laMatchupView(s){
     if(!pid||pid==='0') return `<div class="la-mu-p la-mu-p-${side} la-mu-p-empty">— empty —</div>`;
     const p=_laPidMeta(meta,pid);
     const a=laAdjWeekProj(p,wk,pm,dvp);
+    // an earlier season: the club he was on that week (blank until the week's feed is in)
+    const tmTxt = a.past ? (a.team || (a.loaded ? (p.pos==='DEF' ? (p.team||'') : '—') : '…')) : (p.team||'FA');
     const started=laGameStarted(p.team, wk);
     const played = started===true || (started===null && (pts||0)>0) || wk<cur;
     return `<div class="la-mu-p la-mu-p-${side}">
       <span class="clickable-player la-mu-hs" onclick="${pcardOnclick(p.id||p.name,p.pos,p.team||'')}">${laPlayerImg(p,'la-mu-hsimg')}</span>
       <div class="la-mu-pinfo">${laNameHTML(p)}
-        <div class="la-mu-pmeta"><span class="la-pos-${_laPosOf(p)}">${_laPosOf(p)}</span> · ${escHtml(p.team||'FA')}${a.out?` <span class="la-lh-flag la-lh-sit">${escHtml(String(a.status).toUpperCase())}</span>`:''}</div>
-        <div class="la-mu-pgame">${laGameLineHTML(p, wk, dvp)}</div></div>
+        <div class="la-mu-pmeta"><span class="la-pos-${_laPosOf(p)}">${_laPosOf(p)}</span> · ${escHtml(tmTxt)}${a.out?` <span class="la-lh-flag la-lh-sit">${escHtml(String(a.status).toUpperCase())}</span>`:''}</div>
+        <div class="la-mu-pgame${a.past?' la-mu-pgame-past':''}">${a.past ? laPastGameLineHTML(past, laPastWeekRow(past, wk, p), wk) : laGameLineHTML(p, wk, dvp)}</div></div>
       ${bafl
         ? `<div class="la-mu-ppts la-bafl-ppts">${laBaflLinesHTML(p, wk, a)}</div>`
-        : `<div class="la-mu-ppts ${played?'':'la-mu-ppts-pre'}"><b>${played?(pts!=null?pts:0).toFixed(2):'–'}</b><span class="la-mu-pproj">${a.bye?'BYE':a.adj.toFixed(2)}</span></div>`}
+        : `<div class="la-mu-ppts ${played?'':'la-mu-ppts-pre'}"><b>${played?(pts!=null?pts:0).toFixed(2):'–'}</b><span class="la-mu-pproj">${a.bye?'BYE':(a.past && a.slp==null)?'–':a.adj.toFixed(2)}</span></div>`}
     </div>`;
   };
   const slotLabels=laSlotLabels(s.rosterPositions);
@@ -42987,10 +43055,10 @@ function laMatchupView(s){
   const baflCs=(bafl&&baflWd&&baflWd.stats)?laBaflCatStats(data.rows, baflWd.stats):null;
   const baflPcs=(bafl&&baflCs)?laBaflProjFor(data.rows, baflWd):null;
   const baflName=(rid)=>(teamBy[rid]||{}).teamName||`Roster ${rid}`;
-  let featured='';
+  let featured='', heroDecided=false;
   if(pairList.length){
     const pr=pairList[focus];
-    const isMine = my && pr.some(r=>r.roster_id===my.rosterId);
+    const isMine = !!(s.myUserId && my && my.ownerId===s.myUserId) && pr.some(r=>r.roster_id===my.rosterId);   // "my" only when the league knows who is looking
     const [a,b] = (isMine && pr[1].roster_id===my.rosterId) ? [pr[1],pr[0]] : [pr[0],pr[1]];
     const A=summarize(a), B=summarize(b);
     let fscore;
@@ -43020,8 +43088,9 @@ function laMatchupView(s){
       const wpA=laWinProb(A.pts,A.rem,B.pts,B.rem);
       const decided = A.ytp===0 && B.ytp===0;
       const p1 = decided ? (A.pts>B.pts?1:A.pts<B.pts?0:.5) : wpA;
-      Object.assign(A, {big:A.pts.toFixed(2), sub:`proj ${(A.pts+A.rem).toFixed(1)}`, ytpText:A.ytp?`${A.ytp} to play · ${A.rem.toFixed(1)} left`:'all players done'});
-      Object.assign(B, {big:B.pts.toFixed(2), sub:`proj ${(B.pts+B.rem).toFixed(1)}`, ytpText:B.ytp?`${B.ytp} to play · ${B.rem.toFixed(1)} left`:'all players done'});
+      Object.assign(A, {big:A.pts.toFixed(2), sub:past ? (A.proj>0?`was proj ${A.proj.toFixed(1)}`:'') : `proj ${(A.pts+A.rem).toFixed(1)}`, ytpText:A.ytp?`${A.ytp} to play · ${A.rem.toFixed(1)} left`:(past?'final':'all players done')});
+      Object.assign(B, {big:B.pts.toFixed(2), sub:past ? (B.proj>0?`was proj ${B.proj.toFixed(1)}`:'') : `proj ${(B.pts+B.rem).toFixed(1)}`, ytpText:B.ytp?`${B.ytp} to play · ${B.rem.toFixed(1)} left`:(past?'final':'all players done')});
+      heroDecided=decided;
       fscore=heroHTML(A, B, p1, decided);
     }
     // How the chance moved across the week, from the left side's chair (mine, when it is my matchup).
@@ -43042,7 +43111,7 @@ function laMatchupView(s){
       ? `<span class="la-mu-pager">${pairList.map((_,i)=>`<span class="la-mu-dot ${i===focus?'on':''}" onclick="laMuFocus(${i})"></span>`).join('')}</span>`
       : '';
     featured = `<div class="card la-mu-hero" data-mu-total="${pairList.length}">
-      <div class="la-mu-fhead"><span class="la-ins-lbl">${isMine?'MY MATCHUP':'MATCHUP'} · WEEK ${wk}</span>${wk===cur?`<span class="draft-live">LIVE</span>`:''}${pager}</div>
+      <div class="la-mu-fhead"><span class="la-ins-lbl">${isMine?'MY MATCHUP':'MATCHUP'} · WEEK ${wk}</span>${wk===cur?(heroDecided?`<span class="la-mu-final">FINAL</span>`:`<span class="draft-live">LIVE</span>`):''}${pager}</div>
       ${fscore}${swing}
       <div class="la-mu-starters">
         <div class="la-mu-rowhead"><span>Starters</span><span class="la-ins-sub">${bafl?'stat line · → projected':'points · projected'}</span></div>
@@ -43058,7 +43127,8 @@ function laMatchupView(s){
     if(bafl) return laBaflMatchupCard(a.roster_id, b.roster_id, baflCs, baflPcs, baflName,
       {mine: !!(my && (a.roster_id===my.rosterId||b.roster_id===my.rosterId)), focus:k===focus, onclick:`laMuFocus(${k})`});
     const A=summarize(a), B=summarize(b);
-    const wp=laWinProb(A.pts,A.rem,B.pts,B.rem);
+    // Nobody left to play: it is decided — a one-point final is 100–0, not a coin flip's 26–74.
+    const wp=(A.ytp===0 && B.ytp===0) ? (A.pts>B.pts?1:A.pts<B.pts?0:.5) : laWinProb(A.pts,A.rem,B.pts,B.rem);
     const mine = my && (a.roster_id===my.rosterId||b.roster_id===my.rosterId);
     const lead = A.pts===B.pts ? 0 : (A.pts>B.pts?1:-1);
     const line=(S,ld,w)=>`<div class="la-mu-grow ${ld?'la-mu-lead':''}">${laTeamAvatar(S.t,'la-mu-av-sm')}<span class="la-mu-gname"><span>${escHtml(S.name)}</span><span class="la-mu-gsub">${laOwnerHandle(S.t)} · ${S.rec}${S.ytp?` · ${S.ytp} to play`:''}</span></span><span class="la-mu-gwp">${Math.round(w*100)}%</span><b class="la-mu-gpts">${S.pts.toFixed(2)}</b></div>`;
@@ -43066,7 +43136,7 @@ function laMatchupView(s){
   }).join('');
   const asof = data.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) : '';
   return `${head}${featured}
-    <div class="la-ins-bar"><span class="la-ins-lbl">${bafl?'ALL MATCHUPS':'SCOREBOARD'}</span>${asof?`<span class="la-ins-sub">updated ${asof}${wk===cur?' · refreshes every 45s while you watch':''}</span>`:''}</div>
+    <div class="la-ins-bar"><span class="la-ins-lbl">${bafl?'ALL MATCHUPS':'SCOREBOARD'}</span>${past?`<span class="la-ins-sub">${escHtml(past)} · week ${wk} · final</span>`:asof?`<span class="la-ins-sub">updated ${asof}${wk===cur?' · refreshes every 45s while you watch':''}</span>`:''}</div>
     <div class="${bafl?'la-mc-grid':'la-mu-board'}">${board}</div>
     <div class="la-note la-note-min">${(typeof tcInfoBtn==='function')?tcInfoBtn(bafl?'labaflwp':'lawinpct','How win % works'):''}</div>`;
 }
@@ -43334,7 +43404,7 @@ function laDvpPopModel(st){
   const pm=laProjMap();
   const list=(typeof buildProjectionList==='function')?buildProjectionList():[];
   const {mine, taken}=_laOwnSets();
-  const cur=laCurrentWeek();
+  const cur=laPlanWeek();
   const pw=_laPopWeeks();
   const full=(c)=>(typeof teamDisplayName==='function')?teamDisplayName(c):c;
   const plural=(p)=> p==='DEF' ? 'D/ST' : `${p}s`;
@@ -43661,7 +43731,7 @@ function laPrimerView(t, s){
 // three surfaces. With a league synced, ★ = yours and rostered players grey out,
 // so the top ungreyed rows ARE the week's waiver list.
 function laDvpPoolView(t){
-  const wk=laCurrentWeek(), n=t.codes.length;
+  const wk=laPlanWeek(), n=t.codes.length;
   const pm=laProjMap();
   const list=(typeof buildProjectionList==='function')?buildProjectionList():[];
   const pos1=(laState.dvpPos&&laState.dvpPos!=='ALL')?laState.dvpPos:null;
@@ -43789,7 +43859,7 @@ function laDvpView(s){
   const avg={}; POS.forEach(p=>{ avg[p]=t.codes.reduce((a,c)=>a+(t.teams[c][p].games>0?t.teams[c][p].fppg:0),0)/Math.max(1,n); });
   const mx={}; POS.forEach(p=>{ mx[p]=Math.max(...t.codes.map(c=>t.teams[c][p].fppg))||1; });
   const header = `<tr><th class="la-dvp-th-team">${pos1==='DEF'?'OFFENSE':'DEFENSE'}</th>${posCols.map(p=>`<th onclick="laSetDvpSort('${p}')" class="la-dvp-th ${(!pos1&&sort.col===p)?'active':''}"${p==='DEF'?' title="Fantasy points opposing D/STs score against this team\'s offense"':''}>${p==='DEF'?'to D/ST':`vs ${p}`}${!pos1&&sort.col===p?(sort.dir<0?' ↓':' ↑'):''}</th>`).join('')}</tr>`;
-  const nextOppOf=(code)=>{ const g=laGameInfo(code, laCurrentWeek()); return g? (g.bye?'BYE':`${g.home===false?'@':'vs'} ${g.opp}`) : ''; };
+  const nextOppOf=(code)=>{ const g=laGameInfo(code, laPlanWeek()); return g? (g.bye?'BYE':`${g.home===false?'@':'vs'} ${g.opp}`) : ''; };
   const rows = codes.map(c=>{
     const cells=posCols.map(p=>{
       const cell=t.teams[c][p]; const rk=t.ranks[c][p];
@@ -43976,6 +44046,18 @@ function laInSeasonBlend(base, seas, rec3, gp, pow){
 // Then Sleeper's weekly line (above): 60% of the answer, and the whole answer when it says
 // he is not playing; kickers and defenses take it outright.
 function laAdjWeekProj(p, wk, pm, dvp){
+  // An earlier season: what Sleeper projected for him THAT week, under the league's scoring —
+  // this season's model, schedule and injury report say nothing about it.
+  const hs=(typeof laHistoricalSeason==='function') ? laHistoricalSeason() : null;
+  if(hs){
+    const r=laPastWeekRow(hs, wk, p);
+    const scRaw=(typeof leagueSnapshot!=='undefined' && leagueSnapshot && leagueSnapshot.scoringRaw) || null;
+    const slp=(r && r.proj) ? laWeekProjPts({stats:r.proj}, scRaw) : null;
+    const g=(r && r.team) ? laPastGame(hs, r.team, wk) : null;
+    const v=slp||0;
+    return {adj:v, base:v, baseRate:v, seas:null, rec3:null, defMult:1, opp:(g&&g.opp)||(r&&r.opp)||null, slp, src:'past',
+      past:true, team:r?r.team:null, loaded:!!laPastWeekRows(hs, wk), bye:!!(g&&g.bye), out:false, status:''};
+  }
   const paceE=(typeof paceForPlayer==='function')?paceForPlayer(p.name,p.pos,p.id):null;
   const projG=(paceE && paceE.projGames>0)?paceE.projGames:17;
   const base=(pm.get(ecrNormName(p.name)+'|'+p.pos)||0)/projG;
@@ -44022,7 +44104,7 @@ function laAdjWeekProj(p, wk, pm, dvp){
 // no defensive matchup table for K/DEF, and pretending otherwise would just be
 // the season lens with extra steps.
 function laWeekPickupsHTML(s){
-  const wk=laCurrentWeek();
+  const wk=laPlanWeek();
   const pm=laProjMap();
   const dvp=laDvpTable();
   if(!dvp) _laSidecarKick();
@@ -44097,7 +44179,7 @@ function laLineupView(s){
   return _laLineupPaneHTML(s, my) + ((typeof laWaiverSectionHTML==='function') ? laWaiverSectionHTML(s) : '');
 }
 function _laLineupPaneHTML(s, my){
-  const wk=laCurrentWeek();
+  const wk=laPlanWeek();
   const pm=laProjMap();
   const dvp=laDvpTable();
   if(!dvp) _laSidecarKick();   // adjustments improve when it lands; render now regardless
@@ -44500,7 +44582,7 @@ function laTrendsView(s){
       const fmt=(x,v)=> x.p.pos==='RB' ? v.toFixed(1) : `${v.toFixed(1)}%`;
       const tRow=(x,i)=>_laTrendRow(x.p,
         `${fmt(x,x.prior)} → <b>${fmt(x,x.recent)}</b> ${x.p.pos==='RB'?'touches/gm':'tgt share'}${x.missedPrior?` · missed ${x.missedPrior} of ${x.priorGames} prior`:''}${x.missedRecent?` · missed ${x.missedRecent} of ${x.recentGames} recent`:''}`,
-        _laVerdict(`${x.score>=0?'+':'−'}${Math.abs(x.score).toFixed(1)}${x.p.pos==='RB'?'':'%'}`, `${x.p.pos==='RB'?'touches/gm':'tgt share'} · ${recL} vs ${priL}`, x.score>=0?'la-trnd-up':'la-trnd-dn')+mineMark(_laDisplayName(x.p,x.p.id),x.p.pos),
+        _laVerdict(`${x.score>=0?'+':'−'}${Math.abs(x.score).toFixed(1)}${x.p.pos==='RB'?'':'%'}`, x.p.pos==='RB'?'touches/gm':'tgt share', x.score>=0?'la-trnd-up':'la-trnd-dn')+mineMark(_laDisplayName(x.p,x.p.id),x.p.pos),
         x.score>=0?'pace-ahead':'pace-behind', i+1);
       // The words live behind the ⓘ: how the board is measured, and who was held out and why.
       // The bar keeps one short line and a count.
@@ -44821,7 +44903,7 @@ function _laRosSched(team, pos, dvp){
   const ins=(typeof TC_INSEASON!=='undefined'&&TC_INSEASON)||null;
   if(!ins || !ins.schedule || !dvp || !team) return null;
   const sch=ins.schedule[String(team).toUpperCase()]; if(!sch) return null;
-  const cur=laCurrentWeek(); let sum=0, ct=0;
+  const cur=laPlanWeek(); let sum=0, ct=0;
   const nTeams=dvp.codes.length||32;
   for(let w=cur; w<=18; w++){
     const opp=sch[String(w)]; if(!opp) continue;               // bye
@@ -45740,7 +45822,7 @@ async function hubLoadAll(force){
   try{
     if(typeof ensureInseasonSidecar==='function') await ensureInseasonSidecar();
     if(typeof loadSleeperPlayers==='function') await loadSleeperPlayers(true);
-    const wk = (typeof laCurrentWeek==='function') ? laCurrentWeek() : 1;
+    const wk = (typeof laPlanWeek==='function') ? laPlanWeek() : 1;
     const byId = new Map(); buildProjectionList().forEach(p=>{ if(p.player_id!=null) byId.set(String(p.player_id), p); });
     let trending=null; try{ trending=await hubTrending(); }catch(e){ trending=null; }
     let weekProj=null; try{ weekProj = (typeof laWeekProjLoad==='function') ? await laWeekProjLoad(wk) : null; }catch(e){ weekProj=null; }
@@ -45839,7 +45921,7 @@ function _hubActionsHTML(res, open){
 let _hubSnapMemo={sig:'', res:null};
 function hubSnapshotResult(s){
   if(!s || !s.teamList || typeof hubAnalyzeLeague!=='function') return null;
-  const wk=(typeof laCurrentWeek==='function')?laCurrentWeek():1;
+  const wk=(typeof laPlanWeek==='function')?laPlanWeek():1;
   const mu=(typeof _laMu!=='undefined' && _laMu.byWeek && _laMu.byWeek[wk])||null;
   const ref=(typeof laSnapshotRef==='function')?String(laSnapshotRef(s)):String(s.leagueId);
   const sig=`${ref}~${wk}~${mu?mu.sig:''}~${(typeof TC_INSEASON!=='undefined'&&TC_INSEASON&&TC_INSEASON.asof)||''}~${(typeof buildPlayerScoringSig==='function')?buildPlayerScoringSig():''}~${(typeof laWeekProjAt==='function')?laWeekProjAt(wk):0}`;
@@ -45900,7 +45982,7 @@ function hubBidChipHTML(faab, res, pos, cls){
 const LA_WHY_LABEL={vacancy:'role opened', spike:'usage spike', schedule:'soft schedule', efficiency:'efficient'};
 function laWaiverSectionHTML(s){
   if(typeof hasSeasonStarted!=='function' || !hasSeasonStarted()) return '';
-  const wk=(typeof laCurrentWeek==='function')?laCurrentWeek():1;
+  const wk=(typeof laPlanWeek==='function')?laPlanWeek():1;
   if(typeof _laMu!=='undefined' && !(_laMu.byWeek&&_laMu.byWeek[wk]) && typeof laFetchMatchups==='function') laFetchMatchups(wk, true);
   const res=hubSnapshotResult(s);
   if(!res || !res.mine) return '';
@@ -45950,7 +46032,9 @@ function laThisWeekCardHTML(s){ return laWaiverSectionHTML(s); }
 const LA_WIRE_BOARD_N = 30;
 function laWireBoardHTML(res){
   const pos=(typeof laState!=='undefined' && laState.chopPos)||'ALL';
-  const rows=hubWireBoard(res, pos).slice(0, LA_WIRE_BOARD_N);
+  // Outside a chop market the board is "who is worth a bid": a free agent at or below
+  // replacement is worth nothing by definition, and thirty of them are thirty rows of $0.
+  const rows=hubWireBoard(res, pos).filter(r=> (res.faab && res.faab.chop) || (r.vor||0)>0 || (r.faab && r.faab.bid>0)).slice(0, LA_WIRE_BOARD_N);
   const chips=['ALL','QB','RB','WR','TE'].map(p=>`<button class="pos-filter-btn ${pos===p?'active':''}" onclick="laSetChopPos('${p}')">${p}</button>`).join('');
   const c=res.faab.chop;
   const detail=(r)=> c ? `${escHtml(r.pos)}${r.rank||'?'} by projection · ${escHtml(HUB_CHOP_BAND_LABEL[r.faab.band]||r.faab.band||'')}`
@@ -45959,7 +46043,7 @@ function laWireBoardHTML(res){
   return `<div class="la-ins-bar la-cmkt-bar"><span class="la-ins-lbl">${c?'CHOP MARKET':'WIRE VALUES'}</span>
       <span class="la-ins-sub">every free agent priced · ${c ? `${c.alive} of ${c.total} alive · ${c.n?`${c.n} past releases`:'the three-season study'}` : `${res.dynasty?'dynasty chart':'rest-of-season'} value over replacement, split across the league`}</span>
       <div class="pos-filter la-cmkt-pos">${chips}</div></div>
-    <div class="card la-trnd-card la-cmkt-board">${list||'<div class="la-wv-none">No free agents to price.</div>'}</div>`;
+    <div class="card la-trnd-card la-cmkt-board">${list||`<div class="la-wv-none">${c?'No free agents to price.':'Nobody on the wire is worth more than what is freely available'+(pos!=='ALL'?' at '+pos:'')+'.'}</div>`}</div>`;
 }
 // The wire's prices for any other view that lists free agents by name (the Waivers tab's
 // two lenses, the Trends boards): name|pos → the wire row, from the same result.
@@ -45979,7 +46063,7 @@ function laSetChopPos(p){
   if(typeof laRerenderKeepScroll==='function') laRerenderKeepScroll(); else if(typeof renderLeagueAnalyzer==='function') renderLeagueAnalyzer();
 }
 function hubViewHTML(s){
-  const wk = hubState.week || ((typeof laCurrentWeek==='function')?laCurrentWeek():1);
+  const wk = hubState.week || ((typeof laPlanWeek==='function')?laPlanWeek():1);
   if(!hubState.leagues.length && !hubState.busy && !hubState.loadedAt && !hubState.error) setTimeout(()=>hubLoadAll(false), 0);
   const cards = hubState.leagues.map(l=>hubState.results[l.league_id] ? _hubLeagueCard(hubState.results[l.league_id]) : `<div class="card hub-league"><div class="hub-lg-head"><b>${escHtml(l.name||'League')}</b><span class="hub-lg-sum">${hubState.busy?'…':''}</span></div></div>`).join('');
   return `<div class="hub-head"><div class="team-qb-name">week ${wk} · every synced league ${(typeof tcInfoBtn==='function')?tcInfoBtn('weekhub','What this is'):''}</div>
@@ -47031,7 +47115,7 @@ function laByeExposureHTML(s, mineEng, slotLabels){
   const ins=(typeof TC_INSEASON!=='undefined'&&TC_INSEASON)||null;
   const sched=ins&&ins.schedule; if(!sched) return '';
   const started=(typeof hasSeasonStarted==='function')&&hasSeasonStarted();
-  const cur=(typeof laCurrentWeek==='function')?laCurrentWeek():1;
+  const cur=(typeof laPlanWeek==='function')?laPlanWeek():1;
   const last=(typeof laStdRegularWeeks==='function')?Math.max(cur,laStdRegularWeeks(s)):18;
   // In season the card looks at the rest of the regular season, not a fixed four weeks: the
   // first byes land in week 5 or later, and four rows of "all starters play" say nothing.
