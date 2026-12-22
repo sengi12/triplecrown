@@ -48499,15 +48499,56 @@ function laSwingBuild(inp){
 // The drawing's frame: a phone gets the tall card, a wide screen a flatter, wider one — the
 // text and the headshots are drawn in viewBox units, so a 640-wide picture stretched across a
 // desktop card scaled everything up with it; 960 wide keeps the labels the size they are.
+function laSwingWide(){ return !!(typeof window!=='undefined' && window.innerWidth>=900); }
 function laSwingGeom(W){
   W=Number(W)||640;
-  const H = W>=900 ? 220 : 250;
+  // The height belongs to the layout, not to the width: on a wide screen the picture is drawn
+  // at its card's own width (below), so a narrower card squeezes the time axis and keeps
+  // its height instead of shrinking the whole drawing.
+  const H = (laSwingWide() || W>=900) ? 220 : 250;
   const L=34, R=14, T=34, B=28;
   return {W, H, L, R, T, B, pw:W-L-R, ph:H-T-B};
 }
+const LA_SWING_W_MIN = 380, LA_SWING_W_MAX = 1800, LA_SWING_STACK_BELOW = 760;
+// A wide screen: one drawing unit per pixel of the card, so text and headshots stay the size
+// they are whatever the card's width (the desktop sidebar is resizable). Before the card is
+// on the page there is nothing to measure — 960 is the first guess, corrected on arrival.
 function laSwingDrawWidth(){
-  const vw=(typeof window!=='undefined' && window.innerWidth) ? window.innerWidth : 390;
-  return vw>=900 ? 960 : 640;
+  if(!laSwingWide()) return 640;
+  const st=(typeof document!=='undefined' && document.querySelector) ? document.querySelector('.la-mu-hero:not(.la-mu-ghost) .la-swing-stage, .la-swing-stage') : null;
+  const w=st ? Math.round(st.clientWidth||0) : 0;
+  return w>0 ? Math.max(LA_SWING_W_MIN, Math.min(LA_SWING_W_MAX, w)) : 960;
+}
+// Redraw the picture at the card's width as it is now, keeping where the scrubber stands.
+function laSwingRedraw(){
+  const b=_laSwing.last; if(!b || typeof document==='undefined' || !document.querySelector) return false;
+  const stage=document.querySelector('.la-mu-hero:not(.la-mu-ghost) .la-swing-stage, .la-swing-stage'); const svg=stage && stage.querySelector('.la-swing-svg'); if(!svg) return false;
+  // too narrow for the chart and the recap side by side: the recap goes under it
+  const body=stage.closest ? stage.closest('.la-swing-body') : null;
+  if(body && body.classList) body.classList.toggle('la-swing-stack', (body.clientWidth||9999) < LA_SWING_STACK_BELOW);
+  const w=laSwingDrawWidth();
+  if(Math.abs(w-Number(svg.getAttribute('data-w')||0))<3) return false;
+  const label=svg.getAttribute('aria-label')||'';
+  svg.outerHTML=laSwingSVG(b, {w, label});
+  const scrub=document.querySelector('.la-swing-scrub'); const i=scrub ? Number(scrub.value)||0 : b.series.length-1;
+  laSwingCalloutHide();
+  laSwingShow(i, i>=b.series.length-1);
+  return true;
+}
+// Watch the card: the sidebar's drag handle, the window, a pane opening beside it.
+function laSwingWatch(){
+  if(typeof document==='undefined' || !document.querySelector || !laSwingWide()) return;
+  const stage=document.querySelector('.la-mu-hero:not(.la-mu-ghost) .la-swing-stage, .la-swing-stage'); if(!stage) return;
+  laSwingRedraw();                                                   // the first guess, corrected
+  if(typeof ResizeObserver==='undefined' || _laSwing.watched===stage) return;
+  if(_laSwing.ro){ try{ _laSwing.ro.disconnect(); }catch(e){} }
+  _laSwing.watched=stage;
+  _laSwing.ro=new ResizeObserver(()=>{
+    if(_laSwing.roRaf) return;
+    const raf=(typeof requestAnimationFrame==='function') ? requestAnimationFrame : (f)=>setTimeout(f,16);
+    _laSwing.roRaf=raf(()=>{ _laSwing.roRaf=null; laSwingRedraw(); });
+  });
+  _laSwing.ro.observe(stage);
 }
 function laSwingSVG(built, ctx){
   ctx=ctx||{};
@@ -48524,7 +48565,7 @@ function laSwingSVG(built, ctx){
   const area=`${d}L${endX.toFixed(1)} ${mid.toFixed(1)}L${x(pts[0].t).toFixed(1)} ${mid.toFixed(1)}Z`;
   // one label per kickoff slate (the windows when there are none), never two on top of each other
   const slates=(built.slates && built.slates.length) ? built.slates : built.windows.map(w=>w.t0);
-  let lastTx=-99; const ticks=slates.map(t=>{ const tx=x(t); if(tx-lastTx<pw*0.11) return ''; lastTx=tx; return `<text class="la-swing-tick" x="${tx.toFixed(1)}" y="${H-8}">${escHtml(laSwingTickLabel(t))}</text>`; }).join('');
+  let lastTx=-99; const ticks=slates.map(t=>{ const tx=x(t); if(tx-lastTx<Math.max(pw*0.11, 58)) return ''; lastTx=tx; return `<text class="la-swing-tick" x="${tx.toFixed(1)}" y="${H-8}">${escHtml(laSwingTickLabel(t))}</text>`; }).join('');
   const finalTick = built.decided ? `<text class="la-swing-tick la-swing-tick-end" x="${endX.toFixed(1)}" y="${H-8}">Final</text>` : '';
   const grid=[0,.25,.5,.75,1].map(v=>`<line class="la-swing-grid${v===.5?' la-swing-mid':''}" x1="${L}" x2="${W-R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="la-swing-ylab" x="${L-6}" y="${(y(v)+3.5).toFixed(1)}">${Math.round(v*100)}%</text>`).join('');
   const hs=(pid)=> (typeof SLEEPER_HEADSHOT==='function') ? SLEEPER_HEADSHOT(pid) : '';
@@ -48712,6 +48753,7 @@ function laSwingSectionHTML(wk, a, b, o){
   const sub = inp.pending ? `${inp.pending} game${inp.pending>1?'s':''} still loading` : (built.decided ? 'final' : (wk===laLeagueWeek()?'live':''));
   const myName=(o&&o.names&&o.names.mine)||'';
   _laSwing.last=built; _laSwing.names=inp.names; _laSwing.meta=inp.who||{};
+  if(typeof setTimeout==='function'){ const tm=setTimeout(laSwingWatch, 0); if(tm && typeof tm.unref==='function') tm.unref(); }   // once this card is on the page
   const n=built.series.length;
   const dots=(n>1) ? built.keys.map((k,j)=>`<span class="la-swing-sdot ${k.side==='mine'?'la-swing-mine':'la-swing-opp'}" style="left:${(k.i/(n-1)*100).toFixed(2)}%" title="${escAttr(`${(inp.names||{})[k.pid]||''} · ${laSwingPhrase(k)}`)}" onclick="laSwingScrub(${k.i});laSwingCalloutKey(${j})"></span>`).join('') : '';
   return `<div class="la-swing">${head(sub)}
@@ -48788,8 +48830,38 @@ function laSwingCallout(k){
   el.classList.toggle('la-swing-co-below', !(k.dp>0));
   el.onclick=(ev)=>{ try{ ev.stopPropagation(); }catch(e){} if(k.pid && typeof openPlayerCard==='function') openPlayerCard(k.pid, m.pos||'', m.team||''); };
   el.hidden=false;
+  // It never outstays its moment: it belongs to one point on the line (k.i), goes when the
+  // chart moves off that point, when anything else is tapped, on Escape, and by itself after
+  // a few seconds when a tap — not the replay, which times its own — put it up.
+  _laSwing.coI = (k.i!=null) ? k.i : null;
+  if(_laSwing.coTimer){ clearTimeout(_laSwing.coTimer); _laSwing.coTimer=null; }
+  if(!_laSwingPlay.raf && typeof setTimeout==='function'){
+    _laSwing.coTimer=setTimeout(()=>{ _laSwing.coTimer=null; laSwingCalloutHide(); }, LA_SWING_CALLOUT_MS);
+    if(_laSwing.coTimer && typeof _laSwing.coTimer.unref==='function') _laSwing.coTimer.unref();
+  }
+  laSwingCalloutArm();
 }
-function laSwingCalloutHide(){ const el=document.querySelector('.la-swing-callout'); if(el) el.hidden=true; }
+const LA_SWING_CALLOUT_MS = 6000;
+function laSwingCalloutHide(){
+  if(_laSwing.coTimer){ clearTimeout(_laSwing.coTimer); _laSwing.coTimer=null; }
+  _laSwing.coI=null;
+  // every one on the page: a prebuilt neighbouring matchup card carries its own
+  const all=(typeof document!=='undefined' && document.querySelectorAll) ? document.querySelectorAll('.la-swing-callout') : [];
+  for(let i=0;i<all.length;i++) all[i].hidden=true;
+}
+// One listener for the page, added the first time a callout shows: a tap anywhere that is not
+// the callout or one of the things that open it puts it away, and so does Escape.
+function laSwingCalloutArm(){
+  if(_laSwing.coArmed || typeof document==='undefined' || !document.addEventListener) return;
+  _laSwing.coArmed=true;
+  document.addEventListener('click', (ev)=>{
+    if(_laSwing.coI==null && !_laSwing.coTimer) return;
+    const t=ev && ev.target;
+    if(t && t.closest && t.closest('.la-swing-callout, .la-swing-mark, .la-swing-sdot, .la-swing-row, .la-swing-play, .la-swing-scrub')) return;
+    laSwingCalloutHide();
+  }, true);
+  document.addEventListener('keydown', (ev)=>{ if(ev && ev.key==='Escape') laSwingCalloutHide(); });
+}
 function laSwingCalloutKey(j){ const b=_laSwing.last; if(b && b.keys[j]) laSwingCallout(b.keys[j]); }
 function laSwingMarkTap(ev, j){ try{ ev.stopPropagation(); }catch(e){} laSwingCalloutKey(j); }
 function laSwingShow(i, atEnd){
@@ -48810,11 +48882,12 @@ function laSwingShow(i, atEnd){
     else { rest.style.display='none'; const pct=Math.min(99, Math.max(1, Math.round(s.p*100))); live.innerHTML=`${escHtml(laSwingTickLabel(s.t))} · <b>${pct}%</b> to win`; }
   }
   laSwingHeroSet(svg, s, atEnd);
+  if(!_laSwingPlay.raf && _laSwing.coI!=null && _laSwing.coI!==i) laSwingCalloutHide();   // the chart has moved off the play the callout names
   const scrub=document.querySelector('.la-swing-scrub'); if(scrub) scrub.value=i;
 }
 function laSwingStop(){
   if(_laSwingPlay.raf && typeof window!=='undefined' && window.cancelAnimationFrame) window.cancelAnimationFrame(_laSwingPlay.raf);
-  _laSwingPlay.raf=null; _laSwingPlay.holdUntil=0; _laSwingPlay.shown=null;
+  _laSwingPlay.raf=null; _laSwingPlay.holdUntil=0; _laSwingPlay.shown=null; _laSwingPlay.coUp=false;
   const btn=document.querySelector('.la-swing-play'); if(btn) btn.textContent='▶ Replay';
 }
 // A ten-second sweep from the first kickoff, evenly along the axis; the clock pauses on each
@@ -48832,12 +48905,13 @@ function laSwingReplay(ev){
     if(!document.querySelector('.la-swing-svg')){ laSwingStop(); return; }   // the card repainted under us
     if(now<_laSwingPlay.holdUntil){ _laSwingPlay.t0+=now-_laSwingPlay.lastNow; _laSwingPlay.lastNow=now; _laSwingPlay.raf=requestAnimationFrame(frame); return; }
     _laSwingPlay.lastNow=now;
+    if(_laSwingPlay.coUp){ _laSwingPlay.coUp=false; laSwingCalloutHide(); }   // its hold is over: the sweep moves on without it
     const f=Math.min(1, (now-_laSwingPlay.t0)/dur);
     let lo=0, hi=b.series.length-1;
     while(lo<hi){ const mid=(lo+hi)>>1; if(laSwingX(b.windows, b.series[mid].t)<f) lo=mid+1; else hi=mid; }
     laSwingShow(lo, f>=1);
     const k=b.keys.find(k=>!_laSwingPlay.shown.has(k) && laSwingX(b.windows, k.t)<=f);
-    if(k){ _laSwingPlay.shown.add(k); laSwingCallout(k); _laSwingPlay.holdUntil=now+hold; }
+    if(k){ _laSwingPlay.shown.add(k); laSwingCallout(k); _laSwingPlay.holdUntil=now+hold; _laSwingPlay.coUp=true; }
     if(f<1) _laSwingPlay.raf=requestAnimationFrame(frame); else { laSwingStop(); setTimeout(laSwingCalloutHide, 1800); }
   };
   _laSwingPlay.raf=requestAnimationFrame(frame);

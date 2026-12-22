@@ -58,5 +58,13 @@ h=app.laSwingRecapHTML(built, {a:'Alpha', b:'Beta'});
 chk(built.big.length>built.keys.length ? (rows(h)===built.big.length && (h.match(/la-swing-keyrow/g)||[]).length===built.keys.length && /biggest only/.test(h)) : rows(h)===built.keys.length, 'open: every big play, the biggest marked, and a way back');
 chk(/onclick="laSwingScrub\(\d+\)"/.test(h), 'a row takes the chart to its moment');
 app.laState.swingAll=false;
+
+console.log('=== the highlight popup can be put away ===');
+// A class that sets display beats the bare hidden attribute, so every element this code hides
+// with .hidden needs its own [hidden] rule — without it the popup stays up for good.
+const css=fs.readFileSync(require('path').join(__dirname,'..','src','css','72-inseason.css'),'utf8');
+chk(/\.la-swing-callout\{[^}]*display:flex/.test(css) && /\.la-swing-callout\[hidden\]\{display:none;?\}/.test(css), 'the popup sets display:flex, so it carries a [hidden]{display:none} rule of its own');
+chk(/function laSwingCalloutArm\(/.test(code) && /LA_SWING_CALLOUT_MS/.test(code) && /key==='Escape'/.test(code), 'and it goes on a tap elsewhere, on Escape, and by itself after a few seconds');
+chk(/function laSwingRedraw\(/.test(code) && /ResizeObserver/.test(code), 'the chart is redrawn at its card\'s width when the card is resized');
 console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);
 if(pass!==total) process.exit(1);
