@@ -242,7 +242,7 @@ function laSwingWatch(){
   _laSwing.watched=stage;
   _laSwing.ro=new ResizeObserver(()=>{
     if(_laSwing.roRaf) return;
-    const raf=(typeof requestAnimationFrame==='function') ? requestAnimationFrame : (f)=>setTimeout(f,16);
+    const raf=(typeof window!=='undefined' && window.requestAnimationFrame) ? window.requestAnimationFrame.bind(window) : (f)=>setTimeout(f,16);
     _laSwing.roRaf=raf(()=>{ _laSwing.roRaf=null; laSwingRedraw(); });
   });
   _laSwing.ro.observe(stage);
