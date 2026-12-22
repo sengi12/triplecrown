@@ -168,7 +168,7 @@ function laByeExposureHTML(s, mineEng, slotLabels){
   const ins=(typeof TC_INSEASON!=='undefined'&&TC_INSEASON)||null;
   const sched=ins&&ins.schedule; if(!sched) return '';
   const started=(typeof hasSeasonStarted==='function')&&hasSeasonStarted();
-  const cur=(typeof laCurrentWeek==='function')?laCurrentWeek():1;
+  const cur=(typeof laPlanWeek==='function')?laPlanWeek():1;
   const last=(typeof laStdRegularWeeks==='function')?Math.max(cur,laStdRegularWeeks(s)):18;
   // In season the card looks at the rest of the regular season, not a fixed four weeks: the
   // first byes land in week 5 or later, and four rows of "all starters play" say nothing.
