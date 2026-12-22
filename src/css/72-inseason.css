@@ -604,3 +604,10 @@
 /* opponent and final score are two short phrases: on a narrow card the score drops under the opponent rather than being cut */
 .la-mu-pgame-past{white-space:normal;overflow:visible;}
 .la-mu-pgame-past .la-gm-opp,.la-mu-pgame-past .la-gm-res{white-space:nowrap;display:inline-block;}
+
+/* the recap, opened to every big play */
+.la-swing-row[onclick]{cursor:pointer;}
+.la-swing-more{align-self:center;margin-top:8px;}
+.la-swing-allnote{font-size:10.5px;color:var(--muted);padding:2px 0 6px;}
+.la-swing-keyrow{box-shadow:inset 3px 0 0 var(--accent,#4f8cff);padding-left:8px;}
+.la-swing-recap-all{max-height:460px;overflow-y:auto;}
