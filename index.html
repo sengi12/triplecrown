@@ -5295,6 +5295,13 @@ button.la-cliff:hover{filter:brightness(1.25);}
 /* opponent and final score are two short phrases: on a narrow card the score drops under the opponent rather than being cut */
 .la-mu-pgame-past{white-space:normal;overflow:visible;}
 .la-mu-pgame-past .la-gm-opp,.la-mu-pgame-past .la-gm-res{white-space:nowrap;display:inline-block;}
+
+/* the recap, opened to every big play */
+.la-swing-row[onclick]{cursor:pointer;}
+.la-swing-more{align-self:center;margin-top:8px;}
+.la-swing-allnote{font-size:10.5px;color:var(--muted);padding:2px 0 6px;}
+.la-swing-keyrow{box-shadow:inset 3px 0 0 var(--accent,#4f8cff);padding-left:8px;}
+.la-swing-recap-all{max-height:460px;overflow-y:auto;}
 /* ── BAFL matchup card — ported from ../bafl (30-matchups.css + 76-projections.css) ──
    Team names live in a flex header above the table so the five narrow data columns fit any
    phone; the win-probability bar sits under the names; the PROJECTED line under that. */
@@ -14880,6 +14887,32 @@ function lfPidFor(token, team, espnId, role){
   return null;
 }
 
+// Who a name in the play text is, from the GAME'S OWN box score (gcAthletes). The text gives
+// an initial and a surname — "B.Robinson" — and today's rosters are the wrong place to look
+// that up: Bijan and Brian Robinson are both Falcons now, and a game from an earlier season
+// was played by whoever was on the club then. The box score lists exactly the men who played.
+// Namesakes in one game are told apart by a two-letter lead when the text has one, then by
+// who handles the ball. Returns the box-score record ({id, name, team, pid, pos}) or null.
+function lfRosterHit(roster, tok, team, role){
+  if(!roster || !roster.bySur || !tok) return null;
+  const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(String(tok)); if(!m) return null;
+  const prefix=m[1].toLowerCase();
+  const sur=(typeof gcNameNorm==='function') ? gcNameNorm(m[2]) : String(m[2]).toLowerCase();
+  const pick=(list)=>{
+    let c=(list||[]).filter(r=>String(r.first||'').startsWith(prefix));
+    if(!c.length) c=(list||[]).filter(r=>String(r.first||'')[0]===prefix[0]);
+    if(c.length<2) return c[0]||null;
+    const pid=lfPickByRole(c.map(r=>({pid:r.id, pos:r.pos})), role);
+    return c.find(r=>r.id===pid) || c[0];
+  };
+  const tm=String(team||'').toUpperCase();
+  const own=pick(roster.bySur[`${tm}|${sur}`.toLowerCase()]);
+  if(own) return own;
+  // a defender, or a play filed under the other club: the same surname anywhere in the game
+  const all=[]; for(const k in roster.bySur){ if(k.slice(k.indexOf('|')+1)===sur) all.push.apply(all, roster.bySur[k]); }
+  return pick(all);
+}
+
 // ── What a play did, in fantasy stats ────────────────────────────────────────
 // The board's last play gives the type, the yardage and who was in it. That is enough to
 // say exactly which counting stats the play produced — and so, under any league's table,
@@ -14925,6 +14958,9 @@ function lfReadPlay(lp){
       const nm=String(a.name||''); const i=nm.indexOf(' '); const ln=i>0?nm.slice(i+1):nm;
       return (typeof gcNameNorm==='function') ? gcNameNorm(ln)===gcNameNorm(last) : ln.toLowerCase()===last.toLowerCase();
     });
+    // the game's box score first (a whole-game read hands it over as lp.roster)
+    const rh=lp.roster ? lfRosterHit(lp.roster, tok, lp.team, r) : null;
+    if(rh){ roles[r]=rh.pid || lfPidFor(`${String(rh.first||'').slice(0,2)}.${last}`, rh.team, rh.id, r) || null; return; }
     roles[r]=lfPidFor(tok, (hit&&hit.team)||lp.team, hit&&hit.id, r);
   });
   const nm=(role, tok)=>{
@@ -15086,6 +15122,7 @@ function lfIngestSummary(g, sum, hist){
   const eid=String(g.eid); let added=0; const now=Date.now();
   hist=!!hist;
   const mine=_lf.rows.filter(r=>r.eid===eid), byKey={}; mine.forEach(r=>{ byKey[r.key]=r; });   // this game's rows, looked up once
+  const roster=(typeof gcAthletes==='function') ? gcAthletes(sum) : null;                       // who played in THIS game
   plays.forEach((p,i)=>{
     if(typeof GC_PAUSE_KINDS!=='undefined' && GC_PAUSE_KINDS.has(p.kind)) return;   // the game feed shows the stoppages; this cross-game feed skips them
     const id=String(p.id||''); if(!id) return;
@@ -15096,7 +15133,7 @@ function lfIngestSummary(g, sum, hist){
       if(prev.src!=='sum') Object.assign(prev, { at:p.at||prev.at, q:p.q||prev.q, clock:p.clock||prev.clock, hs:p.hs!=null?p.hs:prev.hs, as:p.as!=null?p.as:prev.as, src:'sum' });
       return;
     }
-    const lp={ id, type:p.type, text:p.text, yds:p.yds, team:p.team, down:p.down, ddt:p.ddt, spot:p.spot, yte:p.yte, scoreValue, athletes:[] };
+    const lp={ id, type:p.type, text:p.text, yds:p.yds, team:p.team, down:p.down, ddt:p.ddt, spot:p.spot, yte:p.yte, scoreValue, athletes:[], roster };
     const read=lfReadPlay(lp);
     if(read.kind==='other' && !lp.text) return;
     // its place in time: just under the game's next play if the feed already has one, else its order in the game
@@ -55307,6 +55344,7 @@ var _laSwing = { memo:{}, busy:{} };
 const LA_SWING_WINDOW_GAP = 2*60*60*1000;   // idle longer than this between plays = a new window (Thursday → Sunday)
 const LA_SWING_KEY_MIN = 0.03;              // a play has to move the chance three points to be pinned
 const LA_SWING_KEYS = 6;
+const LA_SWING_BIG_MIN = 0.015;             // "every big play": anything that moved the chance a point and a half
 const LA_SWING_TTL_LIVE = 45*1000, LA_SWING_TTL_FINAL = 6*60*60*1000;
 
 // How much of a game is played at a given quarter and clock (the clock reads what is LEFT
@@ -55334,11 +55372,12 @@ function laSwingPlayEvents(sum, eid){
 }
 function _laSwingReadPlays(sum, eid){
   const plays=(typeof gcPlays==='function') ? gcPlays(sum) : [];
+  const roster=(typeof gcAthletes==='function') ? gcAthletes(sum) : null;   // names are read against the men who played in this game
   const out=[];
   plays.forEach(p=>{
     if(p.kind==='final'){ out.push({eid:String(eid), at:p.at||0, q:p.q, clock:p.clock, kind:'final', title:'Final', stats:{}, roles:{}}); return; }
     if(typeof GC_PAUSE_KINDS!=='undefined' && GC_PAUSE_KINDS.has(p.kind)) return;
-    const read=(typeof lfReadPlay==='function') ? lfReadPlay({id:p.id, type:p.type, text:p.text, yds:p.yds, team:p.team, athletes:[]}) : {kind:'other', title:p.text, stats:{}, roles:{}};
+    const read=(typeof lfReadPlay==='function') ? lfReadPlay({id:p.id, type:p.type, text:p.text, yds:p.yds, team:p.team, athletes:[], roster}) : {kind:'other', title:p.text, stats:{}, roles:{}};
     out.push({eid:String(eid), at:p.at||0, q:p.q, clock:p.clock, kind:read.kind, title:read.title, stats:read.stats||{}, roles:read.roles||{}, team:p.team||'', text:p.text||'', yds:Number(p.yds||0)});
   });
   return out;
@@ -55464,12 +55503,15 @@ function laSwingBuild(inp){
   // the swings: the plays that moved the chance most, pinned to the line
   const keys=series.filter(s=>s.pid && Math.abs(s.dp)>=LA_SWING_KEY_MIN)
     .sort((a,b)=>Math.abs(b.dp)-Math.abs(a.dp)).slice(0, LA_SWING_KEYS).sort((a,b)=>a.t-b.t);
-  keys.forEach(k=>{ k.i=series.indexOf(k); });   // where each swing sits on the scrubber
+  keys.forEach(k=>{ k.i=series.indexOf(k); k.key=true; });   // where each swing sits on the scrubber
+  // every big play, in the order it happened — the recap's longer list
+  const big=series.filter(s=>s.pid && Math.abs(s.dp)>=LA_SWING_BIG_MIN);
+  big.forEach(k=>{ if(k.i==null) k.i=series.indexOf(k); });
   const windows=laSwingWindows(series.map(s=>s.t));
   // the kickoff slates, for the axis: Thu 8pm · Sun 1pm · Sun 4pm · Sun 8pm · Mon 8pm
   const lastT=series[series.length-1].t;
   const slates=Array.from(new Set(kicks)).sort((a,b)=>a-b).filter(t=>t<=lastT);
-  return {series, keys, windows, slates, decided, t0, final:{mine:T.minePts, opp:T.oppPts, p}};
+  return {series, keys, big, windows, slates, decided, t0, final:{mine:T.minePts, opp:T.oppPts, p}};
 }
 
 // ── The picture ──────────────────────────────────────────────────────────────
@@ -55547,17 +55589,24 @@ function laSwingSVG(built, ctx){
 // The recap under the picture: the swings in the order they happened.
 function laSwingRecapHTML(built, names){
   if(!built.keys.length) return `<div class="la-swing-none">${built.series.length>1?'No single play moved the chance three points — a steady weekend.':'Nothing has happened yet.'}</div>`;
-  return `<div class="la-swing-recap">${built.keys.map(k=>{
+  const all=!!(typeof laState!=='undefined' && laState.swingAll) && (built.big||[]).length>built.keys.length;
+  const list=all ? built.big : built.keys;
+  const more=(built.big||[]).length-built.keys.length;
+  const row=(k)=>{
     const nm=(names && names[k.pid]) || '';
     const when=laSwingTickLabel(k.t);
-    const sign=(k.dp>0?'+':'−')+Math.round(Math.abs(k.dp)*100);
-    return `<div class="la-swing-row ${k.side==='mine'?'la-swing-mine':'la-swing-opp'} ${k.dp>0?'la-swing-up':'la-swing-dn'}">
-      <span class="clickable-player la-swing-hs" onclick="pcardOnclick(${JSON.stringify(k.pid)},'','')"><img class="la-swing-hsimg" src="${escAttr((typeof SLEEPER_HEADSHOT==='function')?SLEEPER_HEADSHOT(k.pid):'')}" alt="" onerror="this.style.visibility='hidden'"></span>
+    const pct=Math.abs(k.dp)*100;
+    const sign=(k.dp>0?'+':'−')+(pct<9.95 && all ? pct.toFixed(1) : String(Math.round(pct)));
+    return `<div class="la-swing-row ${k.side==='mine'?'la-swing-mine':'la-swing-opp'} ${k.dp>0?'la-swing-up':'la-swing-dn'}${all && k.key?' la-swing-keyrow':''}"${k.i!=null?` onclick="laSwingScrub(${k.i})" title="Show this moment on the chart"`:''}>
+      <span class="clickable-player la-swing-hs" onclick="event.stopPropagation();pcardOnclick(${JSON.stringify(k.pid)},'','')"><img class="la-swing-hsimg" src="${escAttr((typeof SLEEPER_HEADSHOT==='function')?SLEEPER_HEADSHOT(k.pid):'')}" alt="" onerror="this.style.visibility='hidden'"></span>
       <div class="la-swing-rtext"><b>${escHtml(k.title||nm||'Play')}</b><span class="la-swing-rsub">${escHtml(when)}${nm?` · ${escHtml(nm)}`:''} · ${k.delta>0?'+':''}${k.delta} pts</span></div>
       <span class="la-swing-dp">${sign}%</span>
     </div>`;
-  }).join('')}</div>`;
+  };
+  const btn = more>0 ? `<button class="btn btn-ghost btn-sm la-swing-more" onclick="laSwingAllToggle()">${all?`Show the ${built.keys.length} biggest only`:`Show all ${built.big.length} big plays`}</button>` : '';
+  return `<div class="la-swing-recap${all?' la-swing-recap-all':''}">${all?`<div class="la-swing-allnote">every play that moved the chance ${(LA_SWING_BIG_MIN*100).toFixed(1)} points or more, in order · the ${built.keys.length} biggest are marked</div>`:''}${list.map(row).join('')}${btn}</div>`;
 }
+function laSwingAllToggle(){ laState.swingAll=!laState.swingAll; if(typeof laRerenderKeepScroll==='function') laRerenderKeepScroll(); else if(typeof _laInsRerender==='function') _laInsRerender(); }
 
 // ── Feeding it from the analyzer ─────────────────────────────────────────────
 // The two line-ups, the week's board (which game each starter is in, and its state), the
@@ -55625,7 +55674,7 @@ function laSwingInputs(wk, a, b, o){
   [[mine,ptsA],[opp,ptsB]].forEach(([ids,pm2])=>ids.forEach(pid=>{
     const p=(typeof _laPidMeta==='function') ? _laPidMeta(meta, pid) : {id:pid};
     const adj=(typeof laAdjWeekProj==='function') ? laAdjWeekProj(p, wk, pm, dvp) : {adj:0};
-    proj[pid]=Number(adj.adj||0); teamOf[pid]=String(p.team||'').toUpperCase(); pos[pid]=String(p.pos||'').toUpperCase(); names[pid]=p.name||''; who[pid]={name:p.name||'', pos:pos[pid], team:teamOf[pid]};
+    proj[pid]=Number(adj.adj||0); teamOf[pid]=String((adj.past ? (adj.team||'') : p.team)||'').toUpperCase();   // an earlier season: the club he played for that week pos[pid]=String(p.pos||'').toUpperCase(); names[pid]=p.name||''; who[pid]={name:p.name||'', pos:pos[pid], team:teamOf[pid]};
     const tm=teamOf[pid]; const g=tm ? board[tm] : null;
     if(g && g.eid && !games[tm]){
       games[tm]={eid:String(g.eid), kick:g.date?Date.parse(g.date)||0:0, state:g.state, loaded:false};
@@ -55675,7 +55724,7 @@ function laSwingSectionHTML(wk, a, b, o){
     return `<div class="la-swing">${head('')}<div class="la-swing-wait">reading the week's board…</div></div>`;
   }
   const stamps=Object.keys(inp.games).map(k=>{ const c=(typeof _gcd!=='undefined'&&_gcd&&_gcd.sum)?_gcd.sum[inp.games[k].eid]:null; return c?c.at:0; }).join(',');
-  const sig=`${wk}|${a.roster_id}|${b.roster_id}|${a.points}|${b.points}|${stamps}|${inp.plays.length}`;
+  const sig=`${wk}|${a.roster_id}|${b.roster_id}|${a.points}|${b.points}|${stamps}|${inp.plays.length}|${Object.keys(inp.teamOf).map(k=>inp.teamOf[k]).join('')}|${Object.keys(inp.proj).reduce((s,k)=>s+inp.proj[k],0).toFixed(1)}`;
   let built=_laSwing.memo[sig];
   if(!built){ built=laSwingBuild(inp); _laSwing.memo={}; _laSwing.memo[sig]=built; }
   const last=built.series[built.series.length-1];

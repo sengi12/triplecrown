@@ -85,6 +85,32 @@ function lfPidFor(token, team, espnId, role){
   return null;
 }
 
+// Who a name in the play text is, from the GAME'S OWN box score (gcAthletes). The text gives
+// an initial and a surname — "B.Robinson" — and today's rosters are the wrong place to look
+// that up: Bijan and Brian Robinson are both Falcons now, and a game from an earlier season
+// was played by whoever was on the club then. The box score lists exactly the men who played.
+// Namesakes in one game are told apart by a two-letter lead when the text has one, then by
+// who handles the ball. Returns the box-score record ({id, name, team, pid, pos}) or null.
+function lfRosterHit(roster, tok, team, role){
+  if(!roster || !roster.bySur || !tok) return null;
+  const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(String(tok)); if(!m) return null;
+  const prefix=m[1].toLowerCase();
+  const sur=(typeof gcNameNorm==='function') ? gcNameNorm(m[2]) : String(m[2]).toLowerCase();
+  const pick=(list)=>{
+    let c=(list||[]).filter(r=>String(r.first||'').startsWith(prefix));
+    if(!c.length) c=(list||[]).filter(r=>String(r.first||'')[0]===prefix[0]);
+    if(c.length<2) return c[0]||null;
+    const pid=lfPickByRole(c.map(r=>({pid:r.id, pos:r.pos})), role);
+    return c.find(r=>r.id===pid) || c[0];
+  };
+  const tm=String(team||'').toUpperCase();
+  const own=pick(roster.bySur[`${tm}|${sur}`.toLowerCase()]);
+  if(own) return own;
+  // a defender, or a play filed under the other club: the same surname anywhere in the game
+  const all=[]; for(const k in roster.bySur){ if(k.slice(k.indexOf('|')+1)===sur) all.push.apply(all, roster.bySur[k]); }
+  return pick(all);
+}
+
 // ── What a play did, in fantasy stats ────────────────────────────────────────
 // The board's last play gives the type, the yardage and who was in it. That is enough to
 // say exactly which counting stats the play produced — and so, under any league's table,
@@ -130,6 +156,9 @@ function lfReadPlay(lp){
       const nm=String(a.name||''); const i=nm.indexOf(' '); const ln=i>0?nm.slice(i+1):nm;
       return (typeof gcNameNorm==='function') ? gcNameNorm(ln)===gcNameNorm(last) : ln.toLowerCase()===last.toLowerCase();
     });
+    // the game's box score first (a whole-game read hands it over as lp.roster)
+    const rh=lp.roster ? lfRosterHit(lp.roster, tok, lp.team, r) : null;
+    if(rh){ roles[r]=rh.pid || lfPidFor(`${String(rh.first||'').slice(0,2)}.${last}`, rh.team, rh.id, r) || null; return; }
     roles[r]=lfPidFor(tok, (hit&&hit.team)||lp.team, hit&&hit.id, r);
   });
   const nm=(role, tok)=>{
@@ -291,6 +320,7 @@ function lfIngestSummary(g, sum, hist){
   const eid=String(g.eid); let added=0; const now=Date.now();
   hist=!!hist;
   const mine=_lf.rows.filter(r=>r.eid===eid), byKey={}; mine.forEach(r=>{ byKey[r.key]=r; });   // this game's rows, looked up once
+  const roster=(typeof gcAthletes==='function') ? gcAthletes(sum) : null;                       // who played in THIS game
   plays.forEach((p,i)=>{
     if(typeof GC_PAUSE_KINDS!=='undefined' && GC_PAUSE_KINDS.has(p.kind)) return;   // the game feed shows the stoppages; this cross-game feed skips them
     const id=String(p.id||''); if(!id) return;
@@ -301,7 +331,7 @@ function lfIngestSummary(g, sum, hist){
       if(prev.src!=='sum') Object.assign(prev, { at:p.at||prev.at, q:p.q||prev.q, clock:p.clock||prev.clock, hs:p.hs!=null?p.hs:prev.hs, as:p.as!=null?p.as:prev.as, src:'sum' });
       return;
     }
-    const lp={ id, type:p.type, text:p.text, yds:p.yds, team:p.team, down:p.down, ddt:p.ddt, spot:p.spot, yte:p.yte, scoreValue, athletes:[] };
+    const lp={ id, type:p.type, text:p.text, yds:p.yds, team:p.team, down:p.down, ddt:p.ddt, spot:p.spot, yte:p.yte, scoreValue, athletes:[], roster };
     const read=lfReadPlay(lp);
     if(read.kind==='other' && !lp.text) return;
     // its place in time: just under the game's next play if the feed already has one, else its order in the game

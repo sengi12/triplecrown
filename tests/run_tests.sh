@@ -314,6 +314,7 @@ run_js_test test_nfl_playoffs   "NFL playoff picture: standings from results, di
 run_js_test test_draft_order    "Projected NFL draft order: record, strength of schedule and tiebreak order, playoff rounds, traded picks, team needs from play and contracts, the Advanced tab"
 run_js_test test_la_bracket     "LA playoff bracket: league format (spots, byes, round weeks), fixed vs re-seeded projection, Sleeper bracket once under way, the Standings card"
 run_js_test test_la_past_season "LA past seasons: each player's club, opponent, result and projection are that week's; planning tools move to next week during the hold; decided matchups read FINAL"
+run_js_test test_la_swing_roster "How it moved: play names read against the game's own box score (namesakes, players who changed clubs); the recap opens to every big play"
 run_js_test test_mcp_worker     "Cloudflare MCP worker: the bake, Streamable HTTP protocol, every tool byte-equal to the stdio server"
 
 # Step 4: Python tests

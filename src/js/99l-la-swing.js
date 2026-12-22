@@ -19,6 +19,7 @@ var _laSwing = { memo:{}, busy:{} };
 const LA_SWING_WINDOW_GAP = 2*60*60*1000;   // idle longer than this between plays = a new window (Thursday → Sunday)
 const LA_SWING_KEY_MIN = 0.03;              // a play has to move the chance three points to be pinned
 const LA_SWING_KEYS = 6;
+const LA_SWING_BIG_MIN = 0.015;             // "every big play": anything that moved the chance a point and a half
 const LA_SWING_TTL_LIVE = 45*1000, LA_SWING_TTL_FINAL = 6*60*60*1000;
 
 // How much of a game is played at a given quarter and clock (the clock reads what is LEFT
@@ -46,11 +47,12 @@ function laSwingPlayEvents(sum, eid){
 }
 function _laSwingReadPlays(sum, eid){
   const plays=(typeof gcPlays==='function') ? gcPlays(sum) : [];
+  const roster=(typeof gcAthletes==='function') ? gcAthletes(sum) : null;   // names are read against the men who played in this game
   const out=[];
   plays.forEach(p=>{
     if(p.kind==='final'){ out.push({eid:String(eid), at:p.at||0, q:p.q, clock:p.clock, kind:'final', title:'Final', stats:{}, roles:{}}); return; }
     if(typeof GC_PAUSE_KINDS!=='undefined' && GC_PAUSE_KINDS.has(p.kind)) return;
-    const read=(typeof lfReadPlay==='function') ? lfReadPlay({id:p.id, type:p.type, text:p.text, yds:p.yds, team:p.team, athletes:[]}) : {kind:'other', title:p.text, stats:{}, roles:{}};
+    const read=(typeof lfReadPlay==='function') ? lfReadPlay({id:p.id, type:p.type, text:p.text, yds:p.yds, team:p.team, athletes:[], roster}) : {kind:'other', title:p.text, stats:{}, roles:{}};
     out.push({eid:String(eid), at:p.at||0, q:p.q, clock:p.clock, kind:read.kind, title:read.title, stats:read.stats||{}, roles:read.roles||{}, team:p.team||'', text:p.text||'', yds:Number(p.yds||0)});
   });
   return out;
@@ -176,12 +178,15 @@ function laSwingBuild(inp){
   // the swings: the plays that moved the chance most, pinned to the line
   const keys=series.filter(s=>s.pid && Math.abs(s.dp)>=LA_SWING_KEY_MIN)
     .sort((a,b)=>Math.abs(b.dp)-Math.abs(a.dp)).slice(0, LA_SWING_KEYS).sort((a,b)=>a.t-b.t);
-  keys.forEach(k=>{ k.i=series.indexOf(k); });   // where each swing sits on the scrubber
+  keys.forEach(k=>{ k.i=series.indexOf(k); k.key=true; });   // where each swing sits on the scrubber
+  // every big play, in the order it happened — the recap's longer list
+  const big=series.filter(s=>s.pid && Math.abs(s.dp)>=LA_SWING_BIG_MIN);
+  big.forEach(k=>{ if(k.i==null) k.i=series.indexOf(k); });
   const windows=laSwingWindows(series.map(s=>s.t));
   // the kickoff slates, for the axis: Thu 8pm · Sun 1pm · Sun 4pm · Sun 8pm · Mon 8pm
   const lastT=series[series.length-1].t;
   const slates=Array.from(new Set(kicks)).sort((a,b)=>a-b).filter(t=>t<=lastT);
-  return {series, keys, windows, slates, decided, t0, final:{mine:T.minePts, opp:T.oppPts, p}};
+  return {series, keys, big, windows, slates, decided, t0, final:{mine:T.minePts, opp:T.oppPts, p}};
 }
 
 // ── The picture ──────────────────────────────────────────────────────────────
@@ -259,17 +264,24 @@ function laSwingSVG(built, ctx){
 // The recap under the picture: the swings in the order they happened.
 function laSwingRecapHTML(built, names){
   if(!built.keys.length) return `<div class="la-swing-none">${built.series.length>1?'No single play moved the chance three points — a steady weekend.':'Nothing has happened yet.'}</div>`;
-  return `<div class="la-swing-recap">${built.keys.map(k=>{
+  const all=!!(typeof laState!=='undefined' && laState.swingAll) && (built.big||[]).length>built.keys.length;
+  const list=all ? built.big : built.keys;
+  const more=(built.big||[]).length-built.keys.length;
+  const row=(k)=>{
     const nm=(names && names[k.pid]) || '';
     const when=laSwingTickLabel(k.t);
-    const sign=(k.dp>0?'+':'−')+Math.round(Math.abs(k.dp)*100);
-    return `<div class="la-swing-row ${k.side==='mine'?'la-swing-mine':'la-swing-opp'} ${k.dp>0?'la-swing-up':'la-swing-dn'}">
-      <span class="clickable-player la-swing-hs" onclick="pcardOnclick(${JSON.stringify(k.pid)},'','')"><img class="la-swing-hsimg" src="${escAttr((typeof SLEEPER_HEADSHOT==='function')?SLEEPER_HEADSHOT(k.pid):'')}" alt="" onerror="this.style.visibility='hidden'"></span>
+    const pct=Math.abs(k.dp)*100;
+    const sign=(k.dp>0?'+':'−')+(pct<9.95 && all ? pct.toFixed(1) : String(Math.round(pct)));
+    return `<div class="la-swing-row ${k.side==='mine'?'la-swing-mine':'la-swing-opp'} ${k.dp>0?'la-swing-up':'la-swing-dn'}${all && k.key?' la-swing-keyrow':''}"${k.i!=null?` onclick="laSwingScrub(${k.i})" title="Show this moment on the chart"`:''}>
+      <span class="clickable-player la-swing-hs" onclick="event.stopPropagation();pcardOnclick(${JSON.stringify(k.pid)},'','')"><img class="la-swing-hsimg" src="${escAttr((typeof SLEEPER_HEADSHOT==='function')?SLEEPER_HEADSHOT(k.pid):'')}" alt="" onerror="this.style.visibility='hidden'"></span>
       <div class="la-swing-rtext"><b>${escHtml(k.title||nm||'Play')}</b><span class="la-swing-rsub">${escHtml(when)}${nm?` · ${escHtml(nm)}`:''} · ${k.delta>0?'+':''}${k.delta} pts</span></div>
       <span class="la-swing-dp">${sign}%</span>
     </div>`;
-  }).join('')}</div>`;
+  };
+  const btn = more>0 ? `<button class="btn btn-ghost btn-sm la-swing-more" onclick="laSwingAllToggle()">${all?`Show the ${built.keys.length} biggest only`:`Show all ${built.big.length} big plays`}</button>` : '';
+  return `<div class="la-swing-recap${all?' la-swing-recap-all':''}">${all?`<div class="la-swing-allnote">every play that moved the chance ${(LA_SWING_BIG_MIN*100).toFixed(1)} points or more, in order · the ${built.keys.length} biggest are marked</div>`:''}${list.map(row).join('')}${btn}</div>`;
 }
+function laSwingAllToggle(){ laState.swingAll=!laState.swingAll; if(typeof laRerenderKeepScroll==='function') laRerenderKeepScroll(); else if(typeof _laInsRerender==='function') _laInsRerender(); }
 
 // ── Feeding it from the analyzer ─────────────────────────────────────────────
 // The two line-ups, the week's board (which game each starter is in, and its state), the
@@ -337,7 +349,7 @@ function laSwingInputs(wk, a, b, o){
   [[mine,ptsA],[opp,ptsB]].forEach(([ids,pm2])=>ids.forEach(pid=>{
     const p=(typeof _laPidMeta==='function') ? _laPidMeta(meta, pid) : {id:pid};
     const adj=(typeof laAdjWeekProj==='function') ? laAdjWeekProj(p, wk, pm, dvp) : {adj:0};
-    proj[pid]=Number(adj.adj||0); teamOf[pid]=String(p.team||'').toUpperCase(); pos[pid]=String(p.pos||'').toUpperCase(); names[pid]=p.name||''; who[pid]={name:p.name||'', pos:pos[pid], team:teamOf[pid]};
+    proj[pid]=Number(adj.adj||0); teamOf[pid]=String((adj.past ? (adj.team||'') : p.team)||'').toUpperCase();   // an earlier season: the club he played for that week pos[pid]=String(p.pos||'').toUpperCase(); names[pid]=p.name||''; who[pid]={name:p.name||'', pos:pos[pid], team:teamOf[pid]};
     const tm=teamOf[pid]; const g=tm ? board[tm] : null;
     if(g && g.eid && !games[tm]){
       games[tm]={eid:String(g.eid), kick:g.date?Date.parse(g.date)||0:0, state:g.state, loaded:false};
@@ -387,7 +399,7 @@ function laSwingSectionHTML(wk, a, b, o){
     return `<div class="la-swing">${head('')}<div class="la-swing-wait">reading the week's board…</div></div>`;
   }
   const stamps=Object.keys(inp.games).map(k=>{ const c=(typeof _gcd!=='undefined'&&_gcd&&_gcd.sum)?_gcd.sum[inp.games[k].eid]:null; return c?c.at:0; }).join(',');
-  const sig=`${wk}|${a.roster_id}|${b.roster_id}|${a.points}|${b.points}|${stamps}|${inp.plays.length}`;
+  const sig=`${wk}|${a.roster_id}|${b.roster_id}|${a.points}|${b.points}|${stamps}|${inp.plays.length}|${Object.keys(inp.teamOf).map(k=>inp.teamOf[k]).join('')}|${Object.keys(inp.proj).reduce((s,k)=>s+inp.proj[k],0).toFixed(1)}`;
   let built=_laSwing.memo[sig];
   if(!built){ built=laSwingBuild(inp); _laSwing.memo={}; _laSwing.memo[sig]=built; }
   const last=built.series[built.series.length-1];
