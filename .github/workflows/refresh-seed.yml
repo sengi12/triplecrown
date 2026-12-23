@@ -241,6 +241,19 @@ jobs:
           case ",$FORCE," in *,prospects,*) ARGS="--force" ;; esac
           python3 tools/refresh_prospect_board.py $ARGS 2>&1 | tail -12
 
+      # The drafts already held, pick by pick (nflverse draft_picks, one small CSV): what a
+      # past season's Draft Order page shows instead of a projection. The tool writes nothing
+      # when the picks are unchanged, and holds back a draft that is still being entered
+      # upstream, so it can ride every refresh. continue-on-error: a failed download keeps
+      # the file on disk and must not take the seed refresh down.
+      - name: Refresh draft results
+        if: steps.probe.outputs.stale == 'true' && github.event.inputs.dry_run != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/refresh_draft_picks.py 2>&1 | tail -12
+
       # Daily (on elapsed time — see the probe step; it used to be pinned to the 06:37 cron
       # slot, which mostly never arrived): re-crawl real Sleeper dynasty trades and re-fit the
       # tradesourced blend the League

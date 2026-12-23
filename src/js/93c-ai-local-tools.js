@@ -49,7 +49,7 @@ const TC_LOCAL_TOOL_HINT = ' Local app tools (instant): league_team{name} — an
   +'standings and playoff picture; app_data{path,find?} — browse ANY table the app holds (roots: nflverse — '
   +'every season’s team tables, tendencies and coaching payloads; inseason, leagues, snapshot, leaders, games, '
   +'season; and every section of the seed by name — seed, ecr, history, contracts, sos, coordinators, '
-  +'coach_records, additions, dynasty_values, trade_values, cfb, prospects, adv_weekly, betrayal (the Betrayal '
+  +'coach_records, additions, dynasty_values, trade_values, cfb, prospects, drafts (every NFL draft already held, pick by pick), adv_weekly, betrayal (the Betrayal '
   +'Index by season), def_weekly, ol_weekly, coaching). The app is in season: use these before saying data is not at hand.';
 
 function _ltNorm(s){ return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
@@ -362,6 +362,7 @@ function _ltRoots(){
     sumer:_ltG(()=>SUMER), sumer_seasons:_ltG(()=>SUMER_SEASONS),
     state:(typeof TC_SEASON!=='undefined')?TC_SEASON:null,
     prospects:_ltG(()=>PROSPECTS),
+    drafts:_ltG(()=>nflDraftsReadable()),
     adv_weekly:_ltBySeason('adv_weekly'), def_weekly:_ltBySeason('def_weekly'), ol_weekly:_ltBySeason('ol_weekly'),
     coaching:_ltBySeason('coaching_scheme'),
     betrayal:_ltBetrayal(),
@@ -401,6 +402,7 @@ async function _ltEnsureFor(path){
       await Promise.race([ensureNflverseSection(TC_APP_DATA_LAZY[root], /^\d{4}$/.test(seg||'')?seg:undefined), new Promise(r=>setTimeout(r, 6000))]);
     }
     if(root==='prospects' && typeof ensureProspectBoard==='function') await Promise.race([ensureProspectBoard(), new Promise(r=>setTimeout(r, 6000))]);
+    if(root==='drafts' && typeof ensureDraftResults==='function') await Promise.race([ensureDraftResults(), new Promise(r=>setTimeout(r, 6000))]);
     if(root==='cfb_logs' && typeof ensureCfbLogs==='function') await Promise.race([ensureCfbLogs(), new Promise(r=>setTimeout(r, 6000))]);
   }catch(e){}
 }

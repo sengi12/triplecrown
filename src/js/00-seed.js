@@ -62,5 +62,8 @@ const SEED_CFB_LOGS = {};
 // Next spring's draft class as a production board (tools/refresh_prospect_board.py): its own
 // small sidecar, fetched when the Draft Order page opens. Re-embedded by bake_seed.py.
 const SEED_PROSPECTS = {};
+// Every NFL draft that has been held (tools/refresh_draft_picks.py): round, pick, club, player.
+// A small sidecar fetched when a past season's Draft Order page opens. Re-embedded by bake_seed.py.
+const SEED_DRAFTS = {};
 // ═══ TRIPLECROWN_SEED_END ═══
 
