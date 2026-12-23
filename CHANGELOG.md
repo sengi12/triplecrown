@@ -6,6 +6,10 @@ this file is the merge history, newest first, one line per PR. Add a line when a
 
 Open work lives in [TODO.md](TODO.md).
 
+## 2026-12-23
+
+- feat(advanced): a finished season shows what happened — the Playoffs tab draws the bracket as played (every score, the conference champions, the Super Bowl) and the Draft Order tab lists the real draft, all seven rounds, each pick a player card; draft picks ship as a new sidecar (`seeds/triplecrown_seed.drafts.json`, `tools/refresh_draft_picks.py`) served over MCP and Ask as `drafts/` (#206)
+
 ## 2026-11-02
 
 - fix(refresh): the seed refresh finishes again — every run since 2026-10-29 was killed at the 90-minute timeout inside the OverTheCap contract-years crawl, because invalidating `contracts` also wiped the per-player page cache and sent ~800 pages to be fetched cold against a site that had slowed down; the cache now keeps the player pages (a deal that moved re-reads itself off its summary key), the crawl has a 15-minute budget and a breaker on refusals, a cache hit no longer waits out the politeness pause (five minutes of every run), and the scrape cache is saved even when a job is cancelled, so a run that hits the wall hands its pages to the next one instead of a cold start (#170)
