@@ -233,6 +233,7 @@ function renderContent(){
   // Single choke point for phase changes — keep view-specific chrome honest here.
   if(typeof syncAppChrome==='function') syncAppChrome();
   if(typeof tcNavNote==='function') tcNavNote();
+  if(typeof ldWindowSync==='function') ldWindowSync();   // the Leaders' Season list follows the league-wide week window
   if(typeof ktcGameState!=='undefined' && ktcGameState && ktcGameState.active
     && !(currentPhase==='Rankings' && rankScope==='all')
     && typeof stopKtcGame==='function'){

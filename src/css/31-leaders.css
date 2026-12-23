@@ -33,3 +33,14 @@
 /* A long stat label stacks its words, like the main rankings table's headers. */
 .ld-colh{display:inline-flex;flex-direction:column;align-items:flex-end;justify-content:flex-end;line-height:1.05;}
 .ld-hdr{align-items:flex-end;}
+/* the week card (Season mode): the sidebar's usual 200px holds the slider and its label, not a rail
+   of 18 week numbers — those come back once the panel is dragged past LD_CARD_MIN_W */
+.ld-weeks{padding:0 10px 6px;}
+.ld-weeks .week-range-card{margin:0;padding:8px 10px 8px;border-radius:10px;}
+.ld-weeks .week-range-label{font-size:11px;margin-bottom:6px;gap:6px;}
+.ld-weeks .week-range-label b{font-size:12px;}
+.ld-weeks .week-range-help{display:none;}
+.ld-weeks .wr-lock{width:22px;height:22px;}
+.ld-weeks-compact .dual-slider{height:26px;}
+.ld-weeks-compact .wr-week-rail{display:none;}
+.ld-weeks-compact .week-range-picked{font-size:10px;}

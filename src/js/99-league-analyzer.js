@@ -1587,6 +1587,7 @@ function renderLeagueAnalyzer(){
 // not jump to the top. Tab CHANGES scroll to the top on purpose (a new page).
 function laRerenderKeepScroll(){
   laState._keepScroll=true;
+  if(typeof ldWindowSync==='function') ldWindowSync();   // a week card in a lens moves the Leaders' window too
   if(typeof tcRerenderInPlace==='function') tcRerenderInPlace(()=>renderLeagueAnalyzer());
   else renderLeagueAnalyzer();
 }
