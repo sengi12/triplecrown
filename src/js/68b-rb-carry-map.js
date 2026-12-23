@@ -18,7 +18,7 @@ const _CM_LANE_NAMES=['Left end','Left tackle','Left guard','Middle','Right guar
 function _rbMapPlays(node, selWk){
   const out=[];
   for(const g of (node.games||[])){
-    if(selWk!=null ? g.wk!==Number(selWk) : !!(g.post || g.wk>18)) continue;   // the season is the regular season
+    if(!pcardGameInSel(g, selWk)) continue;   // a week, the window's weeks, or the regular season (never a playoff game)
     for(const p of (g.plays||[])){
       const f=+p[2]||0;
       out.push({wk:g.wk, opp:g.opp||'', lane:Math.max(0,Math.min(6,+p[0]||0)), yds:Math.round(+p[1]||0),

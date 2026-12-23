@@ -1144,6 +1144,11 @@ function renderPcardSeason(season, rows, pos){
   }).join('');
   // Season in progress? (declared before bodyRows — the live-week marker reads it)
   const live = (typeof tcIsLiveSeason==='function') && tcIsLiveSeason(season);
+  // The shared week window (64b-pcard-weeks.js): the rows outside it dim, and the totals
+  // row and the badges are built from the rows inside it. No window: every row, as ever.
+  const win = (typeof pcardWeekWindow==='function') ? pcardWeekWindow(season) : null;
+  const winRows = win ? rows.filter(r=>win.has(r.wk)) : rows;
+  const outCls = (r)=> (win && !win.has(r.wk)) ? ' pcard-out-row' : '';
   const bodyRows = rows.map(r=>{
     if(r.bye){
       // A missed game keeps its opponent (a wall of "DNP" said nothing); snaps read 0 and the
@@ -1161,7 +1166,7 @@ function renderPcardSeason(season, rows, pos){
       const rowTitle = r.future ? 'Upcoming game'
         : r.dnp ? 'Did not play (inactive / injured) — not counted in the consistency grade'
         : 'Bye week';
-      return `<tr class="${r.dnp?'pcard-dnp-row':''}${r.future?'pcard-future-row':''}"><td class="pcard-wk">${r.wk}</td><td class="pcard-opp" title="${rowTitle}">${oppCell}</td>${spans}</tr>`;
+      return `<tr class="${r.dnp?'pcard-dnp-row':''}${r.future?'pcard-future-row':''}${outCls(r)}"><td class="pcard-wk">${r.wk}</td><td class="pcard-opp" title="${rowTitle}">${oppCell}</td>${spans}</tr>`;
     }
     const ctx={ fpts:r.fpts, snp:r.snp, rank:r.rank };
     const vals=pcardRowValues(pos, r.stats, ctx);
@@ -1187,11 +1192,11 @@ function renderPcardSeason(season, rows, pos){
       : '–';
     // The current week's game, while the season runs, is live data that will still move.
     const isLiveWk = live && typeof TC_SEASON!=='undefined' && r.wk===Number(TC_SEASON.week) && TC_SEASON.phase==='regular';
-    return `<tr class="${isLiveWk?'pcard-live-row':''}"><td class="pcard-wk">${r.wk}${isLiveWk?'<span class="pcard-live-dot" title="This week is in progress — numbers still moving"></span>':''}</td><td class="pcard-opp ${r.isAway?'away':'home'}">${oppTxt}</td>${cells}</tr>`;
+    return `<tr class="${isLiveWk?'pcard-live-row':''}${outCls(r)}"><td class="pcard-wk">${r.wk}${isLiveWk?'<span class="pcard-live-dot" title="This week is in progress — numbers still moving"></span>':''}</td><td class="pcard-opp ${r.isAway?'away':'home'}">${oppTxt}</td>${cells}</tr>`;
   }).join('');
   // Season totals row (uncolored, bold) — counting stats summed, rates recomputed, LNG maxed.
   let totalsRow='';
-  const tot=pcardSeasonTotals(rows, pos);
+  const tot=pcardSeasonTotals(winRows, pos);
   if(tot){
     const tcells = schema.cols.map((c,i)=>{
       const prev=schema.cols[i-1]; const sep=(prev&&prev.grp!==c.grp)?'<td></td>':'';
@@ -1203,14 +1208,17 @@ function renderPcardSeason(season, rows, pos){
         value: display,
         source: 'player_card_total',
         statKey: c.key,
-        context: `${season} season total`,
+        context: win ? `${season} ${win.label} total` : `${season} season total`,
         player: notePlayer,
         team: notePlayer && notePlayer.team,
       }, 'note-tag-hit');
       return sep+`<td class="pcard-cell pcard-total-cell">${body}</td>`;
     }).join('');
     totalsRow = `<tr class="pcard-total-row"><td class="pcard-wk">TOT</td>
-      <td class="pcard-opp">${tot._games}g</td>${tcells}</tr>`;
+      <td class="pcard-opp"${win?` title="${escAttr(`${tot._games} game${tot._games===1?'':'s'} played in ${win.label}`)}"`:''}>${tot._games}g</td>${tcells}</tr>`;
+  } else if(win){
+    // A window with none of his games in it: say so where the totals would be.
+    totalsRow = `<tr class="pcard-total-row"><td class="pcard-wk">TOT</td><td class="pcard-opp">0g</td><td class="pcard-cell pcard-total-cell pcard-total-none" colspan="${schema.cols.length + schema.group.length - 1}">no games played in ${escHtml(win.label)}</td></tr>`;
   }
   // Season in progress: say so, and show how the line tracks the user's frozen projection.
   const liveTag = live ? ` <span class="pcard-live-tag" title="Season in progress — through this team's last game">thru wk ${(typeof tcPlayedWeeks==='function')?tcPlayedWeeks(notePlayer && notePlayer.team):completedWeeks()}</span>` : '';
@@ -1226,7 +1234,7 @@ function renderPcardSeason(season, rows, pos){
   _pcardLastPace = paceLine;
   if(paceLine && document.getElementById('pcardVsProj')) paceLine='';
   return `<div class="pcard-season">
-    <div class="pcard-season-title">${season}${liveTag}${pcardSeasonTeamTag(rows)}${pcardFptsPerGameBadge(rows, pos)}${pcardSeasonConsistencyBadge(rows, pos)}</div>${paceLine}
+    <div class="pcard-season-title">${season}${liveTag}${pcardSeasonTeamTag(rows)}${win?pcardWeekTagHTML(win, 'Totals, pts/g and the consistency grade'):''}${pcardFptsPerGameBadge(winRows, pos, win&&win.label)}${pcardSeasonConsistencyBadge(winRows, pos, win&&win.label)}</div>${paceLine}
     <div class="pcard-table-scroll"><table class="pcard-table">
       <thead>
         <tr><th></th><th></th>${grpCells}</tr>
@@ -1281,7 +1289,9 @@ function pcardSeasonConsistency(rows, pos){
   return { grade, benchmark, hits, n, rate, skipped };
 }
 
-function pcardFptsPerGameBadge(rows, pos){
+// `scope` names the stretch the rows were cut to ("weeks 11–16") when the shared week window
+// is on; the badge then says so, and grades the games inside it.
+function pcardFptsPerGameBadge(rows, pos, scope){
   const benchmark = pcardConsistencyBenchmarkForPos(pos);
   if(!Number.isFinite(benchmark)) return '';
   const vals = (rows||[])
@@ -1289,14 +1299,14 @@ function pcardFptsPerGameBadge(rows, pos){
     .map(r=>Number(r.fpts));
   if(vals.length < 2) return '';
   const avg = vals.reduce((a,b)=>a+b,0) / vals.length;
-  const tip = `FPTS/game (games played only, current scoring): ${avg.toFixed(2)} pts/game over ${vals.length} games.`;
+  const tip = `FPTS/game (games played only, current scoring): ${avg.toFixed(2)} pts/game over ${vals.length} games${scope?` in ${scope}`:''}.`;
   return ` <span class="pcard-cons-badge pcard-fptsg" title="${escAttr(tip)}">${avg.toFixed(1)} pts/g</span>`;
 }
 
-function pcardSeasonConsistencyBadge(rows, pos){
+function pcardSeasonConsistencyBadge(rows, pos, scope){
   const c = pcardSeasonConsistency(rows, pos);
   if(!c) return '';
-  const tip = `Consistency grade from benchmark hits (games played only): ${c.hits}/${c.n} games (${(c.rate*100).toFixed(1)}%) at or above ${c.benchmark.toFixed(1)} points under the scoring shown on this card.${c.skipped?` ${c.skipped} game${c.skipped>1?'s':''} under ${PCARD_CONSISTENCY_MIN_SNAPS} snaps excluded.`:''}`;
+  const tip = `Consistency grade from benchmark hits (games played only${scope?`, ${scope}`:''}): ${c.hits}/${c.n} games (${(c.rate*100).toFixed(1)}%) at or above ${c.benchmark.toFixed(1)} points under the scoring shown on this card.${c.skipped?` ${c.skipped} game${c.skipped>1?'s':''} under ${PCARD_CONSISTENCY_MIN_SNAPS} snaps excluded.`:''}`;
   return ` <span class="pcard-cons-badge pcard-cons-${c.grade}" title="${escAttr(tip)}">Consistency ${c.grade}</span>`;
 }
 

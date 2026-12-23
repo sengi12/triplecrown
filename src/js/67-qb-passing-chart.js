@@ -130,7 +130,9 @@ function _qbPassingSVG(chart, playerName, season, metric, notePlayer){
   const parts=[];
   parts.push(`<svg viewBox="0 0 ${W} ${H}" class="qpc-svg" role="img" aria-label="QB passing chart">`);
   parts.push(`<rect width="${W}" height="${H}" fill="#101214"/>`);
-  parts.push(`<text x="24" y="28" fill="#fff" font-size="20" font-weight="800">${playerName.toUpperCase()} <tspan fill="#9aa0a6" font-size="13" font-weight="600">/ ${(typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(season))?season+' THRU WEEK '+((typeof tcPlayedWeeks==='function')?tcPlayedWeeks():completedWeeks()):season+' REGULAR SEASON'}</tspan></text>`);
+  const caption = chart._label ? `${season} ${String(chart._label).toUpperCase()}`
+    : ((typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(season))?season+' THRU WEEK '+((typeof tcPlayedWeeks==='function')?tcPlayedWeeks():completedWeeks()):season+' REGULAR SEASON');
+  parts.push(`<text x="24" y="28" fill="#fff" font-size="20" font-weight="800">${playerName.toUpperCase()} <tspan fill="#9aa0a6" font-size="13" font-weight="600">/ ${caption}</tspan></text>`);
   parts.push(`<text x="24" y="48" fill="#9aa0a6" font-size="12">${MET.label} by throw zone (nflverse)</text>`);
 
   for(let r=0;r<4;r++){
@@ -186,6 +188,31 @@ function _qbPassingSVG(chart, playerName, season, metric, notePlayer){
   return parts.join('');
 }
 
+// The shared week window's games combined into a season-shaped chart. Attempts, yards and
+// touchdowns add, cell by cell and in the totals; a rating does not. Each weekly cell carries
+// its attempts, so the window's cell rating is the attempts-weighted mean of the weekly
+// ratings; Comp % weighted the same way is exactly Σcmp/Σatt. The season passer rating is
+// the weighted mean too (the weekly totals carry no completions to rebuild it) and the tile
+// says so; the league average in each cell stays the season's, as a single game's does. The
+// league ranks are a season's or a week's — the window shows none.
+function _qbWindowChart(chart, games, win){
+  const zones={};
+  for(const depth in (chart.zones||{})){
+    zones[depth]={};
+    for(const loc in chart.zones[depth]){
+      const cells=games.map(g=>((g.zones||{})[depth]||{})[loc]).filter(Boolean);
+      zones[depth][loc]={ rating:pcardWAvg(cells,'rating','attempts'), attempts:pcardWSum(cells,'attempts')||0,
+        yards:pcardWSum(cells,'yards'), td:pcardWSum(cells,'td'), league_avg:(chart.zones[depth][loc]||{}).league_avg };
+    }
+  }
+  const T=games.map(g=>g.totals||{});
+  const scrambles=pcardWSum(T,'scrambles'), dropbacks=pcardWSum(T,'dropbacks');
+  const totals={ attempts:pcardWSum(T,'attempts')||0, yards:pcardWSum(T,'yards'), td:pcardWSum(T,'td'), int:pcardWSum(T,'int'),
+    comp_pct:pcardWAvg(T,'comp_pct','attempts'), passer_rating:pcardWAvg(T,'passer_rating','attempts'),
+    scrambles, dropbacks, scramble_rate:(dropbacks>0 && scrambles!=null) ? Math.round(scrambles/dropbacks*1000)/10 : null,
+    rk:{}, _window:true, _games:games.length };
+  return { team:chart.team, totals, zones, _label:`${win.label} · ${games.length} game${games.length===1?'':'s'}`, _window:win };
+}
 function renderPcardQbPassing(pid){
   const norm=_pcardQbNorm(pid);
   const seasons=pcardQbPassingSeasons(norm);
@@ -197,9 +224,13 @@ function renderPcardQbPassing(pid){
   _pcardGameReset(norm);
   const _games=pcardWeeklyGames('qb_passing_weekly', norm, season);
   _pcardDefaultGame('qbpass', _games, season);
-  const _selWk=_games ? (pcardChartGame.qbpass!=null?pcardChartGame.qbpass:null) : null;
-  const _game=_games && _selWk!=null ? _games.find(g=>g.wk===_selWk) : null;
-  if(_game){
+  // Season, one game, or the shared week window's games combined (64b-pcard-weeks.js).
+  const _ch=pcardChartSel('qbpass', _games, season);
+  const _selWk=_ch.sel, _mapSel=pcardMapSel(_ch), _onWin=_ch.sel===PCARD_WIN;
+  const _game=(_games && _selWk!=null && !_onWin) ? _games.find(g=>g.wk===_selWk) : null;
+  if(_onWin){
+    chart=_qbWindowChart(chart, _ch.games, _ch.win);
+  } else if(_game){
     // One game, season-shaped: each cell borrows the SEASON league average —
     // a single game is read against the stable baseline, not against itself.
     const zones={};
@@ -219,7 +250,7 @@ function renderPcardQbPassing(pid){
   const notePlayer = noteTargetFromArgs(pid, 'QB', p.team||chart.team||'');
   const t=chart.totals||{};
   const seasonBtns=seasons.map(s=>`<button class="rt-season-btn ${String(s)===season?'active':''}" onclick="setPcardQbPassingSeason('${s}')">${_pcardSeasonChipText(s, !!_games)}</button>`).join('')
-    + (_games ? _pcardGameChips('qbpass', _games, _selWk, chart.team) : '');
+    + (_games ? _pcardGameChips('qbpass', _games, _selWk, chart.team, season) : '');
   if(!QB_ZONE_METRICS[pcardQbMetric]) pcardQbMetric='rating';
   let metric=pcardQbMetric;
   if(!_qbMetricKnown(chart, metric)) metric='rating';   // older seed without yards/TD
@@ -238,8 +269,9 @@ function renderPcardQbPassing(pid){
   const hasMap=!!(_wnode && typeof qbPassMapBlock==='function' && typeof _tmHasPlays==='function' && _tmHasPlays(_wnode));
   const mapOn=hasMap && _selWk!=null && pcardQbView==='map';   // the map is per game; Season is the zone chart
   const live=(typeof tcIsLiveSeason==='function') && tcIsLiveSeason(season);
-  const mapLabel=_game ? `Week ${_game.wk}${_game.opp?` · ${_game.opp}`:''}` : (live?'Season to date':'Season');
-  const mapTag=(typeof noteTagAttrs==='function') ? (meta)=>noteTagAttrs(Object.assign({source:'qb_passing_chart', context:`${season} passing chart${_selWk!=null?` · week ${_selWk}`:''}`, player:notePlayer, team:notePlayer.team, relevance:'QB'}, meta)) : null;
+  const mapLabel=_game ? `Week ${_game.wk}${_game.opp?` · ${_game.opp}`:''}` : (_onWin ? chart._label : (live?'Season to date':'Season'));
+  const _scope=_onWin ? ` · ${_ch.win.label}` : (_selWk!=null?` · week ${_selWk}`:'');
+  const mapTag=(typeof noteTagAttrs==='function') ? (meta)=>noteTagAttrs(Object.assign({source:'qb_passing_chart', context:`${season} passing chart${_scope}`, player:notePlayer, team:notePlayer.team, relevance:'QB'}, meta)) : null;
   const viewBtns=hasMap ? `<span class="tm-view"><button class="rt-metric-btn ${mapOn?'active':''}" title="${_selWk==null?'Pick a game — the map is drawn one game at a time; Season is the zone view':'Every attempt drawn at its depth and side'}" ${_selWk==null?'disabled':''} onclick="setPcardQbView('map')">Map</button><button class="rt-metric-btn ${mapOn?'':'active'}" title="Attempts binned by zone, rated against the league" onclick="setPcardQbView('zones')">Zones</button></span>` : '';
   const summary=`<div class="rt-summary">${noteWrapHtml(`${t.attempts||0} located attempts`, { label:'Located Attempts', value:String(t.attempts||0), source:'qb_passing_chart', statKey:'attempts', context:`${season} passing chart`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}${mapOn?'':` · threshold ±${QB_PASS_THRESH.toFixed(0)} vs league avg`}</div>`;
 
@@ -250,24 +282,24 @@ function renderPcardQbPassing(pid){
     </div>
     ${hasMap?`<div class="rt-head rt-viewrow"><div class="rt-metrics">${viewBtns}</div>${summary}</div>`:''}
     ${(hasMap && !mapOn)?`<div class="rt-head rt-metricrow"><div class="rt-metrics">${metricBtns}</div></div>`:''}
-    ${mapOn ? qbPassMapBlock(name, _wnode, season, _selWk, mapLabel, mapTag) : _qbPassingSVG(chart, name, season, metric, notePlayer)}
+    ${mapOn ? qbPassMapBlock(name, _wnode, season, _mapSel, mapLabel, mapTag) : _qbPassingSVG(chart, name, season, metric, notePlayer)}
     ${mapOn ? '' : (metric==='rating' ? `<div class="qpc-legend">
       <span><i style="background:#2fae4e"></i>Better than average</span>
       <span><i style="background:#d8a51d"></i>Within average</span>
       <span><i style="background:#d33b2f"></i>Worse than average</span>
     </div>` : `<div class="qpc-legend"><span class="qpc-heat-key"></span>lighter = more ${QB_ZONE_METRICS[metric].short.toLowerCase()} from that zone</div>`)}
     <div class="qpc-totals">
-      <div class="qpc-tile"><label>Passer Rating</label><b>${noteWrapHtml(escHtml(_qbNum(t.passer_rating,1)), { label:'Passer Rating', value:_qbNum(t.passer_rating,1), source:'qb_passing_chart', statKey:'passer_rating', context:`${season} passing chart`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</b>${_rk('passer_rating')}</div>
+      <div class="qpc-tile"${t._window?` title="${escAttr(`${pcardWeekLabelCap(_ch.win)}: the attempts-weighted mean of his ${t._games} weekly ratings — the weekly totals carry no completions to rebuild one rating from`)}"`:''}><label>Passer Rating</label><b>${noteWrapHtml(escHtml(_qbNum(t.passer_rating,1)), { label:'Passer Rating', value:_qbNum(t.passer_rating,1), source:'qb_passing_chart', statKey:'passer_rating', context:`${season} passing chart`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</b>${_rk('passer_rating')}</div>
       <div class="qpc-tile"><label>Comp %</label><b>${noteWrapHtml(escHtml(_qbNum(t.comp_pct,1)), { label:'Completion Percentage', value:_qbNum(t.comp_pct,1), source:'qb_passing_chart', statKey:'comp_pct', context:`${season} passing chart`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</b>${_rk('comp_pct')}</div>
       <div class="qpc-tile"><label>Yards</label><b>${noteWrapHtml(escHtml(t.yards!=null?Number(t.yards).toLocaleString():'—'), { label:'Passing Yards', value:t.yards!=null?Number(t.yards).toLocaleString():'—', source:'qb_passing_chart', statKey:'yards', context:`${season} passing chart`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</b>${_rk('yards')}</div>
       <div class="qpc-tile"><label>TD/INT</label><b>${noteWrapHtml(escHtml(tdInt), { label:'TD/INT', value:tdInt, source:'qb_passing_chart', statKey:'td_int', context:`${season} passing chart`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</b>${_rk('td')}</div>
       ${t.scramble_rate!=null ? `<div class="qpc-tile" title="Scrambles per dropback (${t.scrambles||0} of ${t.dropbacks||0})"><label>Scramble %</label><b>${noteWrapHtml(escHtml(_qbNum(t.scramble_rate,1)+'%'), { label:'Scramble Rate', value:_qbNum(t.scramble_rate,1)+'%', source:'qb_passing_chart', statKey:'scramble_rate', context:`${season} passing chart`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</b>${_rk('scramble_rate')}</div>` : ''}
       <div class="qpc-tile" title="Located pass attempts (excludes sacks &amp; 2-pt)"><label>Attempts</label><b>${noteWrapHtml(escHtml(t.attempts!=null?t.attempts:'—'), { label:'Located Attempts', value:t.attempts!=null?t.attempts:'—', source:'qb_passing_chart', statKey:'attempts', context:`${season} passing chart`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</b></div>
     </div>
-    ${pcardQbDuressHTML(_game, _games, season, notePlayer)}
-    ${(typeof pcardNgsStrip==='function') ? pcardNgsStrip('qb', norm, season, _selWk) : ''}
-    ${pcardQbChartingBand(norm, season, notePlayer)}
-    <div class="pcard-src">All data provided by nflverse.${(typeof ngsChartLink==='function' && _wnode) ? ngsChartLink(_wnode, name, season, _selWk) : ''}</div>
+    ${pcardQbDuressHTML(_game, _onWin ? _ch.games : _games, season, notePlayer, _onWin ? _ch.win.label : null)}
+    ${(typeof pcardNgsStrip==='function') ? pcardNgsStrip('qb', norm, season, _mapSel) : ''}
+    ${_onWin ? '' : pcardQbChartingBand(norm, season, notePlayer)}
+    <div class="pcard-src">All data provided by nflverse.${_onWin?` ${pcardWeekLabelCap(_ch.win)}: the games inside the week slider’s window — attempts, yards and touchdowns added, ratings weighted by attempts; the league ranks and the season’s accuracy charting are left out (they are a season’s or a week’s).`:''}${(typeof ngsChartLink==='function' && _wnode) ? ngsChartLink(_wnode, name, season, pcardOneWeek(_ch)) : ''}</div>
   </div>`;
 }
 
@@ -349,7 +381,7 @@ function _qbPfrSum(games){
   (games||[]).forEach(g=>{ const p=g.duress&&g.duress.pfr; if(!p) return; n++; keys.forEach(k=>{ if(p[k]!=null) s[k]=(s[k]||0)+p[k]; }); });
   return n?s:null;
 }
-function pcardQbDuressHTML(game, games, season, notePlayer){
+function pcardQbDuressHTML(game, games, season, notePlayer, scope){
   const src = game ? game.duress : null;
   if(game ? !src : !(games||[]).some(g=>g.duress)) return '';
   const pick=(k)=> game ? (src[k]||null) : _qbDuressSum(games, k);
@@ -364,7 +396,7 @@ function pcardQbDuressHTML(game, games, season, notePlayer){
     ? `PFR pressures <b>${pfr.pressured!=null?pfr.pressured:'—'}</b>${pct!=null?` <span class="qpc-dz-pct">(${pct}% of dropbacks)</span>`:''} · blitzed <b>${pfr.blitzed!=null?pfr.blitzed:'—'}</b> · hurried <b>${pfr.hurried!=null?pfr.hurried:'—'}</b> · hit <b>${pfr.hit!=null?pfr.hit:'—'}</b> · sacked <b>${pfr.sacked!=null?pfr.sacked:'—'}</b> · bad throws <b>${pfr.bad_throws!=null?pfr.bad_throws:'—'}</b> · drops <b>${pfr.drops!=null?pfr.drops:'—'}</b>`
     : `<span class="qpc-dz-muted">PFR's pressure counts (hurries included) post within a day of the game</span>`;
   return `<div class="qpc-duress">
-    <div class="qpc-dz-head"><span class="la-ins-lbl">UNDER DURESS${game?` · WK ${game.wk}${game.opp?' vs '+escHtml(game.opp):''}`:' · SEASON TO DATE'}</span><span class="qpc-dz-sub">${dbAll} dropbacks by what the defense did${(typeof tcInfoBtn==='function')?' '+tcInfoBtn('qbduress','About these splits'):''}</span></div>
+    <div class="qpc-dz-head"><span class="la-ins-lbl">UNDER DURESS${game?` · WK ${game.wk}${game.opp?' vs '+escHtml(game.opp):''}`:(scope?` · ${escHtml(String(scope).toUpperCase())}`:' · SEASON TO DATE')}</span><span class="qpc-dz-sub">${dbAll} dropbacks by what the defense did${(typeof tcInfoBtn==='function')?' '+tcInfoBtn('qbduress','About these splits'):''}</span></div>
     <div class="qpc-dz-scroll"><table class="qpc-dz"><thead><tr><th></th><th>Cmp/Att</th><th class="dz-pct">Cmp%</th><th>Yds</th><th>TD</th><th>INT</th><th>Sk</th><th>Rtg</th></tr></thead><tbody>
       ${row('Clean pocket', clean, 'Dropbacks with no hit and no sack')}
       ${row('Under pressure', pressured, 'Pressured dropbacks — in public play-by-play a pressure is one that ends in a hit or a sack (a hurry leaves no trace until PFR\'s count below). Cmp/Att counts throws only; a sack is in the Sk column')}

@@ -115,6 +115,24 @@ function _ttView(node, selWk){
   const se=node.season||{};
   return { zones:se.zones||{}, tgt:se.tgt, rec:se.rec, yds:se.yds, td:se.td, yac:se.yac, epa:se.epa, fd:se.fd, rk:se.rk||{}, label:'Season to date' };
 }
+// The window's view: the games inside the shared week window combined. Targets, catches,
+// yards, touchdowns, YAC, EPA and first downs add, zone by zone; the league ranks are a
+// season's or a week's and do not, so the window carries none.
+function _ttWindowView(games, win){
+  const KEYS=['tgt','rec','yds','td','yac','epa','fd'];
+  const zones={}, t={}, seen={};
+  for(const g of (games||[])){
+    for(const k of KEYS){ if(g[k]!=null){ t[k]=(t[k]||0)+(Number(g[k])||0); seen[k]=true; } }
+    for(const d in (g.zones||{})) for(const l in g.zones[d]){
+      const z=g.zones[d][l]; if(!z) continue;
+      const o=(zones[d]||(zones[d]={}))[l]||(zones[d][l]={tgt:0,rec:0,yds:0,td:0,yac:0,epa:0,fd:0});
+      for(const k of KEYS) o[k]+=Number(z[k])||0;
+    }
+  }
+  const v={zones, rk:{}, label:`${pcardWeekLabelCap(win)} · ${games.length} game${games.length===1?'':'s'}`, window:win};
+  for(const k of KEYS) v[k]=seen[k] ? t[k] : null;
+  return v;
+}
 // Metrics for the target chart — volume, like the route tree (heat by the player's own busiest zone).
 const TT_METRICS = {
   catch:{short:'Catches', key:null,  unit:''},        // rec / tgt, yards + TD under it
@@ -140,10 +158,13 @@ function _renderTargetTree(pid, node, season, seasonBtns, hasTree){
   const norm=_pcardNorm(pid);
   const games=(node.games||[]).length ? node.games : null;
   _pcardDefaultGame('routes', games, season);
-  const selWk=games ? (pcardChartGame.routes!=null?pcardChartGame.routes:null) : null;
-  const v=_ttView(node, selWk);
+  // Season, one game, or the shared week window's games combined (64b-pcard-weeks.js).
+  const ch=pcardChartSel('routes', games, season);
+  const selWk=ch.sel, mapSel=pcardMapSel(ch);
+  const v=(ch.sel===PCARD_WIN) ? _ttWindowView(ch.games, ch.win) : _ttView(node, selWk);
   const live=(typeof tcIsLiveSeason==='function') && tcIsLiveSeason(season);
   if(selWk==null && !live) v.label='Season';
+  const scope = ch.sel===PCARD_WIN ? ` · ${ch.win.label}` : (selWk!=null ? ` · week ${selWk}` : '');
   const MET=TT_METRICS[pcardTargetMetric]||TT_METRICS.catch;
   // Map (every target drawn — the default, in 66b), Zones (the binned chart), and Tree
   // when the season has his charted route tree (the classic route tree in this file).
@@ -151,7 +172,7 @@ function _renderTargetTree(pid, node, season, seasonBtns, hasTree){
   const viewBtns=_pcardRouteViewBtns(mapOn?'map':'zones', hasTree, selWk!=null);
   const notePlayer=(typeof noteTargetFromArgs==='function') ? noteTargetFromArgs(pid, pcardState&&pcardState.posc, pcardState&&pcardState.team) : null;
   const team=(notePlayer&&notePlayer.team)||node.team||'';
-  const ctx=`${season} target chart${selWk!=null?` · week ${selWk}`:''}`;
+  const ctx=`${season} target chart${scope}`;
   const tag=(meta)=>(typeof noteTagAttrs==='function') ? noteTagAttrs(Object.assign({source:'target_chart', context:ctx, player:notePlayer, team, relevance:'WR,TE,RB,QB'}, meta)) : '';
   const wrap=(html, meta)=>(typeof noteWrapHtml==='function') ? noteWrapHtml(html, Object.assign({source:'target_chart', context:ctx, player:notePlayer, team}, meta), 'note-tag-hit') : html;
   // The QB chart's field: trapezoid rows deep / intermediate / short / behind, +20 / +10 / LOS.
@@ -210,14 +231,14 @@ function _renderTargetTree(pid, node, season, seasonBtns, hasTree){
   const tile=(label, val, key, rkKey)=>`<div class="qpc-tile"><label>${label}</label><b>${wrap(escHtml(val), {label, value:String(val), statKey:key})}</b>${(typeof pcardRankTag==='function' && rkKey)?pcardRankTag(rk, rkKey, (pcardState&&pcardState.posc)||node.pos):''}</div>`;
   return `<div class="rt-wrap">
     <div class="rt-head">
-      <div class="rt-seasons">${seasonBtns||''}${games?_pcardGameChips('routes', games, selWk, team):''}</div>
+      <div class="rt-seasons">${seasonBtns||''}${games?_pcardGameChips('routes', games, selWk, team, season):''}</div>
     </div>
     <div class="rt-head rt-viewrow">
       <div class="rt-metrics">${viewBtns}</div>
       <div class="rt-summary">${wrap(`${v.tgt||0} targets`, {label:'Targets', value:String(v.tgt||0), statKey:'targets'})}${live?` <span class="tt-badge" title="Where his targets went, from nightly play-by-play. The routes he ran are FTN charting and publish after the season — the map draws them in then.">◉ live</span>`:''}</div>
     </div>
     ${mapOn?'':`<div class="rt-head rt-metricrow"><div class="rt-metrics">${metricBtns}</div></div>`}
-    ${mapOn ? targetMapBlock(pname, node, season, selWk, v, tag) : parts.join('')}
+    ${mapOn ? targetMapBlock(pname, node, season, mapSel, v, tag) : parts.join('')}
     <div class="qpc-totals">
       ${tile('Targets', v.tgt!=null?v.tgt:'—', 'targets', 'tgt')}
       ${tile('Receptions', v.rec!=null?v.rec:'—', 'receptions', 'rec')}
@@ -227,9 +248,9 @@ function _renderTargetTree(pid, node, season, seasonBtns, hasTree){
       ${tile('EPA', v.epa!=null?(+v.epa).toFixed(1):'—', 'epa', 'epa')}
       ${tile('Catch %', cr!=null?`${cr}%`:'—', 'catch_pct')}
     </div>
-    ${(typeof _qtrShareSplits==='function') ? _qtrShareSplits(node, selWk, 'Target share by quarter', "· his cut of the team's throws", 'targeted throws', 'TAR') : ''}
-    ${(typeof pcardNgsStrip==='function') ? pcardNgsStrip('rec', norm, season, selWk) : ''}
-    <div class="pcard-src">All data provided by nflverse.${(typeof ngsChartLink==='function') ? ngsChartLink(node, pname, season, selWk) : ''}</div>
+    ${(typeof _qtrShareSplits==='function') ? _qtrShareSplits(node, mapSel, 'Target share by quarter', "· his cut of the team's throws", 'targeted throws', 'TAR') : ''}
+    ${(typeof pcardNgsStrip==='function') ? pcardNgsStrip('rec', norm, season, mapSel) : ''}
+    <div class="pcard-src">All data provided by nflverse.${ch.sel===PCARD_WIN?` ${pcardWeekLabelCap(ch.win)}: the games inside the week slider’s window, added up; a league rank is a season’s or a week’s, so the window shows none.`:''}${(typeof ngsChartLink==='function') ? ngsChartLink(node, pname, season, pcardOneWeek(ch)) : ''}</div>
   </div>`;
 }
 // The nflverse blocks are keyed by nflverse's display name, Sleeper by its own — and the two
@@ -504,15 +525,17 @@ function pcardWeeklyGames(section, norm, season){
 function _pcardSeasonChipText(s, hasPicker){
   return hasPicker ? String(s) : ((typeof tcSeasonLabel==='function') ? tcSeasonLabel(s) : String(s));
 }
+// With the shared week window on and a game of his inside it, a chart opens on the window.
 function _pcardDefaultGame(chartKey, games, season){
   if(pcardChartGame[chartKey]!==undefined || !games || !games.length) return;
+  if(typeof pcardWinGames==='function' && pcardWinGames(games, season)){ pcardChartGame[chartKey]=PCARD_WIN; return; }
   if(typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season)) pcardChartGame[chartKey]=games[games.length-1].wk;
 }
 // The playoff rounds after week 18, the way nflverse numbers them.
 const _PCARD_POST_ROUNDS={19:'WC', 20:'DIV', 21:'CONF', 22:'SB'};
 function _pcardGameIsPost(g){ return !!(g && (g.post || g.wk>18)); }
 function setPcardChartGame(chartKey, wk){
-  pcardChartGame[chartKey] = (wk==='' || wk==null) ? null : Number(wk);
+  pcardChartGame[chartKey] = (wk==='' || wk==null) ? null : (wk===PCARD_WIN ? PCARD_WIN : Number(wk));
   // Same re-render pattern as the season buttons: paint the owning chart back
   // into the card body (each chart file defines its renderer; call-time is fine
   // across the concatenated bundle).
@@ -523,7 +546,9 @@ function setPcardChartGame(chartKey, wk){
   else if(chartKey==='rbfan') body.innerHTML=renderPcardRbFan(pcardState.pid);
 }
 // The game picker: "Season" by default, then "WK 1 @ SEA" with the opponent's logo.
-// Home/away comes from the in-season schedule when the chart knows the team.
+// Home/away comes from the in-season schedule when the chart knows the team. Given the
+// season, the shared week window is a choice too — "Weeks 11–16 · 6g" — when one is on
+// and a game of his falls in it.
 function _pcardGameLabel(g, team){
   const meta=(typeof TC_INSEASON!=='undefined' && TC_INSEASON && TC_INSEASON.schedule_meta && team
     && TC_INSEASON.schedule_meta[team] && TC_INSEASON.schedule_meta[team][String(g.wk)])||null;
@@ -533,27 +558,38 @@ function _pcardGameLabel(g, team){
   const wk = _pcardGameIsPost(g) ? (_PCARD_POST_ROUNDS[g.wk]||`WK ${g.wk}`) : `WK ${g.wk}`;
   return {opp, text:`${wk}${opp?` ${at} ${opp}`.replace('  ',' '):''}`};
 }
-function _pcardGameChips(chartKey, games, selWk, team){
+function _pcardGameChips(chartKey, games, selWk, team, season){
   const logo = o => (o && typeof NFL_LOGO==='function') ? `<img class="rt-gp-logo" src="${NFL_LOGO(o)}" alt="" onerror="this.remove()">` : '';
-  const cur = selWk==null ? {text:'Season', opp:''} : _pcardGameLabel(games.find(g=>g.wk===selWk)||{wk:selWk}, team);
+  const w = (season!=null && typeof pcardWinGames==='function') ? pcardWinGames(games, season) : null;
+  const winText = w ? `${pcardWeekLabelCap(w.win)} · ${w.games.length}g` : '';
+  const onWin = selWk===PCARD_WIN;
+  const cur = selWk==null ? {text:'Season', opp:''}
+    : onWin ? {text:(w ? winText : 'Season'), opp:''}
+    : _pcardGameLabel(games.find(g=>g.wk===selWk)||{wk:selWk}, team);
   let postHdr=false;
-  const opts = [`<div class="rt-gp-opt ${selWk==null?'active':''}" onclick="setPcardChartGame('${chartKey}','')">Season</div>`]
+  const opts = [`<div class="rt-gp-opt ${(selWk==null || (onWin && !w))?'active':''}" onclick="setPcardChartGame('${chartKey}','')">Season</div>`]
+    .concat(w ? [`<div class="rt-gp-opt rt-gp-win ${(onWin && w)?'active':''}" title="${escAttr(`The week slider’s window: his ${w.games.length} game${w.games.length===1?'':'s'} in ${w.win.label}, combined`)}" onclick="setPcardChartGame('${chartKey}','${PCARD_WIN}')">${escHtml(winText)}</div>`] : [])
     .concat(games.map(g=>{ const L=_pcardGameLabel(g, team);
       const hdr=(!postHdr && _pcardGameIsPost(g)) ? (postHdr=true, `<div class="rt-gp-hdr">Playoffs</div>`) : '';
       return `${hdr}<div class="rt-gp-opt ${selWk===g.wk?'active':''}" onclick="setPcardChartGame('${chartKey}',${g.wk})">${escHtml(L.text)}${logo(L.opp)}</div>`; }));
   return `<div class="rt-gamepick"><button class="rt-gp-btn" onclick="this.parentNode.classList.toggle('open');event.stopPropagation()">${escHtml(cur.text)}${logo(cur.opp)}<span class="rt-gp-caret">▾</span></button><div class="rt-gp-menu">${opts.join('')}</div></div>`;
 }
 // One weekly route game → the season-shaped object the renderer already reads.
-function _routeGameAsSeason(g){
+function _routeGameAsSeason(g){ return _routeGamesAsSeason([g]); }
+// Several games (the shared week window's) → the same shape, every route's counts added.
+function _routeGamesAsSeason(games){
   const tree={}, rec={}, yds={}, tds={};
-  let trec=0, tyds=0, ttds=0;
-  for(const r in (g.tree||{})){
-    const c=g.tree[r]||{};
-    tree[r]=c.tgt||0; rec[r]=c.rec||0; yds[r]=c.yds||0; tds[r]=c.td||0;
-    trec+=c.rec||0; tyds+=c.yds||0; ttds+=c.td||0;
+  let total=0, trec=0, tyds=0, ttds=0;
+  for(const g of (games||[])){
+    total+=g.total||0;
+    for(const r in (g.tree||{})){
+      const c=g.tree[r]||{};
+      tree[r]=(tree[r]||0)+(c.tgt||0); rec[r]=(rec[r]||0)+(c.rec||0); yds[r]=(yds[r]||0)+(c.yds||0); tds[r]=(tds[r]||0)+(c.td||0);
+      trec+=c.rec||0; tyds+=c.yds||0; ttds+=c.td||0;
+    }
   }
   return { tree, route_rec:rec, route_yds:yds, route_tds:tds,
-           total:g.total||0, total_rec:trec, total_yds:tyds, total_tds:ttds };
+           total, total_rec:trec, total_yds:tyds, total_tds:ttds };
 }
 function renderPcardRoutes(pid){
   const norm=_pcardNorm(pid);
@@ -574,12 +610,13 @@ function renderPcardRoutes(pid){
   if(!_hasTree) return `<div class="pcard-loading">No route data for this season.</div>`;
   const _games=pcardWeeklyGames('routes_weekly', norm, pcardRouteSeason);
   _pcardDefaultGame('routes', _games, pcardRouteSeason);
-  const _selWk=_games ? (pcardChartGame.routes!=null?pcardChartGame.routes:null) : null;
-  const _game=_games && _selWk!=null ? _games.find(g=>g.wk===_selWk) : null;
-  const rt=_game ? _routeGameAsSeason(_game) : NFLVERSE[pcardRouteSeason].routes[norm];
+  const _ch=pcardChartSel('routes', _games, pcardRouteSeason);
+  const _selWk=_ch.sel;
+  const _game=(_games && _selWk!=null && _selWk!==PCARD_WIN) ? _games.find(g=>g.wk===_selWk) : null;
+  const rt=_ch.sel===PCARD_WIN ? _routeGamesAsSeason(_ch.games) : (_game ? _routeGameAsSeason(_game) : NFLVERSE[pcardRouteSeason].routes[norm]);
   if(!ROUTE_TREE_METRICS[pcardRouteMetric]) pcardRouteMetric='td';
   const seasonBtns=seasons.map(s=>`<button class="rt-season-btn ${String(s)===String(pcardRouteSeason)?'active':''}" onclick="setPcardRouteSeason('${s}')">${_pcardSeasonChipText(s, !!_games)}</button>`).join('')
-    + (_games ? _pcardGameChips('routes', _games, _selWk) : '');
+    + (_games ? _pcardGameChips('routes', _games, _selWk, null, pcardRouteSeason) : '');
   const metricBtns=Object.entries(ROUTE_TREE_METRICS).map(([k,m])=>{
     const known=_routeMetricKnown(rt,k);
     const active=(k===pcardRouteMetric)?'active':'';
@@ -607,7 +644,7 @@ function renderPcardRoutes(pid){
       ${_tn?`<div class="rt-head rt-viewrow"><div class="rt-metrics">${_pcardRouteViewBtns('tree', true, !!(_games && _selWk!=null))}</div>${_treeSummary}</div><div class="rt-head rt-metricrow"><div class="rt-metrics">${metricBtns}</div></div>`:''}
       ${routeTreeSVG(rt, pcardRouteMetric, notePlayer)}
       ${routeTreeList(rt, pcardRouteMetric)}
-      <div class="pcard-src">Route types via nflverse participation charting (route run when targeted, ${typeof tcSeasonLabel==='function'?tcSeasonLabel(pcardRouteSeason):pcardRouteSeason} ${(typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(pcardRouteSeason))?'season to date, rebuilt weekly':'regular season'}).</div>
+      <div class="pcard-src">Route types via nflverse participation charting (route run when targeted, ${typeof tcSeasonLabel==='function'?tcSeasonLabel(pcardRouteSeason):pcardRouteSeason} ${_ch.sel===PCARD_WIN?`${_ch.win.label} — the week slider’s window, ${_ch.games.length} game${_ch.games.length===1?'':'s'} added up`:((typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(pcardRouteSeason))?'season to date, rebuilt weekly':'regular season')}).</div>
     </div>`;
 }
 // Switch the Routes-tab season and re-render just the body.

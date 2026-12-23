@@ -43,18 +43,33 @@ function _ngsFmt(v, unit){
   return (Math.abs(n)>=10 ? n.toFixed(1) : n.toFixed(2));
 }
 
-// kind: 'rec' | 'qb' | 'rb'. selWk: the chart's selected game (null = season to date).
+// kind: 'rec' | 'qb' | 'rb'. selWk: the chart's selected game (null = season to date), or a
+// Set of weeks — the shared week window. NGS publishes averages, which do not add: the
+// window's tile is the mean of the weeks' values weighted by his targets (a receiver) or
+// attempts (a passer, a rusher) that week, which every weekly row carries; a tile no row in
+// the window carries is left out. NGS ranks a season or a week, so the window shows none.
 function pcardNgsStrip(kind, norm, season, selWk){
   const found=_ngsNode(norm, season);
   if(!found || !NGS_TILES[kind]) return '';
   const {node, lg}=found;
   if(node.kind!==kind) return '';
-  const line = (selWk!=null) ? (node.games||[]).find(g=>g.wk===Number(selWk)) : (node.season && Object.keys(node.season).length ? node.season : null);
+  const windowed = !!(selWk && typeof selWk==='object' && typeof selWk.has==='function');
+  const wkey = kind==='rec' ? 'tgt' : 'att';
+  let line, winRows=null;
+  if(windowed){
+    winRows=(node.games||[]).filter(g=>pcardGameInSel(g, selWk) && Number(g[wkey])>0);
+    if(!winRows.length) return '';
+    line={rk:{}};
+    NGS_TILES[kind].forEach(([k])=>{ line[k]=pcardWAvg(winRows, k, wkey); });
+    line[wkey]=pcardWSum(winRows, wkey);
+  } else {
+    line = (selWk!=null) ? (node.games||[]).find(g=>g.wk===Number(selWk)) : (node.season && Object.keys(node.season).length ? node.season : null);
+  }
   if(!line) return '';
   const med=lg[kind]||{};
   const notePlayer=(typeof noteTargetFromArgs==='function' && typeof pcardState!=='undefined' && pcardState)
     ? noteTargetFromArgs(pcardState.pid, pcardState.posc, pcardState.team) : null;
-  const ctx=`${season} Next Gen Stats${selWk!=null?` · week ${selWk}`:''}`;
+  const ctx=`${season} Next Gen Stats${windowed?` · ${pcardSelLabel(selWk)}`:(selWk!=null?` · week ${selWk}`:'')}`;
   const wrap=(html, label, val, k)=>(typeof noteWrapHtml==='function')
     ? noteWrapHtml(html, {label, value:val, source:'ngs_live', statKey:k, context:ctx, player:notePlayer, team:(notePlayer&&notePlayer.team)||node.team||''}, 'note-tag-hit') : html;
   const tiles=NGS_TILES[kind].map(([k,label,dir,unit,tip])=>{
@@ -70,10 +85,11 @@ function pcardNgsStrip(kind, norm, season, selWk){
     return `<div class="qpc-tile ngs-tile ${cls}" title="${escAttr(tip)}"><label>${label}</label><b>${wrap(_ngsFmt(v,unit), label, _ngsFmt(v,unit), k)}</b>${m!=null?`<small>lg ${_ngsFmt(m,unit)}</small>`:''}${(typeof pcardRankTag==='function')?pcardRankTag(line.rk||{}, k, node.pos):''}</div>`;
   }).join('');
   if(!tiles) return '';
-  const scope = selWk!=null ? `Wk ${selWk}` : 'season';
+  const scope = windowed ? `${pcardWeekLabelCap({label:pcardSelLabel(selWk)})} · ${winRows.length} game${winRows.length===1?'':'s'}` : (selWk!=null ? `Wk ${selWk}` : 'season');
   const vol = kind==='rec' ? (line.tgt!=null?`${line.tgt} tgt`:'') : kind==='qb' ? (line.att!=null?`${line.att} att`:'') : (line.att!=null?`${line.att} att`:'');
+  const how = windowed ? `<span class="tt-sub ngs-how" title="${escAttr(`NGS publishes averages, which do not add up: each tile is the mean of the weeks' values weighted by his ${kind==='rec'?'targets':'attempts'} that week. NGS ranks a season or a week, so the window carries no ranks.`)}">· weighted by ${kind==='rec'?'targets':'attempts'}</span>` : '';
   return `<div class="ngs-wrap">
-    <div class="ngs-head"><span class="tt-badge" title="Next Gen Stats player tracking — updates the morning after each game, no charting lag. Tiles are colored against the league median.">◉ NEXT GEN · live</span><span class="tt-sub">${escHtml(scope)}${vol?` · ${escHtml(vol)}`:''}</span></div>
+    <div class="ngs-head"><span class="tt-badge" title="Next Gen Stats player tracking — updates the morning after each game, no charting lag. Tiles are colored against the league median.">◉ NEXT GEN · live</span><span class="tt-sub">${escHtml(scope)}${vol?` · ${escHtml(vol)}`:''}</span>${how}</div>
     <div class="qpc-totals ngs-tiles">${tiles}</div>
   </div>`;
 }
