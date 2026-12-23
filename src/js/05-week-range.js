@@ -65,6 +65,10 @@ const WEEKLY_SCHEDULE_URL = 'https://raw.githubusercontent.com/nflverse/nfldata/
 const _SCHED_TEAM_FIX = {LA:'LAR', OAK:'LV', SD:'LAC', STL:'LAR'};
 let _weeklyOppBySeason = {};      // season -> { TEAM -> { week -> {opp, home} } }
 let _weeklyOppPromise = {};       // season -> Promise<boolean>
+// season -> [{type:'WC'|'DIV'|'CON'|'SB', wk, home, away, hs, as, played, date, neutral, ot}]
+// The postseason from the same file: what a finished season's bracket is drawn from (76b).
+let _postGamesBySeason = {};
+const _POST_GAME_TYPES = ['WC','DIV','CON','SB'];
 
 function _schedTeamCode(code){
   const t=String(code||'').toUpperCase();
@@ -133,11 +137,23 @@ function _parseWeeklySchedule(txt, season){
   const ix={}; hdr.forEach((h,i)=>{ ix[h]=i; });
   const need=['season','game_type','week','home_team','away_team'];
   if(need.some(k=>ix[k]==null)) return null;
-  const map={};
+  const map={}, post=[];
   for(let i=1;i<lines.length;i++){
     const row=_csvRow(lines[i]);
     if(String(row[ix.season])!==s) continue;
-    if(String(row[ix.game_type]||'').toUpperCase()!=='REG') continue;
+    const gt=String(row[ix.game_type]||'').toUpperCase();
+    if(_POST_GAME_TYPES.includes(gt)){
+      const ph=_schedTeamCode(row[ix.home_team]), pa=_schedTeamCode(row[ix.away_team]);
+      if(ph && pa){
+        const sh=(ix.home_score!=null) ? String(row[ix.home_score]).trim() : '', sa=(ix.away_score!=null) ? String(row[ix.away_score]).trim() : '';
+        const done=sh!=='' && sa!=='' && Number.isFinite(Number(sh)) && Number.isFinite(Number(sa));
+        post.push({type:gt, wk:parseInt(row[ix.week],10)||0, home:ph, away:pa, hs:done?Number(sh):null, as:done?Number(sa):null, played:done,
+          date:(ix.gameday!=null) ? String(row[ix.gameday]||'') : '', neutral:(ix.location!=null) && String(row[ix.location]||'').toLowerCase()==='neutral',
+          ot:(ix.overtime!=null) && String(row[ix.overtime]||'').trim()==='1'});
+      }
+      continue;
+    }
+    if(gt!=='REG') continue;
     const wk=parseInt(row[ix.week],10);
     if(!Number.isFinite(wk) || wk<1 || wk>18) continue;
     const home=_schedTeamCode(row[ix.home_team]);
@@ -149,7 +165,12 @@ function _parseWeeklySchedule(txt, season){
     (map[home]=map[home]||{})[wk]=Object.assign({opp:away, home:true}, played?{pf:hs, pa:as, res:res(hs,as)}:{});
     (map[away]=map[away]||{})[wk]=Object.assign({opp:home, home:false}, played?{pf:as, pa:hs, res:res(as,hs)}:{});
   }
+  _postGamesBySeason[s]=post;
   return map;
+}
+// The season's playoff games, in the order they were played (empty until the bracket is set).
+function postseasonGames(season){
+  return _postGamesBySeason[String(season||'')] || [];
 }
 function weekOpponentMap(team, season){
   const s=String(season||'');

@@ -19,6 +19,9 @@
 // Net touchdowns and the coin toss are not in the data: a tie that survives everything above
 // is left in alphabetical order and says so.
 //
+// A FINISHED season is not a picture at all: once the bracket is set the page shows the
+// playoffs as they were played (nflPostseason, below) — every game, its score, the champion.
+//
 // CLINCHED and ELIMINATED are deliberately conservative — decided on records alone, never on
 // a tiebreak that could still turn — so the picture never promises what a later week can take
 // away. A club can be mathematically in or out a week before this says so.
@@ -285,6 +288,132 @@ function _nflpoConfHTML(cf, pic){
     ${outs?`<div class="po-sub-h">Eliminated</div><div class="po-outs">${outs}</div>`:''}
   </div>`;
 }
+// ── The playoffs as they were played ─────────────────────────────────────────
+// Once the bracket is set the season's own games say who met whom and how it ended, so the
+// page stops asking "what if" and shows the results: every round with its score, the two
+// conference champions and the Super Bowl. Seeds still come from the standings above — the
+// league publishes none in the schedule file — and a club the standings did not seed (a
+// tiebreak this page cannot see: net touchdowns, a coin toss) is drawn without a number
+// rather than with a wrong one.
+//   → {season, rounds:{WC,DIV,CON,SB:[game]}, played, total, done, champion, runnerUp}
+//     game: {type, home, away, hs, as, played, winner, loser, conf, date, neutral, ot}
+function nflPostseason(season){
+  const s=String(season||'');
+  const games=(typeof postseasonGames==='function') ? postseasonGames(s) : [];
+  if(!games.length) return null;
+  const confOf={};
+  if(typeof SIDEBAR_DIVISIONS!=='undefined') SIDEBAR_DIVISIONS.forEach(d=>(d.teams||[]).forEach(c=>{ confOf[c]=String(d.title).split(' ')[0]; }));
+  const rounds={WC:[], DIV:[], CON:[], SB:[]};
+  let played=0;
+  games.forEach(g=>{
+    if(!rounds[g.type]) return;
+    const done=g.played && g.hs!==g.as;
+    const winner=done ? (g.hs>g.as ? g.home : g.away) : null;
+    if(done) played++;
+    rounds[g.type].push(Object.assign({}, g, {played:done, winner, loser:done ? (winner===g.home ? g.away : g.home) : null,
+      conf:g.type==='SB' ? null : (confOf[g.home]||confOf[g.away]||null)}));
+  });
+  const sb=rounds.SB[0]||null;
+  const total=games.filter(g=>rounds[g.type]).length;
+  return {season:s, rounds, played, total, done:!!(sb && sb.played), champion:sb && sb.played ? sb.winner : null, runnerUp:sb && sb.played ? sb.loser : null};
+}
+// Every club the playoffs have sent home, by the round it lost in — what the draft order
+// reads once the games are real. null until the whole bracket has been played.
+function nflPostseasonLosers(season){
+  const po=nflPostseason(season);
+  if(!po || !po.done) return null;
+  const all=['WC','DIV','CON'].every(k=>po.rounds[k].length && po.rounds[k].every(g=>g.played));
+  if(!all) return null;
+  return {wc:po.rounds.WC.map(g=>g.loser), div:po.rounds.DIV.map(g=>g.loser), conf:po.rounds.CON.map(g=>g.loser), sb:[po.runnerUp, po.champion]};
+}
+const NFLPO_ROUND_LABEL = {WC:'Wild card', DIV:'Divisional', CON:'Championship', SB:'Super Bowl'};
+function _nflpoRoman(n){
+  let v=Math.floor(Number(n)||0), out='';
+  [[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],[100,'C'],[90,'XC'],[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']].forEach(([k,r])=>{ while(v>=k){ out+=r; v-=k; } });
+  return out;
+}
+// Super Bowl I closed the 1966 season.
+function nflSuperBowlName(season){ const n=Number(season)-1965; return n>0 ? `Super Bowl ${_nflpoRoman(n)}` : 'Super Bowl'; }
+function _nflpoDate(iso){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso||'')); if(!m) return '';
+  return `${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(m[2])-1]||''} ${Number(m[3])}, ${m[1]}`;
+}
+// One club in a played (or scheduled) game: seed, logo, code, record, and the score.
+function _nflpoResultSide(code, g, rowOf, opts){
+  const o=opts||{};
+  const r=rowOf[code]||null;
+  const name=(typeof teamDisplayName==='function') ? teamDisplayName(code) : code;
+  const logo=(typeof NFL_LOGO==='function') ? `<img class="po-logo" src="${NFL_LOGO(code)}" alt="" loading="lazy" onerror="this.style.display='none'">` : '';
+  const pts=g && g.played ? (code===g.home ? g.hs : g.as) : null;
+  const won=!!(g && g.played && g.winner===code), lost=!!(g && g.played && g.winner!==code);
+  const tip=[`${name}${r?` · ${_nflpoRecTxt(r)}`:''}`, r && r.seed ? `${r.divWinner?`${r.div} champion`:'wild card'} · #${r.seed} seed` : '',
+    g && g.played ? `${won?'won':'lost'} ${Math.max(g.hs,g.as)}-${Math.min(g.hs,g.as)}${g.ot?' in overtime':''}${g.date?` · ${_nflpoDate(g.date)}`:''}` : (g && g.date ? `scheduled ${_nflpoDate(g.date)}` : '')].filter(Boolean).join('\n');
+  const jump=(typeof advGotoTeam==='function') ? ` onclick="advGotoTeam('${code}')"` : '';
+  return `<div class="bk-side ${o.bye||won?'bk-win':''}${won?' po-won':''}${lost?' bk-lose':''}"><div class="po-team po-res" title="${escAttr(tip)}"${jump}>
+    <span class="po-seed">${r && r.seed ? r.seed : ''}</span>${logo}<span class="po-name"><b>${escHtml(code)}</b>${o.full?`<span class="po-rec">${escHtml(name)}</span>`:(r?`<span class="po-rec">${_nflpoRecTxt(r)}</span>`:'')}</span>
+    ${pts!=null?`<span class="po-pts">${pts}</span>`:''}</div></div>`;
+}
+function _nflpoGameItem(g, rowOf){
+  // The better seed on top, as the bracket above it is drawn; a gold border when it lost.
+  const seedOf=(c)=>(rowOf[c] && rowOf[c].seed) || 99;
+  const order=[g.home, g.away].sort((a,b)=>seedOf(a)-seedOf(b));
+  const upset=g.played && seedOf(g.winner)>seedOf(g.loser);
+  return {cls:(upset?'bk-upset':'')+(g.played?'':' bk-open'), sides:order.map(c=>_nflpoResultSide(c, g, rowOf))};
+}
+function _nflpoOpenItem(label){
+  return {cls:'bk-open', sides:[`<div class="bk-side bk-maybe"><div class="bk-maybe-l">${escHtml(label)}</div><div class="bk-maybe-w">to be decided</div></div>`]};
+}
+function _nflpoConfResultsHTML(cf, pic, po){
+  const rowOf={}; cf.rows.forEach(r=>{ rowOf[r.code]=r; });
+  const of=(k)=>po.rounds[k].filter(g=>g.conf===cf.conf).sort((a,b)=>((rowOf[a.home]&&rowOf[a.home].seed)||99)-((rowOf[b.home]&&rowOf[b.home].seed)||99));
+  const wc=of('WC'), dv=of('DIV'), cn=of('CON');
+  // A club with a week off: seeded, and in nobody's wild-card game.
+  const inWc=new Set(wc.flatMap(g=>[g.home, g.away]));
+  const byes=wc.length ? cf.seeds.filter(r=>!inWc.has(r.code)).slice(0, pic.nSeeds===7?1:2) : [];
+  const rounds=[
+    {label:'Wild card', items:byes.map(r=>({bye:true, sides:[_nflpoResultSide(r.code, null, rowOf, {bye:true})]})).concat(wc.map(g=>_nflpoGameItem(g, rowOf)))},
+    {label:'Divisional', items:dv.length ? dv.map(g=>_nflpoGameItem(g, rowOf)) : [_nflpoOpenItem('Wild card winners')]},
+    {label:`${cf.conf} Championship`, items:cn.length ? cn.map(g=>_nflpoGameItem(g, rowOf)) : [_nflpoOpenItem('Divisional winners')]},
+  ];
+  // No champion column: the title game names him, and three columns fit a card without scrolling.
+  const title=cn[0] && cn[0].played ? cn[0].winner : null;
+  const bracket=bkDraw(rounds, {reseed:true});
+  const whys=cf.seeds.map(r=>{ const w=_nflpoWhy(r); return w ? `<li><b>${r.seed}. ${escHtml(r.code)}</b> ${escHtml(w.replace(/^leads the/, 'won the'))}</li>` : ''; }).join('');
+  const missed=cf.rows.slice(pic.nSeeds).map(r=>`<span class="po-out-chip" title="${escAttr(`${(typeof teamDisplayName==='function')?teamDisplayName(r.code):r.code} · ${r.div}, ${typeof ordinal==='function'?ordinal(r.divPos):r.divPos}`)}">${escHtml(r.code)} <small>${_nflpoRecTxt(r)}</small></span>`).join('');
+  return `<div class="card po-conf po-conf-final">
+    <div class="po-conf-h">${cf.conf}<span>${title?`${escHtml((typeof teamDisplayName==='function')?teamDisplayName(title):title)} won the conference`:'as played so far'}</span></div>
+    ${bracket}
+    ${whys?`<details class="bk-more po-seedwhy"><summary>How the seeds were decided</summary><ul class="po-whys">${whys}</ul></details>`:''}
+    ${missed?`<div class="po-sub-h">Missed the playoffs</div><div class="po-outs">${missed}</div>`:''}
+  </div>`;
+}
+function _nflpoSuperBowlHTML(pic, po){
+  const sb=po.rounds.SB[0];
+  const rowOf={}; pic.conferences.forEach(cf=>cf.rows.forEach(r=>{ rowOf[r.code]=r; }));
+  const title=nflSuperBowlName(pic.season);
+  if(!sb){
+    return `<div class="card po-sb po-sb-open"><div class="po-conf-h">${escHtml(title)}<span>the two conference champions</span></div><div class="po-empty po-sb-wait">Decided once both conference title games are played.</div></div>`;
+  }
+  const name=(c)=>(typeof teamDisplayName==='function') ? teamDisplayName(c) : c;
+  const order=sb.played ? [sb.winner, sb.loser] : [sb.away, sb.home];
+  const line=sb.played
+    ? `<div class="po-sb-line"><span class="po-sb-cup">🏆</span><b>${escHtml(name(sb.winner))}</b> are the ${escHtml(pic.season)} champions<span>${sb.hs>sb.as?sb.hs:sb.as}–${sb.hs>sb.as?sb.as:sb.hs} over ${escHtml(name(sb.loser))}${sb.ot?' in overtime':''}</span></div>`
+    : `<div class="po-sb-line"><b>${escHtml(name(sb.away))}</b> v <b>${escHtml(name(sb.home))}</b></div>`;
+  return `<div class="card po-sb${sb.played?' po-sb-done':''}">
+    <div class="po-conf-h">${escHtml(title)}<span>${escHtml(_nflpoDate(sb.date))}</span></div>
+    ${line}
+    <div class="bk-game po-sb-game${sb.played?' bk-champ-card':' bk-open'}">${order.map(c=>_nflpoResultSide(c, sb, rowOf, {full:true})).join('')}</div>
+  </div>`;
+}
+function renderNflPostseason(pic, po){
+  const s=pic.season;
+  const name=(c)=>(typeof teamDisplayName==='function') ? teamDisplayName(c) : c;
+  const stage=po.done ? `final · ${name(po.champion)} won ${nflSuperBowlName(s)}`
+    : po.played ? `in progress · ${po.played} of ${pic.nSeeds===7?13:11} games played` : 'the bracket is set';
+  const head=`<div class="po-head"><b>${escHtml(s)} NFL playoffs</b><span>${escHtml(stage)} · ${pic.nSeeds} seeds a conference</span></div>`;
+  const note=`<div class="la-note la-note-min">${po.done?'The playoffs as they were played':'The playoffs so far'}: every game and its score from the season's own results. A gold border marks an upset by seed; the NFL re-seeds after each round, so the top seed left always meets the lowest. Seeds are the four division winners by record, then the best ${pic.nSeeds-4} of the rest, ties broken in the league's order. Hover a team for its record and the result; tap it for the team's page.</div>`;
+  return `${head}${_nflpoSuperBowlHTML(pic, po)}<div class="po-grid">${pic.conferences.map(cf=>_nflpoConfResultsHTML(cf, pic, po)).join('')}</div>${note}`;
+}
 function renderNflPlayoffPicture(season){
   const s=String(season||'');
   const pic=nflPlayoffPicture(s);
@@ -296,6 +425,9 @@ function renderNflPlayoffPicture(season){
     return `<div class="card po-empty">Loading the ${escHtml(s)} schedule…</div>`;
   }
   if(!pic.played) return `<div class="card po-empty">The ${escHtml(s)} playoff picture starts once games are in the books.</div>`;
+  // The regular season is over and the bracket exists: show what happened, not what could.
+  const po=pic.done ? nflPostseason(s) : null;
+  if(po) return renderNflPostseason(pic, po);
   const head=`<div class="po-head"><b>${escHtml(s)} NFL playoff picture</b><span>${pic.done?`final regular-season standings · ${pic.nSeeds} seeds a conference`:`through week ${pic.week} · seeded by the NFL's tiebreakers · ${pic.nSeeds} seeds a conference`}</span></div>`;
   const note=`<div class="la-note la-note-min">Seeds: the four division winners by record, then the best ${pic.nSeeds-4} of the rest. Ties are broken in the league's order — head-to-head, division or conference record, common games, strength of victory, strength of schedule, points ranks, net points. Hover a team for its records and the step that placed it. Clinched and Eliminated are called on records alone, so a club can be mathematically in or out slightly before it says so here. The bracket names nobody a winner: a faint slot lists who could still land there, and because the NFL re-seeds each round that depends on every game. Tap a team to advance it and the later rounds fill in.</div>`;
   return `${head}<div class="po-grid">${pic.conferences.map(cf=>_nflpoConfHTML(cf, pic)).join('')}</div>${note}`;

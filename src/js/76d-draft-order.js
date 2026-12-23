@@ -16,6 +16,10 @@
 // Until the playoffs are played the 14 playoff clubs are slotted by record, worst out first
 // (a top seed cannot fall in the wild-card round) — a placeholder, and the page says so.
 //
+// Once the playoffs HAVE been played the placeholder goes: each club is slotted by the round
+// it really lost in. And once the draft itself has been held the page stops projecting and
+// shows the picks (nflDraftResults, further down) — the projection stays one tap away.
+//
 // Traded picks are NOT in any free feed until the league publishes the order in the spring,
 // so first-round trades are a hand-kept table (NFL_DRAFT_TRADED_R1). An arrow shows the club
 // that owns the pick; the needs shown are the owner's.
@@ -91,7 +95,7 @@ function nflDraftOrder(season){
   const pic=(typeof nflPlayoffPicture==='function') ? nflPlayoffPicture(s) : null;
   const T=pic ? nflpoTeams(s) : null;
   if(!pic || !T) return null;
-  const sig=`${s}:${pic.played}`;
+  const sig=`${s}:${pic.played}:${(typeof postseasonGames==='function') ? postseasonGames(s).filter(g=>g.played).length : 0}`;
   if(_nfldoMemo.sig===sig) return _nfldoMemo.order;
   const codes=Object.keys(T);
   const ctx={T, steps:_nflpoSteps(T), divRank:{}};
@@ -106,7 +110,16 @@ function nflDraftOrder(season){
   const wc=rest.slice(0,6);
   const later=po.filter(r=>!wc.includes(r));
   void byes;
-  const groups={ out:_nfldoOrder(codes.filter(c=>!seedOf[c]), ctx, sos), wc, div:later.slice(0,4), conf:later.slice(4,6), sb:later.slice(6) };
+  let groups={ out:_nfldoOrder(codes.filter(c=>!seedOf[c]), ctx, sos), wc, div:later.slice(0,4), conf:later.slice(4,6), sb:later.slice(6) };
+  // Once the playoffs have been played the rounds are no longer a guess: each club is slotted
+  // by the round it really lost in (same ordering inside a round), the champion last.
+  const lost=(typeof nflPostseasonLosers==='function') ? nflPostseasonLosers(s) : null;
+  const real=!!(lost && [...lost.wc, ...lost.div, ...lost.conf, ...lost.sb].every(c=>T[c]));
+  if(real){
+    const inPo=new Set([...lost.wc, ...lost.div, ...lost.conf, ...lost.sb]);
+    groups={ out:_nfldoOrder(codes.filter(c=>!inPo.has(c)), ctx, sos), wc:_nfldoOrder(lost.wc, ctx, sos), div:_nfldoOrder(lost.div, ctx, sos),
+             conf:_nfldoOrder(lost.conf, ctx, sos), sb:lost.sb.map(c=>({code:c, step:null, over:[]})) };
+  }
   const draftYear=String(Number(s)+1);
   const traded=NFL_DRAFT_TRADED_R1[draftYear]||{};
   const first=groups.out[0] ? T[groups.out[0].code] : null;
@@ -117,7 +130,7 @@ function nflDraftOrder(season){
       w:t.w, l:t.l, t:t.t, left:t.left, pct:_nflpoPct(t.w,t.l,t.t), sos:sos[r.code], seed:seedOf[r.code]||null,
       gb:first ? ((t.w-first.w)+(first.l-t.l))/2 : 0, streak:_nfldoStreak(t), step:r.step, over:r.over});
   }));
-  const order={season:s, draftYear, picks, week:pic.week, done:pic.done, projectedPlayoffs:true, tradedKnown:!!NFL_DRAFT_TRADED_R1[draftYear]};
+  const order={season:s, draftYear, picks, week:pic.week, done:pic.done, projectedPlayoffs:!real, tradedKnown:!!NFL_DRAFT_TRADED_R1[draftYear]};
   _nfldoMemo={sig, order};
   return order;
 }
@@ -234,6 +247,19 @@ function _nfldoPct(v){ return (Math.round(v*1000)/1000).toFixed(3).replace(/^0/,
 function _nfldoLogo(code, cls){ return (typeof NFL_LOGO==='function') ? `<img class="${cls||'do-logo'}" src="${NFL_LOGO(code)}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''; }
 function renderNflDraftOrder(season){
   const s=String(season||'');
+  // A draft that has been held is a list of picks, not a projection (below: nflDraftResults).
+  const dy=String(Number(s)+1);
+  const held=(typeof nflDraftResults==='function') ? nflDraftResults(dy) : null;
+  if(held && !_nfldrProjected) return renderNflDraftResults(dy);
+  if(!held && !DRAFTS && !_draftsTried){
+    const p=ensureDraftResults();
+    const again=()=>{ if(typeof _sosChartTab!=='undefined' && _sosChartTab==='draft' && typeof renderSharpLeague==='function') renderSharpLeague(); };
+    // Only a draft that should already have happened is worth waiting for; this season's
+    // order is drawn at once and simply redrawn if the file turns out to hold the picks.
+    if(nflDraftIsPast(dy)){ p.then(again); return `<div class="card po-empty">Loading the ${escHtml(dy)} draft…</div>`; }
+    p.then(ok=>{ if(ok && nflDraftResults(dy)) again(); });
+  }
+  const real=!!held;
   const order=nflDraftOrder(s);
   if(!order){
     if(typeof ensureWeeklyOppSchedule==='function'){
@@ -249,7 +275,7 @@ function renderNflDraftOrder(season){
   order.picks.forEach(p=>{
     if(p.group!==lastGroup){
       lastGroup=p.group;
-      if(p.group!=='out') rows.push(`<tr class="do-sep"><td colspan="${needs?8:7}">${escHtml(NFLDO_GROUPS.find(g=>g[0]===p.group)[1])}${order.done?'':' <span>projected by record</span>'}</td></tr>`);
+      if(p.group!=='out') rows.push(`<tr class="do-sep"><td colspan="${needs?8:7}">${escHtml(NFLDO_GROUPS.find(g=>g[0]===p.group)[1])}${order.projectedPlayoffs?' <span>projected by record</span>':''}</td></tr>`);
     }
     const st=p.streak ? `${p.streak.res==='W'?'Won':p.streak.res==='L'?'Lost':'Tied'} ${p.streak.n}` : '—';
     const stCls=p.streak && p.streak.n>=3 ? (p.streak.res==='W'?' do-hot':p.streak.res==='L'?' do-cold':'') : '';
@@ -264,14 +290,113 @@ function renderNflDraftOrder(season){
       <td class="do-num do-wide">${p.pick===1?'—':p.gb.toFixed(1)}</td><td class="do-num do-shade">${_nfldoPct(p.sos)}</td>
       <td class="do-streak do-wide${stCls}">${st}</td>${needCell}</tr>`);
   });
-  const head=`<div class="po-head"><b>${escHtml(order.draftYear)} NFL draft order</b><span>${order.done?'from the final regular-season standings':`if the season ended today · through week ${order.week}`} · first round</span></div>`;
-  const note=`<div class="la-note la-note-min">Picks 1–18 are the clubs out of the playoffs, worst record first; ties go to the weaker strength of schedule (SOS: the combined record of all 17 opponents), then the division or conference tiebreak (marked on the row). Playoff clubs follow by the round they lose in${order.done?'':'; until those games are played they are slotted by record, the worst going out first'}.${order.tradedKnown?' Traded first-round picks (→) are kept by hand, last checked December 2026 — a recent trade may be missing.':' Traded picks are not shown for this draft.'}${needs?` <b>Needs</b> are TripleCrown's own read, for the club that owns the pick: how each position group has played (our advanced tables), the money committed there for ${escHtml(order.draftYear)}, and what is expiring. Tap a need for the reason.`:''}</div>`;
+  const head=`<div class="po-head"><b>${escHtml(order.draftYear)} NFL draft order</b><span>${order.done?(order.projectedPlayoffs?'from the final regular-season standings':'from the final standings and the playoff results'):`if the season ended today · through week ${order.week}`} · first round${real?' · before trades':''}</span></div>${real?`<button class="btn-ghost pb-more dr-flip" onclick="nflDraftShowProjected(false)">← The ${escHtml(order.draftYear)} draft as it happened</button>`:''}`;
+  const note=`<div class="la-note la-note-min">Picks 1–18 are the clubs out of the playoffs, worst record first; ties go to the weaker strength of schedule (SOS: the combined record of all 17 opponents), then the division or conference tiebreak (marked on the row). Playoff clubs follow by the round they ${order.projectedPlayoffs?'lose':'lost'} in${order.projectedPlayoffs?'; until those games are played they are slotted by record, the worst going out first':', as the playoffs were played'}.${order.tradedKnown?' Traded first-round picks (→) are kept by hand, last checked December 2026 — a recent trade may be missing.':' Traded picks are not shown for this draft.'}${needs?` <b>Needs</b> are TripleCrown's own read, for the club that owns the pick: how each position group has played (our advanced tables), the money committed there for ${escHtml(order.draftYear)}, and what is expiring. Tap a need for the reason.`:''}</div>`;
   // The prospect board has its own tab; from here it is one tap.
   const board=(typeof renderProspectPage==='function') ? `<button class="btn-ghost pb-more pb-jump" onclick="advTab('prospects')">${escHtml(order.draftYear)} prospect board →</button>` : '';
   return `${head}<div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
     <table class="sr-league-table do-table"><thead><tr><th>PICK</th><th class="do-th-team">TEAM</th><th>RECORD</th><th class="do-wide">WIN%</th><th class="do-wide">GB</th><th>SOS</th><th class="do-th-l do-wide">STREAK</th>${needs?'<th class="do-th-l">TOP NEEDS</th>':''}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>${note}${board}`;
 }
+// ── The draft as it happened ─────────────────────────────────────────────────
+// tools/refresh_draft_picks.py writes every draft that has been held (nflverse's draft_picks:
+// all seven rounds, the club that MADE each pick — trades already applied — and the player)
+// to its own small sidecar. For a season whose draft is in that file the page shows the picks
+// instead of the projection; the projection stays one tap away, because "what the standings
+// said" against "what the clubs did" is the interesting comparison.
+const _DRAFTS_URL = 'seeds/triplecrown_seed.drafts.json';
+var DRAFTS = (typeof SEED_DRAFTS!=='undefined' && SEED_DRAFTS && SEED_DRAFTS.drafts) ? SEED_DRAFTS : null;
+var _draftsPromise = null, _draftsTried = false;
+var _nfldrRound = 1, _nfldrTeam = '', _nfldrProjected = false;
+function ensureDraftResults(){
+  if(DRAFTS) return Promise.resolve(true);
+  if(_draftsPromise) return _draftsPromise;
+  _draftsPromise=(async()=>{
+    try{
+      const raw=(typeof fetchSeedJson==='function') ? await fetchSeedJson(_DRAFTS_URL) : null;
+      if(raw && raw.drafts && Object.keys(raw.drafts).length){ DRAFTS=raw; return true; }
+    }catch(e){}
+    return false;
+  })().then(ok=>{ _draftsTried=true; return ok; });
+  return _draftsPromise;
+}
+// Has this draft been held? The seed's own season is the clock: its draft and every one
+// before it are history.
+function nflDraftIsPast(draftYear){
+  const now=(typeof TC_SEASON!=='undefined' && TC_SEASON && Number(TC_SEASON.year)) || (typeof SEED_SEASON!=='undefined' ? Number(SEED_SEASON) : 0);
+  return !!now && Number(draftYear)<=now;
+}
+// → {year, picks:[{round, pick, team, name, pos, college, gsis}], rounds:[1…7]} or null
+var _nfldrMemo={};
+function nflDraftResults(draftYear){
+  const y=String(draftYear||'');
+  const rows=DRAFTS && DRAFTS.drafts && DRAFTS.drafts[y];
+  if(!Array.isArray(rows) || !rows.length) return null;
+  if(_nfldrMemo.src===DRAFTS && _nfldrMemo[y]) return _nfldrMemo[y];
+  const picks=rows.map(r=>({round:Number(r[0]), pick:Number(r[1]), team:String(r[2]||''), name:String(r[3]||''), pos:String(r[4]||''), college:String(r[5]||''), gsis:String(r[6]||'')}));
+  const inRound={};
+  picks.forEach(p=>{ inRound[p.round]=(inRound[p.round]||0)+1; p.slot=inRound[p.round]; });
+  const out={year:y, picks, rounds:Object.keys(inRound).map(Number).sort((a,b)=>a-b)};
+  if(_nfldrMemo.src!==DRAFTS) _nfldrMemo={src:DRAFTS};
+  _nfldrMemo[y]=out;
+  return out;
+}
+// The drafts as named fields — the shape the MCP serves (tools/mcp_worker/bake_seed.js) and
+// Ask TripleCrown reads: {"2026": [{round, pick, team, name, pos, college, gsis}, …]}.
+function nflDraftsReadable(){
+  if(!DRAFTS || !DRAFTS.drafts) return null;
+  const out={};
+  Object.keys(DRAFTS.drafts).forEach(y=>{ const d=nflDraftResults(y); if(d) out[y]=d.picks.map(p=>({round:p.round, pick:p.pick, team:p.team, name:p.name, pos:p.pos, college:p.college, gsis:p.gsis})); });
+  return out;
+}
+function nflDraftRound(r){ _nfldrRound=(r==='all') ? 'all' : (Number(r)||1); _nfldrTeam=''; _nfldrRepaint(); }
+function nflDraftTeam(t){ _nfldrTeam=String(t||'').toUpperCase(); if(_nfldrTeam) _nfldrRound='all'; else if(_nfldrRound==='all') _nfldrRound=1; _nfldrRepaint(); }
+function nflDraftShowProjected(on){ _nfldrProjected=!!on; _nfldrRepaint(); }
+function _nfldrRepaint(){ if(typeof renderSharpLeague==='function') renderSharpLeague(); }
+// A drafted player's card: his nflverse id finds him in the player map whatever his position;
+// the name is the fallback for the few the map does not carry an id for.
+function nflDraftOpenPick(draftYear, pick){
+  const d=nflDraftResults(draftYear); const p=d && d.picks.find(x=>x.pick===Number(pick));
+  if(!p || typeof openPlayerCard!=='function') return;
+  if(typeof sleeperPlayers!=='undefined' && !sleeperPlayers && typeof loadSleeperPlayers==='function'){
+    loadSleeperPlayers(true).then(()=>nflDraftOpenPick(draftYear, pick)).catch(()=>{ if(typeof toast==='function') toast('Player data still loading — try again in a moment','err'); });
+    return;
+  }
+  const pid=(p.gsis && typeof laPidFromGsis==='function') ? laPidFromGsis(p.gsis) : null;
+  const sp=pid && sleeperPlayers ? sleeperPlayers[pid] : null;
+  if(sp) openPlayerCard(pid, sp.pos, sp.team||p.team);
+  else openPlayerCard(p.name, p.pos, p.team);
+}
+function renderNflDraftResults(draftYear){
+  const d=nflDraftResults(draftYear);
+  if(!d) return '';
+  const y=d.year;
+  const name=(c)=>(typeof teamDisplayName==='function') ? teamDisplayName(c) : c;
+  const team=_nfldrTeam && d.picks.some(p=>p.team===_nfldrTeam) ? _nfldrTeam : '';
+  const round=team ? 'all' : (_nfldrRound==='all' || d.rounds.includes(_nfldrRound) ? _nfldrRound : d.rounds[0]);
+  const shown=d.picks.filter(p=>(round==='all' || p.round===round) && (!team || p.team===team));
+  const chips=d.rounds.map(r=>`<button class="sr-cat pb-chip ${round===r?'active':''}" onclick="nflDraftRound(${r})">Round ${r}</button>`).join('')
+    +`<button class="sr-cat pb-chip ${round==='all' && !team?'active':''}" onclick="nflDraftRound('all')">All ${d.picks.length}</button>`;
+  const teams=[...new Set(d.picks.map(p=>p.team))].sort((a,b)=>name(a).localeCompare(name(b)));
+  const sel=`<select class="dr-team" onchange="nflDraftTeam(this.value)" aria-label="Show one club's draft class"><option value="">Every club</option>${teams.map(c=>`<option value="${escAttr(c)}"${team===c?' selected':''}>${escHtml(name(c))}</option>`).join('')}</select>`;
+  const rows=[]; let lastRound=null;
+  shown.forEach(p=>{
+    if(round==='all' && p.round!==lastRound){ lastRound=p.round; rows.push(`<tr class="do-sep"><td colspan="5">Round ${p.round}</td></tr>`); }
+    rows.push(`<tr>
+      <td class="do-pick">${p.pick}<span class="dr-slot">${p.round}.${String(p.slot).padStart(2,'0')}</span></td>
+      <td class="do-team dr-club"><span class="do-team-in" onclick="advGotoTeam('${escAttr(p.team)}')">${_nfldoLogo(p.team)}<span class="do-name"><span class="do-name-full">${escHtml(name(p.team))}</span><span class="do-name-code">${escHtml(p.team)}</span></span></span></td>
+      <td class="dr-player"><a class="dr-open" role="button" tabindex="0" onclick="nflDraftOpenPick('${escAttr(y)}',${p.pick})" title="Open ${escAttr(p.name)}'s player card">${escHtml(p.name)}</a></td>
+      <td class="dr-pos">${escHtml(p.pos)}</td><td class="dr-college">${escHtml(p.college)}</td></tr>`);
+  });
+  const sub=team ? `${name(team)} · ${shown.length} pick${shown.length===1?'':'s'}` : round==='all' ? `all ${d.rounds.length} rounds` : `round ${round} · ${shown.length} picks`;
+  const head=`<div class="po-head"><b>${escHtml(y)} NFL Draft</b><span>the picks as they were made · ${escHtml(sub)}</span></div>`;
+  const note=`<div class="la-note la-note-min">The ${escHtml(y)} draft as it happened: each pick is shown with the club that made it, so traded picks sit with their new owner. Tap a player for his card, a club for its page, or choose a club to see its whole class. Picks are from nflverse's draft records.</div>`;
+  const flip=`<button class="btn-ghost pb-more dr-flip" onclick="nflDraftShowProjected(true)">The first-round order the ${escHtml(String(Number(y)-1))} standings set, before trades →</button>`;
+  return `${head}<div class="dr-bar"><div class="pb-chips">${chips}</div>${sel}</div><div class="card sr-table-wrap do-wrap" style="padding:0;overflow-x:auto">
+    <table class="sr-league-table do-table dr-table"><thead><tr><th>PICK</th><th class="do-th-team">TEAM</th><th class="do-th-l">PLAYER</th><th>POS</th><th class="do-th-l">COLLEGE</th></tr></thead>
+    <tbody>${rows.join('')}</tbody></table></div>${note}${flip}`;
+}
+
 function nflDraftNeedPop(ev){
   const el=ev && (ev.currentTarget||ev.target); if(!el || typeof tcPopShow!=='function') return;
   const txt=(el.getAttribute && el.getAttribute('data-est'))||'';
@@ -383,7 +508,10 @@ function renderProspectBoard(draftYear){
 function renderProspectPage(season){
   const dy=String(Number(season)+1);
   const html=renderProspectBoard(dy);
-  return html || `<div class="card po-empty">No prospect board for the ${escHtml(dy)} draft. The board follows the coming draft class; switch to the current season to see it.</div>`;
+  if(html) return html;
+  // A class that has been drafted is no longer a board of prospects: point at the picks.
+  const held=(typeof nflDraftResults==='function' && nflDraftResults(dy)) || (typeof nflDraftIsPast==='function' && nflDraftIsPast(dy));
+  return `<div class="card po-empty">${held?`The ${escHtml(dy)} class has been drafted.`:`No prospect board for the ${escHtml(dy)} draft.`} The board follows the coming draft class; switch to the current season to see it.${held?`<div><button class="btn-ghost pb-more pb-jump" onclick="advTab('draft')">See the ${escHtml(dy)} draft, pick by pick →</button></div>`:''}</div>`;
 }
 
 function _pbScoutHTML(B, toggle){

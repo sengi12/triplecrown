@@ -351,6 +351,7 @@ def main():
     # Rookie college game logs — same lazy-sidecar treatment, same reason to re-embed offline.
     cfb_logs = _sidecar(os.path.join(seed_dir, "triplecrown_seed.cfb_logs.json"))
     prospects = _sidecar(os.path.join(seed_dir, "triplecrown_seed.prospects.json"))
+    drafts = _sidecar(os.path.join(seed_dir, "triplecrown_seed.drafts.json"))
     # playbook now ships as per-season sidecars (seeds/triplecrown_seed.coaching.<season>.json);
     # re-embed every season for the offline/baked file. Fall back to the old combined file.
     import glob as _glob
@@ -410,6 +411,7 @@ def main():
         f"const SEED_CFB = {j(cfb)};\n"
         f"const SEED_CFB_LOGS = {j(cfb_logs)};\n"
         f"const SEED_PROSPECTS = {j(prospects)};\n"
+        f"const SEED_DRAFTS = {j(drafts)};\n"
         f"{END}"
     )
 

@@ -59,6 +59,7 @@ export const DOC = {
   adv_weekly: "team advanced box scores by week: adv_weekly/{season}/teams/{TEAM}/{week} → {off_plays, off_epa, …} (columns listed at adv_weekly/{season}/cols); adv_weekly/{season}/qb_games → one row per quarterback start {week, team, gsis, name, qb_epa (his own plays), off_epa (the offense), dst_epa (defense + special teams)}",
   betrayal: "the Betrayal Index, as the app's Advanced page shows it: betrayal/{season} → {weeks, min_starts, quarterbacks:[{name, team, starts, qb_epa_per_start, qb_rank, dst_epa_per_start, dst_rank, betrayal}]} — each quarterback's rank on his own EPA against his team's defense + special teams rank in the games he started; betrayal = dst_rank − qb_rank (+ = betrayed, − = propped up); a quarterback who started for two clubs has an entry for each",
   prospects: "the coming draft class: prospects/players → [{name, pos, college, year, ht, wt, score (TC production score), rank, pos_rank, scout_rank, stats, seasons, prospect{projected pick…}}]; prospects/scout/players → the ESPN scouting ranking [{rank, pos_rank, name, pos, college, grade}]; class, season, through_week, built",
+  drafts: "every NFL draft already held, pick by pick: drafts/{year} → [{round, pick (overall), team (the club that made the pick, trades applied), name, pos, college, gsis}] in pick order, all seven rounds (nflverse draft_picks); the draft still to come is not here — the app projects its order from the standings",
   def_weekly: "individual defenders: def_weekly/{season}/{normalized name} → {name, team, pos, group, totals, weeks:[…]} (coverage targets, yards allowed, pressures, tackles)",
   ol_weekly: "offensive line by week: ol_weekly/{season}/teams/{TEAM}/{pass|run}/{week} → {dropbacks, pressures, stuffed…}",
   coaching: "coaching/{season}/{TEAM} → formations (personnel/alignment, route assignments per slot) and views (usage, pass rate, EPA and run lanes by formation group); the season in progress is charted sets (charting_only: true) — personnel from last season's habits (pers_assumed), routes estimated from target zones (assign src: inf) until the participation file publishes",
@@ -155,6 +156,13 @@ export function loadAll(seedDir) {
   if (Object.keys(betrayal).length) root.betrayal = betrayal;
   const pb = readJson(path.join(seedDir, "triplecrown_seed.prospects.json"));
   if (pb) root.prospects = pb;
+  // The drafts already held, as named fields a chat can read (the file ships bare rows).
+  const dr = readJson(path.join(seedDir, "triplecrown_seed.drafts.json"));
+  if (dr && dr.drafts && Array.isArray(dr.cols)) {
+    const drafts = {};
+    for (const yr of Object.keys(dr.drafts)) drafts[yr] = dr.drafts[yr].map(row => Object.fromEntries(dr.cols.map((c, i) => [c, row[i]])));
+    root.drafts = drafts;
+  }
   const coaching = {};
   for (const f of fs.readdirSync(seedDir)) {
     const m = f.match(/^triplecrown_seed\.coaching\.(\d{4})\.json(\.gz)?$/);
@@ -181,6 +189,7 @@ export const SEED_FILE_COVERAGE = [
   [/^triplecrown_seed\.ol_weekly\.json$/, { section: "ol_weekly" }],
   [/^triplecrown_seed\.cfb_logs\.json$/, { section: "cfb_logs" }],
   [/^triplecrown_seed\.prospects\.json$/, { section: "prospects" }],
+  [/^triplecrown_seed\.drafts\.json$/, { section: "drafts" }],
   [/^triplecrown_seed\.coaching\.\d{4}\.json$/, { section: "coaching" }],
   [/^coach_records\.json$/, { section: "coach_records" }],
   [/^market_model\.json$/, { section: "market_model" }],
@@ -196,8 +205,8 @@ export const ADVANCED_PAGE_COVERAGE = {
   power: { section: "adv_weekly" },        // the six inputs by team and week (pass/run EPA both ways, points for/against)
   betrayal: { section: "betrayal" },
   prospects: { section: "prospects" },
-  playoffs: { skip: "seeded in the browser from ESPN's live standings and results; nothing is stored in the seed" },
-  draft: { skip: "ordered in the browser from ESPN's live standings; team needs come from seed sections already served (contracts, nflverse, additions)" },
+  playoffs: { skip: "seeded in the browser from the season's results (nflverse games.csv, fetched live), a finished season's bracket and scores included; nothing is stored in the seed" },
+  draft: { section: "drafts" },             // a draft already held; the coming one is ordered in the browser from live standings
 };
 
 const dump = (file, obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj)); };

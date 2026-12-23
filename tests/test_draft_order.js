@@ -10,6 +10,7 @@ const app=new Function(code+`return {
   board:renderProspectBoard, page:renderProspectPage, boardPos:(k)=>{ _pbPos=k; _pbAll=false; }, boardAll:(b)=>{ _pbAll=b; }, boardView:(v)=>{ _pbView=v; }, fits:prospectsForNeed, setBoard:(b)=>{ PROSPECTS=b; _prospectsTried=true; },
   pro:{pid:prospectPid, idOf:prospectIdOf, is:isProspectPid, ensure:prospectEnsure, profile:prospectProfile, panel:renderProspectPanel, units:renderProspectUnits, hero:prospectHeroLine, cfbProfile, college:renderCfbProspect, espnId:resolveEspnAthleteId, shell:renderPlayerCardShell, players:()=>sleeperPlayers, setCfb:(c)=>{ CFB=c; }},
   load:(season, csv)=>{ _weeklyOppBySeason[String(season)]=_parseWeeklySchedule(csv, String(season)); _nflpoMemo={}; _nfldoMemo={}; },
+  setDrafts:(d)=>{ DRAFTS=d; _draftsTried=true; _draftsPromise=null; _nfldrMemo={}; _nfldrProjected=false; },
   set:(o)=>{ if(o.nv) NFLVERSE=o.nv; if(o.contracts) CONTRACTS=o.contracts; if(o.players) sleeperPlayers=o.players; if(o.year){ TC_SEASON.year=o.year; } _nfldnMemo={}; },
   divs:SIDEBAR_DIVISIONS, sos:()=>{ SOS={BUF:{rank:1}}; },
 };`)();
@@ -114,7 +115,7 @@ const indRow=html.split('<tr').find(r=>/advGotoTeam\('IND'\)/.test(r))||'';
 chk(/do-traded/.test(indRow) && /do-own/.test(indRow) && /<b>NYJ<\/b>/.test(indRow) && !/do-own/.test(html.split('<tr').find(r=>/advGotoTeam\('MIA'\)/.test(r))), 'a traded pick shows the club that owns it');
 chk(/TOP NEEDS/.test(html) && /do-need do-need-1/.test(html) && /onclick="nflDraftNeedPop\(event\)"/.test(html), 'three needs a row, each a button that opens its reason');
 chk(/kept by hand/.test(html) && /TripleCrown's own read/.test(html), 'the note says where the trades and the needs come from');
-app.set({year:2030});
+app.set({year:2030}); app.setDrafts(null);   // the 2027 draft is past by then, and its picks are not on file
 html=app.render('2026');
 chk(!/TOP NEEDS/.test(html) && (html.match(/class="do-pick"/g)||[]).length===32, 'a past season: the order without needs');
 app.load('2031', ''); 
@@ -207,7 +208,7 @@ chk(/production<\/b> board/.test(app.board('2027')) && !/pb-views/.test(app.boar
 app.set({year:2026});
 season(2026, [['BUF','MIA'],['HOU','TEN'],['MIA','TEN',null]]);
 chk(!/id="pbBoard"/.test(app.render('2026')) && /advTab\('prospects'\)/.test(app.render('2026')), 'the Draft Order page links to the board instead of carrying it');
-chk(/id="pbBoard"/.test(app.page('2026')) && /No prospect board for the 2026 draft/.test(app.page('2025')), 'the Prospects page shows the coming class, and says so for any other season');
+chk(/id="pbBoard"/.test(app.page('2026')) && /The 2026 class has been drafted/.test(app.page('2025')) && /advTab\('draft'\)/.test(app.page('2025')), 'the Prospects page shows the coming class; a class already drafted points at its draft');
 sc[3].pos='QB'; sc[3].low={key:'dropbacks', n:106, floor:200}; sc[4].pos='QB'; sc[3].id='903'; sc[4].id='904';
 bd.scout={source:'ESPN', players:sc}; app.setBoard(Object.assign({}, bd)); app.pro.ensure('903'); app.pro.ensure('904');
 chk(/106 dropbacks this season · 200 needed to rank/.test(app.pro.panel('cfb903')) && /no 2026 snaps on record/.test(app.pro.panel('cfb904')), 'a ranked skill player without a score says exactly why');
