@@ -2489,13 +2489,6 @@ function _laTwoCols(title,sub,upLbl,upRows,dnLbl,dnRows){
       <div><div class="la-trnd-h la-trnd-dn">${dnLbl}</div>${dnRows||'<div class="la-ins-sub">nobody in this scope yet</div>'}</div>
     </div></div>`;
 }
-// "wk 4" · "wks 3–6" · "wks 3, 5, 7": how a list of weeks reads in a label.
-function _laWeeksLabel(weeks){
-  if(!weeks || !weeks.length) return '';
-  if(weeks.length===1) return `wk ${weeks[0]}`;
-  const a=weeks[0], b=weeks[weeks.length-1];
-  return (b-a+1===weeks.length) ? `wks ${a}–${b}` : `wks ${weeks.join(', ')}`;
-}
 // ── The O-Line pane: every line's run blocking and pass protection, a stretch vs the season ──
 function laOlineView(s){
   const boards=_laOlFormBoards();
