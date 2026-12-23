@@ -52,9 +52,17 @@ function weekRangeSliderHTML(team,state){
   // The shared range outlives the per-state filtered data: switching 2025 → 2024 → 2025
   // rebuilds the reference state, so the slider said "weeks 3–10 · Reset" over full-season
   // numbers. If the range is narrowed but this state has no filtered data, re-apply it.
-  if(active && !state.weekFilterData && !state.weekFilterLoading && typeof applyWeekRange==='function'){
+  // The same when the data is for another window: with the padlock closed the window moves
+  // from any page — the Rankings board, another team's card — and this team's numbers
+  // have to be rebuilt for where it now sits (or let go, when it opened back to the season).
+  const picks=(typeof weekPicks==='function') ? weekPicks(team, activeSeason) : new Set();
+  const sig=(typeof weekFilterSig==='function') ? weekFilterSig(lo, hi, picks) : null;
+  if(active && !state.weekFilterLoading && typeof applyWeekRange==='function'
+     && (!state.weekFilterData || (sig && state.weekFilterSig && state.weekFilterSig!==sig))){
     state.weekFilterLoading=true;   // mark before the async kick so this render shows "loading…"
-    setTimeout(()=>{ try{ applyWeekRange(team, lo, hi); }catch(e){} }, 0);
+    setTimeout(()=>{ try{ applyWeekRange(team, lo, hi, picks.size ? picks : undefined); }catch(e){} }, 0);
+  } else if(!active && state.weekFilterData && !state.weekFilterLoading && typeof resetWeekRange==='function'){
+    setTimeout(()=>{ try{ resetWeekRange(team); }catch(e){} }, 0);
   }
   // The whole season on the slider; the thumbs hold to the weeks this team has played
   // and the rest of the track reads as not yet played. The card itself is the one every

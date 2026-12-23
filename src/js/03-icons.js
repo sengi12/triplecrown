@@ -81,6 +81,10 @@ const TC_ICON = (() => {
     save:   '<path d="M5 4h10l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M15 4v5H7V4M12 11v7M9 15l3 3 3-3"/>',
     // Folded paper with a headline block and two lines — the News tab.
     news:   '<path d="M4 5h13v13a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2V5Z"/><path d="M17 9h3v9a2 2 0 0 1-2 2"/><rect x="7" y="8" width="4" height="4"/><path d="M13 9h2M13 12h2M7 15h8"/>',
+    // Padlock, closed and open — the week slider's lock (05-week-range.js). The open one
+    // swings its shackle clear so the two read apart at 12px.
+    lock:   '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><path d="M12 15v2"/>',
+    unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/><path d="M12 15v2"/>',
   };
   // Wordmarks (the NFL shield lettering, the NCAA mark) are alpha masks painted with
   // currentColor — see 03-icon-masks.css — so they sit in the theme like the strokes above.

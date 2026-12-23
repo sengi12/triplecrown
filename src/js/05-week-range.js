@@ -32,7 +32,60 @@ let _sharedWeekRangeByTeam = {};  // `${season}:${TEAM}` -> [lo,hi]
 function _sharedWeekRangeKey(team, season){
   return `${String(season||activeSeason)}:${String(team||'').toUpperCase()}`;
 }
+// ── The lock: one window for every week card ──────────────────────────────────
+// The padlock on the card. Closed, the window on screen — the span and any picked weeks —
+// is the window on EVERY week slider in the app, whatever the team or the season: walk from
+// the Bengals' passing game to the Ravens' rushing game to the Rankings board and weeks
+// 11–16 walk with you. Dragging a thumb or picking a week while locked moves the lock, so
+// the whole app follows. Open it and each card is its own again: the card you unlocked on
+// keeps the window it showed (no jump under the thumb), the rest go back to what they had.
+// The lock outlives a reload (localStorage) so a phone that reopens the app keeps its weeks.
+const TC_WEEK_LOCK_KEY='tc_week_lock';
+let _weekLock;   // undefined until first read; then null or {lo, hi, picks: [wk,...] | null}
+function _weekLockState(){
+  if(_weekLock===undefined){
+    _weekLock=null;
+    try{
+      const raw=(typeof localStorage!=='undefined' && localStorage) ? localStorage.getItem(TC_WEEK_LOCK_KEY) : null;
+      const v=raw ? JSON.parse(raw) : null;
+      const lo=Number(v && v.lo), hi=Number(v && v.hi);
+      if(v && lo>=1 && hi>=lo && hi<=18){
+        const picks=Array.isArray(v.picks) ? [...new Set(v.picks.map(Number).filter(w=>w>=1 && w<=18))].sort((a,b)=>a-b) : [];
+        _weekLock={lo, hi, picks: picks.length ? picks : null};
+      }
+    }catch(e){ _weekLock=null; }
+  }
+  return _weekLock;
+}
+function _weekLockSave(){
+  try{
+    if(typeof localStorage==='undefined' || !localStorage) return;
+    if(_weekLock) localStorage.setItem(TC_WEEK_LOCK_KEY, JSON.stringify(_weekLock));
+    else localStorage.removeItem(TC_WEEK_LOCK_KEY);
+  }catch(e){}
+}
+function weekLocked(){ return !!_weekLockState(); }
+// The padlock tapped on the card for (team, season): close it on that card's window, or open it.
+function weekLockToggle(team, season, ev){
+  try{ if(ev && ev.stopPropagation) ev.stopPropagation(); }catch(e){}
+  const tm=String(team||'').toUpperCase();
+  const s=String(season==null ? (typeof activeSeason!=='undefined' ? activeSeason : '') : season);
+  const L=_weekLockState();
+  if(L){
+    // Open: this card holds still on the locked window; the others return to their own.
+    _weekLock=null;
+    if(tm){ setSharedWeekRange(tm, s, L.lo, L.hi); setSharedWeekPicks(tm, s, L.picks); }
+  } else {
+    const [lo,hi]=getSharedWeekRange(tm, s);
+    const picks=[...weekPicks(tm, s)].sort((a,b)=>a-b);
+    _weekLock={lo, hi, picks: picks.length ? picks : null};
+  }
+  _weekLockSave();
+  if(typeof renderContent==='function') renderContent();
+  if(typeof _schemeIdentityRefresh==='function') _schemeIdentityRefresh();
+}
 function getSharedWeekRange(team, season){
+  const L=_weekLockState(); if(L) return [L.lo, L.hi];
   const key=_sharedWeekRangeKey(team, season);
   return _sharedWeekRangeByTeam[key] || [1,18];
 }
@@ -40,6 +93,8 @@ function setSharedWeekRange(team, season, lo, hi){
   const key=_sharedWeekRangeKey(team, season);
   const a=Math.max(1, Math.min(18, Number(lo)||1));
   const b=Math.max(1, Math.min(18, Number(hi)||18));
+  const L=_weekLockState();
+  if(L){ L.lo=Math.min(a,b); L.hi=Math.max(a,b); _weekLockSave(); return [L.lo, L.hi]; }
   _sharedWeekRangeByTeam[key] = [Math.min(a,b), Math.max(a,b)];
   return _sharedWeekRangeByTeam[key];
 }
@@ -48,14 +103,23 @@ function setSharedWeekRange(team, season, lo, hi){
 // The league-wide card picks under its own key (ADV_LEAGUE_RANGE_KEY), season by season.
 let _sharedWeekPicksByTeam = {};  // `${season}:${TEAM}` -> [wk, ...] sorted
 function getSharedWeekPicks(team, season){
+  const L=_weekLockState(); if(L) return L.picks ? L.picks.slice() : null;
   const v=_sharedWeekPicksByTeam[_sharedWeekRangeKey(team, season)];
   return (Array.isArray(v) && v.length) ? v.slice() : null;
 }
 function setSharedWeekPicks(team, season, weeks){
   const key=_sharedWeekRangeKey(team, season);
   const arr=Array.isArray(weeks) ? [...new Set(weeks.map(Number).filter(w=>w>=1 && w<=18))].sort((a,b)=>a-b) : [];
+  const L=_weekLockState();
+  if(L){ L.picks=arr.length ? arr : null; _weekLockSave(); return L.picks ? L.picks.slice() : null; }
   if(arr.length) _sharedWeekPicksByTeam[key]=arr; else delete _sharedWeekPicksByTeam[key];
   return arr.length ? arr : null;
+}
+// What a team's filtered numbers were built for: the span and the picks, as one string, so a
+// tab can tell its data is for the window on screen (the lock can move it from another page).
+function weekFilterSig(lo, hi, weeks){
+  const picks=weeks ? [...weeks].map(Number).sort((a,b)=>a-b) : [];
+  return `${Number(lo)||1}-${Number(hi)||18}:${picks.join(',')}`;
 }
 
 // ── Weekly schedule lookup for slider opponent rails ───────────────────────
@@ -234,6 +298,7 @@ function weekPicks(team, season){
   const s=String(season==null ? (typeof activeSeason!=='undefined' ? activeSeason : '') : season);
   const shared=getSharedWeekPicks(tm, s);
   if(shared) return new Set(shared);
+  if(weekLocked()) return new Set();   // the lock's window has no picks: none, whatever this team once picked
   const st=(typeof userProj!=='undefined' && userProj && typeof activeSeason!=='undefined' && s===String(activeSeason)) ? userProj[tm] : null;
   return (st && Array.isArray(st.weekPick) && st.weekPick.length) ? new Set(st.weekPick) : new Set();
 }
@@ -278,7 +343,7 @@ function weekPickClear(team, season){
 let _wrChipsOpen=false;
 function weekCardTap(ev){
   const t=ev && ev.target;
-  if(t && t.closest && t.closest('.wr-chip, .wr-opp-cell, .week-range-reset, input, .tc-info-pop, #tcInfoPop')) return;
+  if(t && t.closest && t.closest('.wr-chip, .wr-opp-cell, .week-range-reset, .wr-lock, input, .tc-info-pop, #tcInfoPop')) return;
   const card=(t && t.closest) ? t.closest('.week-range-card') : null; if(!card) return;
   _wrChipsOpen=!card.classList.contains('wr-open');
   card.classList.toggle('wr-open', _wrChipsOpen);
@@ -290,6 +355,7 @@ function weekCardTap(ev){
 const WR_CLICK_OFF_KEEP='.week-range-card, .wr-chips, .tc-info-pop, #tcInfoPop, button, a, select, input, textarea, label, [role="button"], [role="tab"], [onclick], .tabs, .sub-tabs, .phase-tabs, .sidebar, .topbar, header, nav';
 function weekPickClickOff(e){
   try{
+    if(weekLocked()) return false;   // locked picks are meant to stay: the padlock or the clear chip lets them go
     const t=e.target;
     if(t && t.closest && t.closest(WR_CLICK_OFF_KEEP)) return;
     const cards=(typeof document!=='undefined' && document.querySelectorAll) ? document.querySelectorAll('.week-range-card[data-wr-team]') : [];
@@ -321,13 +387,21 @@ function weekRangeCardHTML(cfg){
   const picked=[...weekPicks(team, season)].sort((a,b)=>a-b);
   const open=(typeof _wrChipsOpen!=='undefined' && _wrChipsOpen);
   const what=league?'week':'game';
-  const help=`drag either end to zoom into a stretch of ${what}s · or tap a ${what} below to filter to it`;
+  const locked=weekLocked();
+  const help=locked
+    ? `locked · these weeks follow you to every page's slider · tap the padlock to let go`
+    : `drag either end to zoom into a stretch of ${what}s · or tap a ${what} below to filter to it`;
   const icon=(typeof TC_ICON==='function')?TC_ICON('calendar'):'';
-  return `<div class="week-range-card${open?' wr-open':''}" data-wr-team="${team}" data-wr-season="${season}" onclick="weekCardTap(event)">
+  const lockIcon=(typeof TC_ICON==='function')?TC_ICON(locked?'lock':'unlock'):(locked?'🔒':'🔓');
+  const lockTitle=locked
+    ? `Locked: weeks ${lo}–${hi}${picked.length?` (wk ${picked.join(', ')})`:''} on every week slider · tap to unlock`
+    : 'Lock these weeks on every week slider in the app';
+  const lockBtn=`<button type="button" class="wr-lock${locked?' on':''}" aria-pressed="${locked?'true':'false'}" title="${escAttr(lockTitle)}" aria-label="${escAttr(lockTitle)}" onclick="weekLockToggle('${escJsSingle(team)}','${escJsSingle(season)}',event)">${lockIcon}</button>`;
+  return `<div class="week-range-card${open?' wr-open':''}${locked?' wr-locked':''}" data-wr-team="${team}" data-wr-season="${season}" onclick="weekCardTap(event)">
     <div class="week-range-label">
       <span>${icon} Filter weeks: <b id="${px}-lo-${team}">${lo}</b> – <b id="${px}-hi-${team}">${hi}</b>${played<maxWk?` <span class="week-range-hint">of ${played} played</span>`:''}${cfg.loading?' <span class="week-range-loading">loading…</span>':''}</span>
       ${cfg.active?`<span class="week-range-reset" onclick="${cfg.onReset}">↺ Reset to full season</span>`:`<span class="week-range-hint week-range-help">${help}</span>`}
-      <span class="wr-more" aria-hidden="true">${open?'hide ▴':`${what}s ▾`}</span>
+      <span class="wr-tools">${lockBtn}<span class="wr-more" aria-hidden="true">${open?'hide ▴':`${what}s ▾`}</span></span>
     </div>
     ${picked.length?`<div class="week-range-picked">Picked ${what}${picked.length>1?'s':''}: <b>wk ${picked.join(', ')}</b> · click off to clear</div>`:''}
     <div class="dual-slider">
@@ -820,6 +894,7 @@ async function applyWeekRange(team, fromWk, toWk, weeks){
   else { state.weekPick=[...weeks].sort((a,b)=>a-b); setSharedWeekPicks(team, activeSeason, state.weekPick); }
   setSharedWeekRange(team, activeSeason, fromWk, toWk);
   state.weekFilter=[fromWk,toWk];
+  state.weekFilterSig=weekFilterSig(fromWk, toWk, weeks);
   state.weekFilterLoading=true;
   // Two quick commits ([1,9] then [1,5]) used to race: whichever resolved LAST wrote the
   // data while the label already said the newest range. Only the newest commit may land.
@@ -859,7 +934,7 @@ async function applyWeekRange(team, fromWk, toWk, weeks){
 function resetWeekRange(team){
   const state=userProj[team]; if(!state) return;
   setSharedWeekRange(team, activeSeason, 1, 18); setSharedWeekPicks(team, activeSeason, null);
-  state.weekFilter=null; state.weekPick=null; state.weekFilterData=null; state.weekFilterQBPool=null; state.weekFilterQBData=null;
+  state.weekFilter=null; state.weekPick=null; state.weekFilterSig=null; state.weekFilterData=null; state.weekFilterQBPool=null; state.weekFilterQBData=null;
   state.passing_shares=null; state.rushing.shares=null;
   initPassingShares(team); initRushingShares(team);
   renderContent();

@@ -8,6 +8,7 @@ Open work lives in [TODO.md](TODO.md).
 
 ## 2026-12-23
 
+- feat(weeks): a padlock on the week slider — close it and the weeks on screen are the weeks on every week slider in the app, whatever the team or season, until it is opened again; the lock survives a reload.
 - feat(advanced): a finished season shows what happened — the Playoffs tab draws the bracket as played (every score, the conference champions, the Super Bowl) and the Draft Order tab lists the real draft, all seven rounds, each pick a player card; draft picks ship as a new sidecar (`seeds/triplecrown_seed.drafts.json`, `tools/refresh_draft_picks.py`) served over MCP and Ask as `drafts/` (#206)
 
 ## 2026-11-02
