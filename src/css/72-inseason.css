@@ -518,8 +518,11 @@
 .rankings-table td.c-fpg .pc-rank{margin-left:5px;}
 .rankings-table td.c-fpg .c-fpg-g{margin-left:5px;color:var(--muted);font-size:10px;}
 /* Defenses lens: the week filter, and a defense with no game inside it. */
-.la-dvp-weeks{margin:8px 0 10px;}
-.la-dvp-weeks .week-range-card{margin-bottom:0;}
+.la-dvp-weeks,.la-trnd-weeks{margin:8px 0 10px;}
+.la-dvp-weeks .week-range-card,.la-trnd-weeks .week-range-card{margin-bottom:0;}
+.la-trnd-nowin{margin-top:6px;}
+.la-ol-weeks{margin:0 0 10px;}
+.la-ol-weeks .week-range-card{margin-bottom:0;}
 .la-dvp-last{margin-left:8px;}
 .la-dvp-cell.la-dvp-nogame{color:var(--muted);}
 
@@ -613,3 +616,21 @@
 .la-swing-allnote{font-size:10.5px;color:var(--muted);padding:2px 0 6px;}
 .la-swing-keyrow{box-shadow:inset 3px 0 0 var(--accent,#4f8cff);padding-left:8px;}
 .la-swing-recap-all{max-height:460px;overflow-y:auto;}
+/* The week slider's window on the player card (64b-pcard-weeks.js): the games outside it
+   fade so the totals row and the badges — built from the games inside — read as what they
+   are; the tag beside the season title names the window and its ↺ lifts it. */
+tr.pcard-out-row td{opacity:.3;}
+tr.pcard-out-row.pcard-live-row td{opacity:.45;}
+tr.pcard-out-row .pcard-opp-inner,tr.pcard-out-row .pcard-live-dot{filter:grayscale(1);}
+.pcard-total-none{color:var(--muted);font-weight:600;text-align:left;font-size:10.5px;}
+.pcard-week-tag{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 3px 1px 7px;border-radius:999px;
+  font-size:9.5px;font-weight:800;letter-spacing:.03em;white-space:nowrap;vertical-align:middle;
+  color:var(--accent);background:rgba(74,158,255,.12);border:1px solid rgba(74,158,255,.3);}
+.pcard-week-tag svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2;}
+.pcard-week-tag.locked{color:var(--warn);background:rgba(240,180,41,.12);border-color:rgba(240,180,41,.35);}
+.pcard-week-reset{border:0;background:transparent;color:inherit;font:inherit;font-size:12px;line-height:1;padding:0 3px;cursor:pointer;opacity:.75;}
+.pcard-week-reset:hover{opacity:1;}
+/* The game picker's "the window" choice, and how the NGS strip was averaged */
+.rt-gp-opt.rt-gp-win{color:var(--accent);border-bottom:1px solid var(--border);border-radius:10px 10px 0 0;}
+.rt-gp-opt.rt-gp-win.active{background:rgba(74,158,255,.1);}
+.ngs-how{margin-left:auto;cursor:help;}

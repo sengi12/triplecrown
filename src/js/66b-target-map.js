@@ -23,11 +23,12 @@ function _tmRouteLegend(season){
   const blk=(typeof NFLVERSE!=='undefined' && NFLVERSE && NFLVERSE[String(season)] && NFLVERSE[String(season)].target_trees)||null;
   return (blk && Array.isArray(blk.routes) && blk.routes.length) ? blk.routes : null;
 }
-// The targets for the chart's selected game, or every game to date (in play order).
+// The targets for the chart's selected game, every game to date (in play order), or — when
+// selWk is a Set of weeks, the shared week window — the games in it (64b pcardGameInSel).
 function _tmPlays(node, selWk, legend){
   const out=[];
   for(const g of (node.games||[])){
-    if(selWk!=null ? g.wk!==Number(selWk) : _tmIsPost(g)) continue;
+    if(!pcardGameInSel(g, selWk)) continue;
     for(const p of (g.plays||[])){
       const ri=(p.length>6 && p[6]!=null) ? +p[6] : null;
       out.push({wk:g.wk, opp:g.opp||'', ay:Math.round(+p[0]||0), side:(p[1]==null?1:+p[1]), res:+p[2]||0,
@@ -51,7 +52,7 @@ function _qtrShareSplits(node, selWk, heading, sub, noun, unit){
   if(!node || !Array.isArray(node.games)) return '';
   const pl=[0,0,0,0], tm=[0,0,0,0], cp=[0,0,0,0]; let any=false, hasComp=false;
   for(const g of node.games){
-    if(selWk!=null ? g.wk!==Number(selWk) : !!(g.post || g.wk>18)) continue;
+    if(!pcardGameInSel(g, selWk)) continue;   // a week, the window's weeks, or the regular season
     if(!Array.isArray(g.qc) || !Array.isArray(g.qt)) continue;
     any=true;
     for(let q=0;q<4;q++){ pl[q]+=(+g.qc[q]||0); tm[q]+=(+g.qt[q]||0); }
@@ -302,7 +303,7 @@ function targetMapBlock(pname, node, season, selWk, v, tag){
 function _qbMapPlays(node, selWk){
   const out=[], rcv=Array.isArray(node.rcv)?node.rcv:[];
   for(const g of (node.games||[])){
-    if(selWk!=null ? g.wk!==Number(selWk) : _tmIsPost(g)) continue;
+    if(!pcardGameInSel(g, selWk)) continue;
     for(const p of (g.plays||[])){
       const ri=(p.length>6 && p[6]!=null) ? +p[6] : null;
       out.push({wk:g.wk, opp:g.opp||'', ay:Math.round(+p[0]||0), side:(p[1]==null?1:+p[1]), res:+p[2]||0,

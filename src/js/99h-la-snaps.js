@@ -113,15 +113,36 @@ function _laSnapBuild(parts, season, weeks){
 }
 // One player's read: latest completed week against the prior three weeks with data, or
 // last season when this is the first data point. null = nothing to say (no latest week).
-function laSnapTrend(p, cw, season){
+//
+// With `win` (the shared week slider, an array of weeks) the read is the window against the
+// rest of the season: his average share over the window's weeks with data against his
+// average over every other week with data (last season when there is no other week). Not
+// against the whole season, which would hold the window too. He needs a point inside the
+// window to be read at all; a missing week is still unknown, never a zero.
+function laSnapTrend(p, cw, season, win){
   const wks=Object.keys(p.wks).map(Number).sort((a,b)=>a-b);
+  const lbl=(ws)=> (typeof _laWeeksLabel==='function') ? _laWeeksLabel(ws) : (ws.length===1 ? `wk ${ws[0]}` : `wks ${ws[0]}–${ws[ws.length-1]}`);
+  const avg=(ws)=>ws.reduce((a,w)=>a+p.wks[w].share,0)/ws.length;
+  if(Array.isArray(win) && win.length){
+    const set=new Set(win.map(Number));
+    const inW=wks.filter(w=>set.has(w)), rest=wks.filter(w=>!set.has(w));
+    if(!inW.length) return null;
+    const latest={ share:avg(inW), snaps:inW.reduce((a,w)=>a+(p.wks[w].snaps||0),0),
+                   src: inW.every(w=>p.wks[w].src==='nflverse') ? 'nflverse' : (inW.some(w=>p.wks[w].src==='nflverse') ? 'mixed' : 'sleeper') };
+    const prior=_laSnapPrior(p.pid, season-1);
+    let base, baseLbl, priorUsed=false;
+    if(rest.length){ base=avg(rest); baseLbl=lbl(rest); }
+    else { if(prior==null) return null; base=prior; baseLbl=`${season-1} avg`; priorUsed=true; }
+    return { p, cw, latest, latestLbl:lbl(inW), base, baseLbl, delta:latest.share-base, prior, priorUsed, windowed:true,
+             tierNow:laSnapTier(latest.share), tierWas:laSnapTier(base), seasonHi:false, seasonLo:false };
+  }
   if(!wks.length || wks[wks.length-1]!==cw) return null;
   const latest=p.wks[cw];
   const earlier=wks.filter(w=>w<cw).slice(-3);
   const prior=_laSnapPrior(p.pid, season-1);
   let base, baseLbl;
   if(earlier.length){
-    base=earlier.reduce((a,w)=>a+p.wks[w].share,0)/earlier.length;
+    base=avg(earlier);
     baseLbl = earlier.length===1 ? `wk ${earlier[0]}` : `wks ${earlier[0]}–${earlier[earlier.length-1]}`;
   } else {
     if(prior==null) return null;
@@ -129,7 +150,7 @@ function laSnapTrend(p, cw, season){
   }
   const seasonHi = wks.length>=3 && wks.every(w=>p.wks[w].share<=latest.share+1e-9);
   const seasonLo = wks.length>=3 && wks.every(w=>p.wks[w].share>=latest.share-1e-9);
-  return { p, cw, latest, base, baseLbl, delta:latest.share-base, prior, priorUsed:!earlier.length,
+  return { p, cw, latest, latestLbl:`wk ${cw}`, base, baseLbl, delta:latest.share-base, prior, priorUsed:!earlier.length, windowed:false,
            tierNow:laSnapTier(latest.share), tierWas:laSnapTier(base), seasonHi, seasonLo };
 }
 // Position pick for the board. FLEX (RB/WR/TE) leads: a quarterback's share is all or
@@ -139,7 +160,9 @@ function laSnapPosPick(){ const v=laState.snapPos; return LA_SNAP_POS.some(x=>x[
 function laSetSnapPos(v){ laState.snapPos=v; laRerenderKeepScroll(); }
 function _laSnapPosKeeps(pick){ return pos => pick==='FLEX' ? (pos==='RB'||pos==='WR'||pos==='TE') : pos===pick; }
 // The board: two columns, rising and falling, in the Trends tab's own row format.
-function laSnapsBoardHTML(s, keeps, mineMark, two){
+// `win` is the shared week slider's weeks (null = none): the board then reads each player's
+// window against the rest of his season, and says so in the title.
+function laSnapsBoardHTML(s, keeps, mineMark, two, win){
   const empty=(msg)=>`<div class="card la-ins-empty"><div class="empty-body">${msg}</div></div>`;
   const cw=(typeof completedWeeks==='function')?completedWeeks():0;
   if(!cw) return empty('Snap shares light up once week 1 completes.');
@@ -149,27 +172,35 @@ function laSnapsBoardHTML(s, keeps, mineMark, two){
     : empty(`Loading snap counts for weeks 1–${cw}…`);
   const pick=laSnapPosPick(), posOk=_laSnapPosKeeps(pick);
   const pills=`<div class="pos-filter la-snp-pos">${LA_SNAP_POS.map(([k,l])=>`<button class="pos-filter-btn ${pick===k?'active':''}" onclick="laSetSnapPos('${k}')">${l}</button>`).join('')}</div>`;
-  const rows=[];
+  const winOn=Array.isArray(win) && win.length>0;
+  const rows=[]; const restSet=new Set();
   idx.players.forEach(p=>{
     if(!posOk(p.pos) || !keeps(p.name,p.pos)) return;
-    const t=laSnapTrend(p, idx.cw, idx.season); if(!t) return;
+    const t=laSnapTrend(p, idx.cw, idx.season, winOn?win:null); if(!t) return;
     if(Math.max(t.latest.share, t.base)<LA_SNAP_MIN_SHARE) return;
     rows.push(t);
   });
+  if(winOn){ const set=new Set(win.map(Number)); idx.weeks.forEach(w=>{ if(!set.has(Number(w))) restSet.add(Number(w)); }); }
   rows.sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
   const pct=v=>`${Math.round(v*100)}%`;
   const row=(t,i)=>{
     const tier = t.tierNow!==t.tierWas ? `<span class="la-snp-tier">${t.tierWas} → <b>${t.tierNow}</b></span>` : `<span class="la-snp-tier">${t.tierNow}</span>`;
     const mark = t.seasonHi ? ' · season high' : t.seasonLo ? ' · season low' : '';
     const last = (!t.priorUsed && t.prior!=null) ? ` · ${idx.season-1}: ${pct(t.prior)}` : '';
-    const src = t.latest.src==='nflverse' ? ' · <span class="la-snp-src" title="Sleeper had no snap count for this week; nflverse (PFR) fills it">nflverse</span>' : '';
-    const detail=`${pct(t.base)} (${t.baseLbl}) → <b>${pct(t.latest.share)}</b> wk ${t.cw} · ${tier}${mark}${last}${src}`;
+    const src = t.latest.src==='nflverse' ? ` · <span class="la-snp-src" title="Sleeper had no snap count for ${t.windowed?'these weeks':'this week'}; nflverse (PFR) fills ${t.windowed?'them':'it'}">nflverse</span>`
+              : t.latest.src==='mixed' ? ' · <span class="la-snp-src" title="Sleeper had no snap count for some of these weeks; nflverse (PFR) fills those">nflverse in part</span>' : '';
+    const detail=`${pct(t.base)} (${t.baseLbl}) → <b>${pct(t.latest.share)}</b> ${t.latestLbl||`wk ${t.cw}`} · ${tier}${mark}${last}${src}`;
     const big=`${t.delta>=0?'+':'−'}${Math.round(Math.abs(t.delta)*100)}`;
     const pp={id:t.p.pid, name:t.p.name, pos:t.p.pos, team:t.p.team};
     return _laTrendRow(pp, detail, _laVerdict(big, 'share pts', t.delta>=0?'la-trnd-up':'la-trnd-dn')+mineMark(t.p.name,t.p.pos),
       t.delta>=0?'pace-ahead':'pace-behind', i+1);
   };
   const up=rows.filter(t=>t.delta>=LA_SNAP_MIN_DELTA).slice(0,15), dn=rows.filter(t=>t.delta<=-LA_SNAP_MIN_DELTA).slice(0,15);
-  const sub=`week ${idx.cw} against the prior three weeks (last season when there are none) · Sleeper’s snap counts, nflverse where Sleeper is blank`;
-  return pills + two('SNAP SHARE', sub, '▲ RISING', up.map(row).join(''), '▼ FALLING', dn.map(row).join(''));
+  const lblW=(ws,word)=> (typeof _laWeeksLabel==='function') ? _laWeeksLabel(ws, word) : `${word} ${ws.join(', ')}`;
+  const restW=[...restSet].sort((a,b)=>a-b);
+  const sub=winOn
+    ? `${lblW(win,'weeks')} against ${restW.length?lblW(restW,'weeks'):'last season'} (the week slider against the rest of the season; a player’s average share on each side) · Sleeper’s snap counts, nflverse where Sleeper is blank`
+    : `week ${idx.cw} against the prior three weeks (last season when there are none) · Sleeper’s snap counts, nflverse where Sleeper is blank`;
+  const title=winOn ? `SNAP SHARE · ${lblW(win).toUpperCase()} VS ${restW.length?lblW(restW).toUpperCase():`${idx.season-1}`}` : 'SNAP SHARE';
+  return pills + two(title, sub, '▲ RISING', up.map(row).join(''), '▼ FALLING', dn.map(row).join(''));
 }

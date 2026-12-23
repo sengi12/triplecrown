@@ -361,13 +361,58 @@ function _schemeChartedBits(d){
   _schemeBitsMemo.set(d, bits);
   return bits;
 }
+// A window of weeks as the aggregate takes it: distinct, ascending numbers, or null for the
+// season (an empty or missing list is the season, never "no weeks").
+function _schemeWeeksArg(w){
+  if(!w) return null;
+  const arr = [...new Set(Array.from(w, Number).filter(x=>x>=1 && x<=18))].sort((a,b)=>a-b);
+  return arr.length ? arr : null;
+}
 function _schemeBuildFv(p){
   const data = p && p.data;
   if(!data || typeof data!=='object') return _schemeBuildFvCalc(p);
+  // The Playbook's week slider rides in on p.weeks (73d-scheme-weeks.js): a window is added
+  // up from the per-play rows, cell by cell as a tab asks for it; a payload baked before the
+  // rows (buckets only) cannot be cut and shows the season.
+  const weeks = _schemeWeeksArg(p.weeks);
+  if(weeks && Array.isArray(data.plays) && data.plays.length) return _schemeBuildFvWindow(p, data, weeks);
   const hit = _schemeFvMemo.get(data);
   if(hit) return hit;
   const fv = _schemeBuildFvCalc(p);
   _schemeFvMemo.set(data, fv);
+  return fv;
+}
+// Windowed grids, per payload, the last few windows kept: a drag of the slider across a
+// season otherwise rebuilt 32 teams × 100 cells for every stop of the thumb.
+var _schemeFvWinMemo = new WeakMap();
+var _SCHEME_FV_WIN_KEEP = 6;
+function _schemeBuildFvWindow(p, data, weeks){
+  const sig = weeks.join(',');
+  let bag = _schemeFvWinMemo.get(data);
+  if(!bag){ bag = new Map(); _schemeFvWinMemo.set(data, bag); }
+  const hit = bag.get(sig);
+  if(hit) return hit;
+  const season = _schemeBuildFv(Object.assign({}, p, {weeks:null}));
+  const rows = data.plays, sigs = data.sigs || [], lanes = data.lanes || [], formations = data.formations || {};
+  // Each cell of the down × distance × type grid is a getter: the Red Zone tab reads five
+  // cells, Scheme nine — nobody but the playsheet wants all hundred, and it gets the season.
+  const grid = {};
+  ['all','1','2','3','4'].forEach(dn=>{
+    grid[dn] = {};
+    ['all','short','med','long'].forEach(ds=>{
+      const cell = {}; grid[dn][ds] = cell;
+      ['all','pa','motion','nohuddle','redzone'].forEach(fl=>{
+        let node;
+        Object.defineProperty(cell, fl, {enumerable:true, get(){
+          if(node===undefined) node = _schemeNode(_schemeAggregate(rows, sigs, lanes, {down:dn, dist:ds, type:fl, wk:0, weeks}), formations);
+          return node;
+        }});
+      });
+    });
+  });
+  const fv = Object.assign({}, season, {data:grid, weeks});
+  if(bag.size>=_SCHEME_FV_WIN_KEEP) bag.delete(bag.keys().next().value);
+  bag.set(sig, fv);
   return fv;
 }
 // ── The playsheet's arithmetic, in one place ────────────────────────────────
@@ -378,7 +423,11 @@ function _schemeBuildFv(p){
 // apart in how they add a season up.
 //   rows  [[set, week, down, ydstogo, flags, epa×1000, success, yards, td, lane], …]
 //   flags  1 pass · 2 play-action · 4 motion · 8 no-huddle · 16 red zone
-//   sel   {down:'all'|'1'..'4', dist:'all'|'short'|'med'|'long', type:'all'|'pa'|'motion'|'nohuddle'|'redzone', wk:0|week}
+//   sel   {down:'all'|'1'..'4', dist:'all'|'short'|'med'|'long', type:'all'|'pa'|'motion'|'nohuddle'|'redzone',
+//          wk:0|week, weeks:null|[week,…]}
+//   `wk` is one game; `weeks` is a window — the span the team's week slider shows, or the
+//   games picked on it — and a row has to be in both when both are given. Neither, or an
+//   empty list, is the whole season.
 // Returns the same {total, groups:[…]} node the builder used to precompute.
 function _schemeAggregate(rows, sigs, lanes, sel){
   const DIST={short:[1,3], med:[4,7], long:[8,99]};
@@ -387,11 +436,13 @@ function _schemeAggregate(rows, sigs, lanes, sel){
   const dr = DIST[sel.dist] || null;
   const tb = TYPE[sel.type] || 0;
   const wk = +sel.wk || 0;
+  const ws = (sel.weeks && sel.weeks.length) ? new Set(Array.from(sel.weeks, Number)) : null;
   const by = new Map();
   let total = 0;
   for(let i=0;i<rows.length;i++){
     const r = rows[i];
     if(wk && r[1]!==wk) continue;
+    if(ws && !ws.has(r[1])) continue;
     if(dn && r[2]!==dn) continue;
     if(dr && (r[3]<dr[0] || r[3]>dr[1])) continue;
     if(tb && !(r[4]&tb)) continue;
@@ -486,6 +537,7 @@ function _schemeBuildFvCalc(p){
     sigs: (p && p.data && p.data.sigs) || null,
     lanes: (p && p.data && p.data.lanes) || null,
     games: (p && p.data && p.data.games) || null,
+    weeks: null,   // the season; _schemeBuildFvWindow sets the window it was cut to
     season: p ? p.season : {},
     names: (p && p.data && p.data.names) ? p.data.names : {},
     jerseys: (p && p.data && p.data.jerseys) ? p.data.jerseys : {},
@@ -561,8 +613,8 @@ function _schemeRankClass(rank, nTeams){
   return 'bad';
 }
 
-function _schemeLeagueInsightRanks(season){
-  return _schemeLeagueInsightSnapshot(season) || {
+function _schemeLeagueInsightRanks(season, weeks){
+  return _schemeLeagueInsightSnapshot(season, weeks) || {
     leagueSize: 0,
     thirdDownReach: [],
     earlySucc: [],
@@ -576,16 +628,22 @@ function _schemeSeasonOffenseTable(season){
     && NFLVERSE[String(season)].team.offense;
 }
 
-function _schemeSeasonAdvWeeklySums(season){
+// Every team's adv_weekly columns summed — over the season, or over `weeks` (the pack's rows
+// sit in pack.weeks order, one a week, so a window is the rows whose week it names).
+function _schemeSeasonAdvWeeklySums(season, weeks){
   const pack = NFLVERSE && NFLVERSE[String(season)] && NFLVERSE[String(season)].adv_weekly;
   if(!pack || !pack.teams || !Array.isArray(pack.cols)) return null;
   const cols = pack.cols;
+  const ws = _schemeWeeksArg(weeks);
+  const wset = ws ? new Set(ws) : null;
+  const wks = Array.isArray(pack.weeks) ? pack.weeks : null;
   const out = {};
   Object.keys(pack.teams).forEach(tm=>{
     const rows = Array.isArray(pack.teams[tm]) ? pack.teams[tm] : [];
     const sum = {};
     cols.forEach(c=>{ sum[c] = 0; });
-    rows.forEach(r=>{
+    rows.forEach((r, ri)=>{
+      if(wset && !wset.has(wks ? Number(wks[ri]) : ri+1)) return;
       cols.forEach((c, i)=>{ sum[c] += Number((r && r[i]) || 0); });
     });
     out[tm] = sum;
@@ -603,7 +661,7 @@ function _schemeBadness(value, values, higherIsWorse){
   return worse / (arr.length - 1);
 }
 
-function _schemeDriveFrictionComposite(season, team, thirdDownReach){
+function _schemeDriveFrictionComposite(season, team, thirdDownReach, weeks){
   const tbl = _schemeSeasonOffenseTable(season);
   const teams = tbl && tbl.teams ? Object.keys(tbl.teams) : [];
   if(!tbl || !teams.length) return { score:null, rank:null, leagueSize:0, components:null };
@@ -614,7 +672,7 @@ function _schemeDriveFrictionComposite(season, team, thirdDownReach){
   const conv = _schemeNumber(metrics['Down Conversion Rate'], NaN);
   const expl = _schemeNumber(metrics['Explosive Play Rate'], NaN);
   const badness = {
-    lateDownFreq: _schemeBadness(thirdDownReach, teams.map(tm=>_schemeRedZoneCore({ season:String(season), team:tm, data:(NFLVERSE[String(season)] && NFLVERSE[String(season)].coaching_scheme || {})[tm] }).thirdDownReach).filter(Number.isFinite), true),
+    lateDownFreq: _schemeBadness(thirdDownReach, teams.map(tm=>_schemeRedZoneCore({ season:String(season), team:tm, weeks, data:(NFLVERSE[String(season)] && NFLVERSE[String(season)].coaching_scheme || {})[tm] }).thirdDownReach).filter(Number.isFinite), true),
     epa: _schemeBadness(epa, valuesFor('EPA/Play'), false),
     pointsPerDrive: _schemeBadness(ppd, valuesFor('Points Per Drive'), false),
     conversion: _schemeBadness(conv, valuesFor('Down Conversion Rate'), false),
@@ -625,9 +683,9 @@ function _schemeDriveFrictionComposite(season, team, thirdDownReach){
 
   const scoreFor = (tm)=>{
     const tMetrics = tbl.teams[tm] && tbl.teams[tm].values ? tbl.teams[tm].values : {};
-    const tThird = _schemeRedZoneCore({ season:String(season), team:tm, data:(NFLVERSE[String(season)] && NFLVERSE[String(season)].coaching_scheme || {})[tm] }).thirdDownReach;
+    const tThird = _schemeRedZoneCore({ season:String(season), team:tm, weeks, data:(NFLVERSE[String(season)] && NFLVERSE[String(season)].coaching_scheme || {})[tm] }).thirdDownReach;
     const tBad = [
-      _schemeBadness(tThird, teams.map(code=>_schemeRedZoneCore({ season:String(season), team:code, data:(NFLVERSE[String(season)] && NFLVERSE[String(season)].coaching_scheme || {})[code] }).thirdDownReach).filter(Number.isFinite), true),
+      _schemeBadness(tThird, teams.map(code=>_schemeRedZoneCore({ season:String(season), team:code, weeks, data:(NFLVERSE[String(season)] && NFLVERSE[String(season)].coaching_scheme || {})[code] }).thirdDownReach).filter(Number.isFinite), true),
       _schemeBadness(_schemeNumber(tMetrics['EPA/Play'], NaN), valuesFor('EPA/Play'), false),
       _schemeBadness(_schemeNumber(tMetrics['Points Per Drive'], NaN), valuesFor('Points Per Drive'), false),
       _schemeBadness(_schemeNumber(tMetrics['Down Conversion Rate'], NaN), valuesFor('Down Conversion Rate'), false),
@@ -654,16 +712,23 @@ function _schemeDriveFrictionComposite(season, team, thirdDownReach){
 // adv_weekly actually arrived; the cache keys on the season's data being present.
 var _schemeAdvKick = {};
 function _schemeAdvFor(s){ return !!(NFLVERSE && NFLVERSE[String(s)] && NFLVERSE[String(s)].adv_weekly); }
-function _schemeLeagueInsightSnapshot(season){
+// The cache key of a season's league snapshot: the season alone, or the season and the window.
+function _schemeInsightKey(s, weeks){
+  const w = _schemeWeeksArg(weeks);
+  return w ? `${s}|${w.join(',')}` : String(s);
+}
+var _SCHEME_INSIGHT_KEEP = 24;   // seasons plus the windows looked at lately
+function _schemeLeagueInsightSnapshot(season, weeks){
   const s = String(season||'');
   if(!s) return null;
-  if(_schemeInsightSeasonCache[s]) return _schemeInsightSeasonCache[s];
+  const key = _schemeInsightKey(s, weeks);
+  if(_schemeInsightSeasonCache[key]) return _schemeInsightSeasonCache[key];
   if(!_schemeAdvKick[s] && typeof ensureNflverseSection==='function'){
     _schemeAdvKick[s] = true;
     const before = _schemeAdvFor(s);
     ensureNflverseSection('adv_weekly', s).then(ok=>{
       if(!ok || before || !_schemeAdvFor(s)) return;
-      delete _schemeInsightSeasonCache[s];
+      Object.keys(_schemeInsightSeasonCache).forEach(k=>{ if(k===s || k.indexOf(`${s}|`)===0) delete _schemeInsightSeasonCache[k]; });
       if(typeof schemeOverlayOpen!=='undefined' && schemeOverlayOpen
          && typeof schemeViewTab!=='undefined' && schemeViewTab!=='playbook'
          && typeof _renderTeamCoachingScheme==='function'){
@@ -671,9 +736,9 @@ function _schemeLeagueInsightSnapshot(season){
       }
     }).catch(()=>{});
   }
-  return _schemeMemo(`snapshot|${s}`, ()=>_schemeLeagueInsightSnapshotCalc(s));
+  return _schemeMemo(`snapshot|${key}`, ()=>_schemeLeagueInsightSnapshotCalc(s, _schemeWeeksArg(weeks)));
 }
-function _schemeLeagueInsightSnapshotCalc(s){
+function _schemeLeagueInsightSnapshotCalc(s, weeks){
 
   const block = NFLVERSE && NFLVERSE[s] && NFLVERSE[s].coaching_scheme;
   const teams = block ? Object.keys(block) : [];
@@ -681,9 +746,9 @@ function _schemeLeagueInsightSnapshotCalc(s){
 
   const tbl = _schemeSeasonOffenseTable(s);
   const teamTable = (tbl && tbl.teams) ? tbl.teams : {};
-  const adv = _schemeSeasonAdvWeeklySums(s) || {};
+  const adv = _schemeSeasonAdvWeeklySums(s, weeks) || {};
   const coreByTeam = {};
-  teams.forEach(tm=>{ coreByTeam[tm] = _schemeRedZoneCore({ season:s, team:tm, data:block[tm] }); });
+  teams.forEach(tm=>{ coreByTeam[tm] = _schemeRedZoneCore({ season:s, team:tm, data:block[tm], weeks }); });
 
   const rowsByTeam = {};
   teams.forEach(tm=>{
@@ -769,8 +834,9 @@ function _schemeLeagueInsightSnapshotCalc(s){
   };
   // Only cache once adv_weekly is loaded — otherwise a later load would never refresh.
   // Cache for good once this season's adv_weekly is in (the flag alone never covered the
-  // in-season merge); until then the per-render memo bounds the work.
-  if(_schemeAdvFor(s)) _schemeInsightSeasonCache[s] = snapshot;
+  // in-season merge); until then the per-render memo bounds the work. A window's snapshot
+  // is kept the same way, the oldest let go once a couple of dozen are held.
+  if(_schemeAdvFor(s)) _tcCachePut(_schemeInsightSeasonCache, _schemeInsightKey(s, weeks), snapshot, _SCHEME_INSIGHT_KEEP);
   return snapshot;
 }
 
@@ -805,14 +871,14 @@ function _schemeRedZoneCore(p){
 function _schemeRedZoneInsightData(p){
   const core = _schemeRedZoneCore(p);
   const team = (p && p.team) || schemeTeam || '';
-  const snap = _schemeLeagueInsightSnapshot(p && p.season);
+  const snap = _schemeLeagueInsightSnapshot(p && p.season, p && p.weeks);
   const cached = snap && team ? snap.rowsByTeam[team] : null;
   const friction = cached ? {
     score: cached.frictionScore,
     rank: cached.frictionRank,
     leagueSize: snap.leagueSize,
     components: null,
-  } : _schemeDriveFrictionComposite(p && p.season, team, core.thirdDownReach);
+  } : _schemeDriveFrictionComposite(p && p.season, team, core.thirdDownReach, p && p.weeks);
 
   let label = 'Balanced Friction';
   let tone = 'neutral';
@@ -970,13 +1036,13 @@ function _schemeProductionTotalsFromPayload(p){
   return sum;
 }
 
-function _schemeTeamOffenseProduction(season, teamCode){
-  const snap = _schemeLeagueInsightSnapshot(season);
+function _schemeTeamOffenseProduction(season, teamCode, weeks){
+  const snap = _schemeLeagueInsightSnapshot(season, weeks);
   const block = NFLVERSE && NFLVERSE[String(season)] && NFLVERSE[String(season)].coaching_scheme;
   const teams = block ? Object.keys(block) : [];
   if(!snap || !block || !teams.length || !teamCode || !block[teamCode]) return null;
   const byTeam = {};
-  teams.forEach(tm=>{ byTeam[tm] = _schemeProductionTotalsFromPayload({ season:String(season), team:tm, data:block[tm] }); });
+  teams.forEach(tm=>{ byTeam[tm] = _schemeProductionTotalsFromPayload({ season:String(season), team:tm, data:block[tm], weeks }); });
   const stats = [
     { key:'Team Total TDs', dataKey:'totalTD', digits:0, higher:true },
     { key:'Pass Yards', dataKey:'passYds', digits:0, higher:true },
@@ -1004,22 +1070,28 @@ function _schemeRenderTeamOffenseProduction(p){
   const season = String((p&&p.season) || '');
   const teamCode = String((p&&p.team) || schemeTeam || '').toUpperCase();
   const teamName = teamDisplayName(teamCode) || teamCode;
-  const rows = _schemeTeamOffenseProduction(season, teamCode);
+  const rows = _schemeTeamOffenseProduction(season, teamCode, p && p.weeks);
   if(!rows || !rows.length) return '';
+  const win = _schemeWindowSuffix(p);
   const cards = rows.map(r=>{
     const tagged = noteWrapHtml(`${r.display} <span class="scheme-op-rank ${r.rankCls}">(${r.rankText})</span>`, {
       label: r.label,
       value: r.valueText,
       source:'coaching_insights',
       statKey:r.label,
-      context:`${teamName} team offense production · ${season}`,
+      context:`${teamName} team offense production · ${season}${win}`,
       team:teamCode,
       relevance:'QB,RB,WR,TE',
       nav:{ type:'coaching', team:teamCode, season:String(season), tab:'insights' },
     }, 'note-tag-hit');
     return `<div class="scheme-op-card"><div class="scheme-op-k">${_schemeEscHtml(r.label)}</div><div class="scheme-op-v">${tagged}</div></div>`;
   }).join('');
-  return `<div class="scheme-op-wrap"><div class="scheme-op-title">Team offensive production · ${_schemeEscHtml(String(season))}</div><div class="scheme-op-grid">${cards}</div></div>`;
+  return `<div class="scheme-op-wrap"><div class="scheme-op-title">Team offensive production · ${_schemeEscHtml(String(season))}${_schemeEscHtml(win)}</div><div class="scheme-op-grid">${cards}</div></div>`;
+}
+// " · Weeks 5–9" (or " · Wk 3, 7", " · Week 12") for a payload cut to a window; '' for the season.
+function _schemeWindowSuffix(p){
+  const label = (typeof _schemeWeeksLabel==='function') ? _schemeWeeksLabel(p && p.weeks) : '';
+  return label ? ` · ${label}` : '';
 }
 
 function _schemeClamp(v, lo, hi){
@@ -1412,15 +1484,23 @@ function _schemeRosterSkillPlayers(team, season){
 }
 
 // Fetch weekly logs for every skill player on the team's roster and sum their actual
-// red-zone targets (rec_rz_tgt) and red-zone carries (rush_rz_att) for the season.
-// Season totals are used (unfiltered by team code) so they line up exactly with the
-// per-player season totals on the player card, which is the source the user compares to.
-async function _schemeEnsureRzUsage(team, season){
+// red-zone targets (rec_rz_tgt) and red-zone carries (rush_rz_att) for the season — or for
+// `weeks`, the Playbook's window, when one is on (the logs are cached per player, so a new
+// window is a new sum, not a new fetch). Season totals are used (unfiltered by team code) so
+// they line up exactly with the per-player season totals on the player card, which is the
+// source the user compares to.
+function _schemeRzUsageKey(season, team, weeks){
+  const w = _schemeWeeksArg(weeks);
+  return `${season}:${String(team||'').toUpperCase()}${w ? `:${w.join(',')}` : ''}`;
+}
+var _SCHEME_RZ_USAGE_KEEP = 64;
+async function _schemeEnsureRzUsage(team, season, weeks){
   const tm = String(team || '').toUpperCase();
-  const key = `${season}:${tm}`;
+  const key = _schemeRzUsageKey(season, tm, weeks);
+  const wset = (()=>{ const w=_schemeWeeksArg(weeks); return w ? new Set(w) : null; })();
   if(_schemeRzUsageCache[key]) return _schemeRzUsageCache[key];
   if(_schemeRzUsagePromise[key]) return _schemeRzUsagePromise[key];
-  _schemeRzUsagePromise[key] = (async()=>{
+  const pr = (async()=>{
     let roster = [];
     try{ roster = _schemeRosterSkillPlayers(tm, season); }catch(e){ roster = []; }
     const targets = {};
@@ -1438,6 +1518,7 @@ async function _schemeEnsureRzUsage(team, season){
         const weekly = r.value.weekly;
         let rzTgt = 0, rzAtt = 0, recTd = 0, rushTd = 0, tgt = 0, att = 0;
         for(const wk in weekly){
+          if(wset && !wset.has(Number(wk))) continue;
           const row = weekly[wk];
           if(!row || typeof row!=='object') continue;
           const s = row.stats || {};
@@ -1464,10 +1545,15 @@ async function _schemeEnsureRzUsage(team, season){
     const teamRecTd = Object.values(recTds).reduce((a,b)=>a+b,0);
     const teamRushTd = Object.values(rushTds).reduce((a,b)=>a+b,0);
     const snap = { loaded:true, targets, carries, recTds, rushTds, meta, teamTgt, teamAtt, teamRecTd, teamRushTd };
-    _schemeRzUsageCache[key] = snap;
+    _tcCachePut(_schemeRzUsageCache, key, snap, _SCHEME_RZ_USAGE_KEEP);
     return snap;
   })();
-  return _schemeRzUsagePromise[key];
+  _schemeRzUsagePromise[key] = pr;
+  // The settled promise goes; the snapshot is in the cache. Were it kept, a window's snapshot
+  // the cache had let go could never be asked for again (_schemeRzTrigger sees a fetch in flight).
+  const done = ()=>{ if(_schemeRzUsagePromise[key]===pr) delete _schemeRzUsagePromise[key]; };
+  pr.then(done, done);
+  return pr;
 }
 
 // Turn a usage snapshot into ranked rows with real shares:
@@ -1608,11 +1694,11 @@ function _schemeTabHasSeason(season){
 
 // Trigger the async Sleeper RZ-usage fetch (once) and return the cached snapshot (or null).
 // Any insight tab (redzone/regression) can call this; the modal re-renders when it lands.
-function _schemeRzTrigger(teamCode, season){
-  const key = `${season}:${teamCode}`;
+function _schemeRzTrigger(teamCode, season, weeks){
+  const key = _schemeRzUsageKey(season, teamCode, weeks);
   const snap = _schemeRzUsageCache[key];
   if(!snap && teamCode && !_schemeRzUsagePromise[key]){
-    _schemeEnsureRzUsage(teamCode, season).then(()=>{
+    _schemeEnsureRzUsage(teamCode, season, weeks).then(()=>{
       if(schemeOverlayOpen && schemeViewTab!=='playbook' && String(schemeTeam||'').toUpperCase()===teamCode){
         if(typeof tcPreserveViewScroll==='function') tcPreserveViewScroll(()=>_renderTeamCoachingScheme(), ['.scheme-modal']);
         else _renderTeamCoachingScheme();
@@ -1645,10 +1731,14 @@ function _schemePersonnelDetail(g){
 // League-wide scheme snapshot (pass rate, PA/motion/no-huddle rates, RZ TD air%, and per-personnel
 // usage share) so every scheme metric can carry an NFL rank. Cached per season; one build pass.
 let _schemeSchemeLeagueCache = {};
-function _schemeSchemeLeague(season){
+// Every team's scheme profile and red-zone scoring for a season — over the season, or over
+// the Playbook's window, so a rank beside a windowed rate is a rank over the same weeks.
+function _schemeSchemeLeague(season, weeks){
   const s = String(season || '');
   if(!s) return null;
-  if(_schemeSchemeLeagueCache[s]) return _schemeSchemeLeagueCache[s];
+  const w = _schemeWeeksArg(weeks);
+  const key = w ? `${s}|${w.join(',')}` : s;
+  if(_schemeSchemeLeagueCache[key]) return _schemeSchemeLeagueCache[key];
   const block = NFLVERSE && NFLVERSE[s] && NFLVERSE[s].coaching_scheme;
   const teams = block ? Object.keys(block) : [];
   if(!teams.length) return null;
@@ -1656,7 +1746,7 @@ function _schemeSchemeLeague(season){
   const passRate = [], paRate = [], motionRate = [], nohuddleRate = [], rzAir = [];
   const persShare = {};
   teams.forEach(tm=>{
-    const pp = { season:s, team:tm, data:block[tm] };
+    const pp = { season:s, team:tm, data:block[tm], weeks:w };
     const sp = _schemeSchemeProfile(pp);
     const sc = _schemeRzScoring(pp);
     const air = sc.totalTD ? (100 * sc.passTD / sc.totalTD) : null;
@@ -1669,7 +1759,7 @@ function _schemeSchemeLeague(season){
     (sp.persList || []).forEach(r=>{ (persShare[r.key] = persShare[r.key] || []).push(r.share); });
   });
   const snap = { teams: teams.length, byTeam, passRate, paRate, motionRate, nohuddleRate, rzAir, persShare };
-  _schemeSchemeLeagueCache[s] = snap;
+  _tcCachePut(_schemeSchemeLeagueCache, key, snap, _SCHEME_INSIGHT_KEEP);
   return snap;
 }
 
@@ -1711,11 +1801,12 @@ function _schemeRenderRzTdSource(p){
   if(!s || s.totalTD<=0) return '';
   const teamCode = String((p&&p.team)||schemeTeam||'').toUpperCase();
   const season = String((p&&p.season)||advTeamSeason()||'');
-  const ctx = `${teamDisplayName(teamCode)} red-zone TD source · ${season}`;
+  const win = _schemeWindowSuffix(p);
+  const ctx = `${teamDisplayName(teamCode)} red-zone TD source · ${season}${win}`;
   const tag = (html, label, value, statKey)=>noteWrapHtml(html, { label, value, source:'coaching_insights', statKey, context:ctx, team:teamCode, relevance:'QB,RB,WR,TE', nav:{ type:'coaching', team:teamCode, season, tab:'redzone' } }, 'note-tag-hit');
   const airPct = s.totalTD? Math.round(100*s.passTD/s.totalTD):0;
   const grPct = 100-airPct;
-  const lg = _schemeSchemeLeague(season);
+  const lg = _schemeSchemeLeague(season, p && p.weeks);
   const nT = lg? lg.teams : 0;
   const airRank = (lg && s.totalTD)? _schemeRankInLeague(100*s.passTD/s.totalTD, lg.rzAir, 'desc') : null;
   const grRank  = (lg && s.totalTD)? _schemeRankInLeague(100*s.passTD/s.totalTD, lg.rzAir, 'asc')  : null;
@@ -1729,7 +1820,7 @@ function _schemeRenderRzTdSource(p){
   }).join('');
   const persCells = s.persList.map(r=>`<div class="scheme-op-card"><div class="scheme-op-k">${_schemeEscHtml(r.key)}${r.detail?` <span style="font-weight:700;color:#8a8470">${_schemeEscHtml(r.detail)}</span>`:''}</div><div class="scheme-op-v">${tag(`${r.td} <span class="scheme-insight-rank neutral">(${r.ptd}p / ${r.rtd}r)</span>`, `${r.key} RZ TDs`, `${r.td} RZ TDs from ${r.key}${r.detail?` (${r.detail})`:''} (${r.ptd} pass, ${r.rtd} rush)`, 'rz_td_pers')}</div></div>`).join('');
   return `<div class="scheme-op-wrap">
-    <div class="scheme-op-title">Red-Zone TD Source · ${_schemeEscHtml(season)}</div>
+    <div class="scheme-op-title">Red-Zone TD Source · ${_schemeEscHtml(season)}${_schemeEscHtml(win)}</div>
     <div class="scheme-insights-grid" style="margin-bottom:8px">
       <div class="scheme-insight-card"><div class="scheme-insight-k">Through the air ${_schemeInfoTip('RZ TDs through the air', "Share of red-zone TDs scored passing. Higher means the pass-catchers own the TD equity.")}</div><div class="scheme-insight-v">${tag(`${airPct}% <span class="scheme-insight-rank neutral">(${airRank?`${rkTxt(airRank)} · `:''}${s.passTD} pass TD)</span>`, 'RZ TDs through the air', `${airPct}% of RZ TDs via pass${airRank?` — ${rkTxt(airRank)} most pass-heavy`:''} (${s.passTD} pass TDs)`, 'rz_td_air')}</div></div>
       <div class="scheme-insight-card"><div class="scheme-insight-k">On the ground ${_schemeInfoTip('RZ TDs on the ground', "Share of red-zone TDs scored rushing. Higher means the goal-line back carries more value.")}</div><div class="scheme-insight-v">${tag(`${grPct}% <span class="scheme-insight-rank neutral">(${grRank?`${rkTxt(grRank)} · `:''}${s.rushTD} rush TD)</span>`, 'RZ TDs on the ground', `${grPct}% of RZ TDs via rush${grRank?` — ${rkTxt(grRank)} most ground-heavy`:''} (${s.rushTD} rush TDs)`, 'rz_td_ground')}</div></div>
@@ -1785,14 +1876,16 @@ function _schemeRenderScheme(p){
   const teamCode=String((p&&p.team)||schemeTeam||'').toUpperCase();
   const teamName=teamDisplayName(teamCode)||teamCode;
   const season=String((p&&p.season)||advTeamSeason()||'');
-  if(!sp || !sp.totalPlays) return `<div class="scheme-insights-wrap"><div class="scheme-empty">No scheme charting available for this season/team.</div></div>`;
-  const ctx=`${teamName} scheme identity · ${season}`;
+  const win = _schemeWindowSuffix(p);
+  if(!sp || !sp.totalPlays) return `<div class="scheme-insights-wrap"><div class="scheme-empty">${win ? `No plays charted for ${_schemeEscHtml(teamName)} in ${_schemeEscHtml(win.slice(3).toLowerCase())} — widen the week filter above.` : 'No scheme charting available for this season/team.'}</div></div>`;
+  const ctx=`${teamName} scheme identity · ${season}${win}`;
   const tag=(html,label,value,statKey)=>noteWrapHtml(html,{label,value,source:'coaching_insights',statKey,context:ctx,team:teamCode,relevance:'QB,RB,WR,TE',nav:{type:'coaching',team:teamCode,season,tab:'scheme'}},'note-tag-hit');
   const pct=v=>Number.isFinite(v)?`${v.toFixed(1)}%`:'—';
   const epaTxt=v=>Number.isFinite(v)?(v>=0?`+${v.toFixed(2)}`:v.toFixed(2)):'—';
   // Every rate here is league-ranked: a 58% pass rate means nothing until you know it is
-  // 4th or 24th. _schemeSchemeLeague already profiles all 32 teams for the RZ TD card.
-  const lg = _schemeSchemeLeague(season);
+  // 4th or 24th. _schemeSchemeLeague already profiles all 32 teams for the RZ TD card —
+  // over the same window, so the rank is against what the league did in those weeks.
+  const lg = _schemeSchemeLeague(season, p && p.weeks);
   const rankOf=(v, arr)=> (lg && Number.isFinite(v) && Array.isArray(arr) && arr.length>1) ? _schemeRankInLeague(v, arr, 'desc') : null;
   const rkHtml=(r, arr)=> r ? `<span class="scheme-insight-rank ${_schemeRankClass(r, arr.length)}">${_schemeOrdinal(r)} of ${arr.length}</span>` : '';
   const rkTxt=(r, arr)=> r ? ` · ${_schemeOrdinal(r)} of ${arr.length}` : '';
@@ -1813,7 +1906,7 @@ function _schemeRenderScheme(p){
     return `<div class="scheme-op-card"><div class="scheme-op-k">${_schemeEscHtml(r.key)}</div><div class="scheme-op-v">${tag(`${r.share.toFixed(0)}% ${rkHtml(rk, arr||[])} <span class="scheme-insight-rank neutral">${pct(r.passRate)} pass</span>`, `${r.key} usage`, `${r.share.toFixed(1)}% of snaps${rkTxt(rk, arr||[])} · ${pct(r.passRate)} pass · ${epaTxt(r.epa)} EPA`, 'personnel_share')}</div></div>`;
   }).join('');
   return `<div class="scheme-insights-wrap">
-    <div class="scheme-insights-head"><span class="scheme-insights-pill neutral">Scheme Identity</span><span class="scheme-insights-sample">${Math.round(sp.totalPlays)} offensive plays charted</span></div>
+    <div class="scheme-insights-head"><span class="scheme-insights-pill neutral">Scheme Identity</span><span class="scheme-insights-sample">${Math.round(sp.totalPlays)} offensive plays charted${_schemeEscHtml(win)}</span></div>
     ${cards}
     ${persCards?`<div class="scheme-op-wrap"><div class="scheme-op-title">Personnel identity (share · pass rate)</div><div class="scheme-op-grid">${persCards}</div></div>`:''}
   </div>`;
@@ -1887,19 +1980,20 @@ function _schemeRenderRegression(p){
   const teamCode=String((p&&p.team)||schemeTeam||'').toUpperCase();
   const teamName=teamDisplayName(teamCode)||teamCode;
   const season=String((p&&p.season)||advTeamSeason()||'');
-  const snap=_schemeRzTrigger(teamCode, season);
+  const win=_schemeWindowSuffix(p);
+  const snap=_schemeRzTrigger(teamCode, season, p && p.weeks);
   if(!snap){
     return `<div class="scheme-insights-wrap"><div class="scheme-benefactors-wrap"><div class="scheme-benefactors-title">TD Regression</div><div class="scheme-empty">Loading actual red-zone &amp; touchdown logs…</div></div></div>`;
   }
   const reg=_schemeBuildRegression(snap);
   if(!reg.rows.length || reg.teamOpp<=0){
-    return `<div class="scheme-insights-wrap"><div class="scheme-benefactors-wrap"><div class="scheme-benefactors-title">TD Regression</div><div class="scheme-empty">No red-zone opportunity logs for this season/team.</div></div></div>`;
+    return `<div class="scheme-insights-wrap"><div class="scheme-benefactors-wrap"><div class="scheme-benefactors-title">TD Regression</div><div class="scheme-empty">No red-zone opportunity logs for this ${win ? 'stretch of weeks' : 'season/team'}.</div></div></div>`;
   }
   const tip=_schemeInfoTip('TD regression', "Compares each player's actual season touchdowns to the league-expected total for his workload: red-zone targets and carries at league inside-the-20 conversion rates (~19% per target, ~11% per carry) plus every other target and carry at the league open-field rates (~2% / ~1%). Judged against the league, not this offense, and against ALL of his touches — so a deep threat is not penalised for scoring from distance, and a goal-line back is not excused for converting at the league norm. Under-scorers (1.5+ TDs short) are positive-regression buy-low candidates; over-scorers (1.5+ over) are TD-dependent sell-high risks.");
   const rowHtml=(r,i)=>{
     const click=_schemePlayerOnclick(r);
     const notePlayer=(r.player_id||r.name)?noteTargetFromArgs(r.player_id||r.name,r.pos||'',teamCode):null;
-    const ctx=`${teamName} TD regression · ${season}`;
+    const ctx=`${teamName} TD regression · ${season}${win}`;
     const cm=(label,value,statKey)=>({label,value,source:'coaching_insights',statKey,context:ctx,player:notePlayer,team:teamCode,relevance:'QB,RB,WR,TE',nav:{type:'coaching',team:teamCode,season,tab:'regression'}});
     const flag = r.delta>=_SCHEME_REG_FLAG?'sell':(r.delta<=-_SCHEME_REG_FLAG?'buy':'neutral');
     const flagTxt = flag==='sell'?'TD-dependent':(flag==='buy'?'Buy-low':'Efficient');
@@ -1930,7 +2024,7 @@ function _schemeRenderRegression(p){
   const list=(title,sub,rows)=> rows.length? `<div class="scheme-benefactors-wrap"><div class="scheme-benefactors-title">${title} <span>${sub}</span></div><div class="scheme-benefit-list">${rows.map(rowHtml).join('')}</div></div>`:'';
   const empty = (!buys.length && !sells.length) ? `<div class="scheme-benefactors-wrap"><div class="scheme-empty">No strong over/under-performers — this offense's RZ scoring closely matches workload.</div></div>`:'';
   return `<div class="scheme-insights-wrap">
-    <div class="scheme-insights-head"><span class="scheme-insights-pill neutral">TD Regression ${tip}</span><span class="scheme-insights-sample">${reg.teamTD} skill-player TDs vs ${reg.teamExp.toFixed(1)} league-expected · ${reg.teamOpp} RZ touches</span></div>
+    <div class="scheme-insights-head"><span class="scheme-insights-pill neutral">TD Regression ${tip}</span><span class="scheme-insights-sample">${reg.teamTD} skill-player TDs vs ${reg.teamExp.toFixed(1)} league-expected · ${reg.teamOpp} RZ touches${_schemeEscHtml(win)}</span></div>
     ${list('Buy-Low — under-scored RZ workload','',buys)}
     ${list('Sell-High — TD-dependent','',sells)}
     ${empty}
@@ -2199,12 +2293,13 @@ function _schemeRenderRedZone(p){
   const rushBenefactors = _schemeBuildRushBenefactors(p, d); // modeled fallback (formation/route)
   // Actual red-zone usage from Sleeper weekly logs (real targets/carries) — fetched + cached
   // async, then the modal re-renders. This replaces the misleading modeled formation shares.
-  const rzUsage = _schemeRzTrigger(teamCode, season);
+  const rzUsage = _schemeRzTrigger(teamCode, season, p && p.weeks);
   const benefactorsHtml = rzUsage
     ? (_schemeRenderActualBenefactors(rzUsage, teamCode, season) || _schemeRenderBenefactors(benefactors, rushBenefactors))
     : `<div class="scheme-benefactors-wrap"><div class="scheme-benefactors-title">Red-Zone Usage Leaders</div><div class="scheme-empty">Loading actual red-zone target &amp; carry logs…</div></div>`;
   const tdSourceHtml = _schemeRenderRzTdSource(p);
-  const league = _schemeLeagueInsightRanks(p && p.season);
+  const league = _schemeLeagueInsightRanks(p && p.season, p && p.weeks);
+  const win = _schemeWindowSuffix(p);
   const nTeams = _schemeNumber(league && league.leagueSize, 0);
   const rankText = (rank) => (rank && nTeams) ? `${_schemeOrdinal(rank)} of ${nTeams}` : '—';
   const rankClass = (rank) => _schemeRankClass(rank, nTeams);
@@ -2243,7 +2338,7 @@ function _schemeRenderRedZone(p){
     ${offenseStrip}
     <div class="scheme-insights-head">
       <span class="scheme-insights-pill ${toneClass}">${d.label}</span>
-      <span class="scheme-insights-sample">Sample: ${Math.round(_schemeNumber(d.samplePlays, 0))} red-zone plays</span>
+      <span class="scheme-insights-sample">Sample: ${Math.round(_schemeNumber(d.samplePlays, 0))} red-zone plays${_schemeEscHtml(win)}</span>
     </div>
     <div class="scheme-insights-grid">
       <div class="scheme-insight-card">
@@ -2304,7 +2399,13 @@ function _schemeCompactFvLabels(fv){
 }
 
 function _schemeRenderTemplate(template, p){
-  const fv = _schemeCompactFvLabels(_schemeBuildFv(p));
+  // The sheet always gets the SEASON grid (FV.data) and, beside it, the window the week card
+  // shows (FV.weeks, null for the season) and the filters the last sheet had set (FV.filters):
+  // it adds the window up itself from the rows, the same way it adds up one game, so its
+  // "Full season" option really is the season and a game picked there is a one-week window.
+  const fv = _schemeCompactFvLabels(_schemeBuildFv(Object.assign({}, p, {weeks:null})));
+  fv.weeks = _schemeWeeksArg(p && p.weeks);
+  fv.filters = (typeof _schemePlaybookFiltersState==='function') ? _schemePlaybookFiltersState() : null;
   const team = schemeTeam || '';
   const season = String((p && p.season) || SHARP_SEASON || '');
   const full = teamDisplayName(team);
@@ -2374,6 +2475,10 @@ function _renderTeamCoachingScheme(){
   const identOnly = schemeViewTab==='identity' && typeof _schemeHasIdentity==='function' && _schemeHasIdentity(pick, schemeTeam);
   if(tendOnly || identOnly){ p = Object.assign({}, p||{}, {season:String(pick)}); }
   schemeSeason = p ? p.season : pick;
+  // The Playbook's week window (73d-scheme-weeks.js) rides on the payload: the span the
+  // team's shared week slider shows, or the games picked on it, cut to the weeks played.
+  // Null is the season. Every tab's numbers below read it from here.
+  if(p && typeof _schemeWindowWeeks==='function') p = Object.assign({}, p, {weeks: _schemeWindowWeeks(schemeTeam, schemeSeason)});
   const missingNote = _schemeMissingSeason
     ? ` · ${_schemeEscHtml(_schemeMissingSeason)} playsheet publishes after the season` : '';
   // The season in progress runs on charted sets until its participation file publishes.
@@ -2416,6 +2521,7 @@ function _renderTeamCoachingScheme(){
       </div>
       <div class="scheme-loading">Loading playsheet template…</div>
       ${seasons.length>1?`<div class="scheme-tabs">${seasons.map(s=>`<button class="scheme-tab ${String(s)===String(schemeSeason)?'active':''} ${_schemeTabHasSeason(s)?'':'scheme-tab-off'}" onclick="setTeamCoachingSchemeSeason('${s}')"><span>${s}</span></button>`).join('')}</div>`:''}
+      <div id="schemeWeeks" class="scheme-weeks">${(schemeViewTab!=='tendencies' && typeof _schemeWeekCard==='function') ? _schemeWeekCard(schemeTeam, schemeSeason) : ''}</div>
     </div>
   </div>`;
   _schemeBindSwipeClose(host);
@@ -2539,6 +2645,7 @@ function closeTeamCoachingScheme(){
   _schemeNavStack = [];
   _schemeCoachContext = null;
   _schemeMissingSeason = null;
+  if(typeof _schemeWeekForget==='function') _schemeWeekForget();   // a thumb mid-drag, the sheet's filters
   const host = _schemeOverlayHost(false);
   if(host) host.remove();
 }

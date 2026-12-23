@@ -63,6 +63,15 @@
 <script>__TC_FV_SCRIPT__</script>
 <script>
 function nEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+// The window the app's week card shows (FV.weeks; null is the season) and the filters the
+// last sheet had set (FV.filters) come in with FV. The sheet adds a window up from its own
+// rows the way it adds up one game; its game dropdown is a shortcut to the card, told to the
+// app over window.parent (_schemePlaybookWeeks), as the note bridge below tells it a tag.
+let WEEKS=(Array.isArray(FV.weeks)&&FV.weeks.length)?FV.weeks.slice():null;
+const CAN_WINDOW=!!(FV.plays&&FV.plays.length);
+function weeksLabel(w){ if(!w||!w.length) return ''; if(w.length===1) return 'Week '+w[0]; const run=w.every((x,i)=>i===0||x===w[i-1]+1); return run?('Weeks '+w[0]+'\u2013'+w[w.length-1]):('Wk '+w.join(', ')); }
+function tellParent(fn, arg){ try{ const pw=window.parent; if(pw&&pw!==window&&typeof pw[fn]==='function') pw[fn](arg); }catch(e){} }
+function filtersNow(){ return {down:document.getElementById('down').value, dist:document.getElementById('dist').value, type:document.getElementById('field').value}; }
 const NOTE_NAV=nEsc(JSON.stringify({type:'coaching',team:TEAM_CODE,season:String(SEASON),tab:'playbook'}));
 function noteWrap(label,value,context,relevance,html){
   return `<span class="nt" data-noteable="1" data-note-label="${nEsc(label)}" data-note-value="${nEsc(value)}" data-note-context="${nEsc(context)}" data-note-source="coaching_playbook" data-note-stat-key="${nEsc(label)}" data-note-team="${nEsc(TEAM_CODE)}" data-note-relevance="${nEsc(relevance||'QB,RB,WR,TE')}" data-note-nav="${NOTE_NAV}">${html}</span>`;
@@ -687,18 +696,20 @@ function drawPlayDiagram(g, mode, sel, wrRot, av){
 }
 function draw(){
   const dn=document.getElementById('down').value,ds=document.getElementById('dist').value,fl=document.getElementById('field').value;
-  const gsel=document.getElementById('game'), wk=gsel?(+gsel.value||0):0;
-  // The full season is already laid out for every filter combination; a single game is added
-  // up here from the same rows, with the same function the app uses, so the two can't drift.
-  const node = wk
-    ? expandNode(_schemeAggregate(FV.plays, FV.sigs, FV.lanes, {down:dn, dist:ds, type:fl, wk:wk}))
+  const win=(CAN_WINDOW&&WEEKS)?WEEKS:null, wk=(win&&win.length===1)?win[0]:0;
+  // The full season is already laid out for every filter combination; a window — one game,
+  // or the stretch of weeks the app's card shows — is added up here from the same rows, with
+  // the same function the app uses, so the two can't drift.
+  const node = win
+    ? expandNode(_schemeAggregate(FV.plays, FV.sigs, FV.lanes, {down:dn, dist:ds, type:fl, wk:0, weeks:win}))
     : FORM[dn][ds][fl];
   const grid=document.getElementById('grid');
-  document.getElementById('banner').textContent=({all:'All Downs','1':'1st Down','2':'2nd Down','3':'3rd Down','4':'4th Down'}[dn])+({all:'',short:' & Short',med:' & Medium',long:' & Long'}[ds])+({all:'',pa:' · Play-Action',motion:' · Motion',nohuddle:' · No-Huddle',redzone:' · Red Zone'}[fl]);
-  if(!node||!node.groups.length){grid.innerHTML='<div class="empty">No plays match this situation.</div>';document.getElementById('ctx').textContent='';return;}
+  let banner=({all:'All Downs','1':'1st Down','2':'2nd Down','3':'3rd Down','4':'4th Down'}[dn])+({all:'',short:' & Short',med:' & Medium',long:' & Long'}[ds])+({all:'',pa:' · Play-Action',motion:' · Motion',nohuddle:' · No-Huddle',redzone:' · Red Zone'}[fl]);
+  if(wk){ const g=(FV.games||[]).find(x=>x[0]===wk); banner += ' · ' + (g ? ('Week '+g[0]+(g[1]?' vs '+g[1]:'')) : ('Week '+wk)); }
+  else if(win){ banner += ' · ' + weeksLabel(win); }
+  document.getElementById('banner').textContent=banner;
+  if(!node||!node.groups.length){grid.innerHTML='<div class="empty">No plays match this situation'+(win?' in '+weeksLabel(win).toLowerCase()+' — widen the week filter above the sheet':'')+'.</div>';document.getElementById('ctx').textContent='';return;}
   document.getElementById('ctx').textContent=node.total+' plays';
-  if(wk){ const g=(FV.games||[]).find(x=>x[0]===wk);
-    document.getElementById('banner').textContent += ' · ' + (g ? ('Week '+g[0]+(g[1]?' vs '+g[1]:'')) : ('Week '+wk)); }
   window._G=node.groups;
   // Production out of this formation: yards + TDs, split pass vs run. Moves with the filters.
   function prodLine(g, mode){
@@ -844,10 +855,33 @@ function wireTaps(box,g){
 // 2026 bake on; older seasons keep the season view alone).
 (function(){
   const sel=document.getElementById('game');
-  if(!sel || !FV.plays || !FV.plays.length || !(FV.games||[]).length) return;
+  if(!sel || !CAN_WINDOW || !(FV.games||[]).length) return;
   sel.insertAdjacentHTML('beforeend', FV.games.map(g=>`<option value="${g[0]}">Week ${g[0]}${g[1]?' vs '+g[1]:''}</option>`).join(''));
   document.getElementById('gamectrl').style.display='';
+  syncGame();
 })();
-['down','dist','field','game'].forEach(id=>{ const e=document.getElementById(id); if(e) e.onchange=draw; }); draw();
+// The dropdown mirrors the card: a one-game window is that game; a stretch of weeks (or a
+// game the sheet has no rows for) gets its own line at the top; "Full season" is the season.
+function syncGame(){
+  const sel=document.getElementById('game'); if(!sel) return;
+  let ow=sel.querySelector('option[value="win"]');
+  const game=(WEEKS && WEEKS.length===1 && (FV.games||[]).some(g=>g[0]===WEEKS[0])) ? String(WEEKS[0]) : '';
+  if(WEEKS && !game){
+    if(!ow){ sel.insertAdjacentHTML('afterbegin','<option value="win"></option>'); ow=sel.querySelector('option[value="win"]'); }
+    ow.textContent=weeksLabel(WEEKS); sel.value='win';
+  } else { if(ow) ow.remove(); sel.value=game||'0'; }
+}
+// A game picked here is a one-week window on the app's card; "Full season" lifts it.
+function onGame(){
+  const sel=document.getElementById('game'); if(!sel) return;
+  const v=sel.value; if(v==='win'){ draw(); return; }
+  WEEKS=(+v)?[+v]:null;
+  syncGame(); draw(); tellParent('_schemePlaybookWeeks', WEEKS);
+}
+['down','dist','field'].forEach(id=>{ const e=document.getElementById(id); if(e) e.onchange=()=>{ draw(); tellParent('_schemePlaybookFilters', filtersNow()); }; });
+(function(){ const g=document.getElementById('game'); if(g) g.onchange=onGame; })();
+// a rebuilt sheet (the card moved) opens on the filters the last one had
+if(FV.filters){ [['down',FV.filters.down],['dist',FV.filters.dist],['field',FV.filters.type]].forEach(([id,v])=>{ const e=document.getElementById(id); if(e&&v!=null&&Array.from(e.options).some(o=>o.value===String(v))) e.value=String(v); }); }
+draw();
 if(FV.charting_only){ const f=document.querySelector('.foot > div'); if(f) f.insertAdjacentHTML('afterbegin', '<b>Season in progress — charted sets.</b> The participation file that names personnel groupings and routes publishes after the post-season. Until then each set is the QB\'s charted alignment and backfield count (FTN); the TE/WR split is the one this team used most from that set last season; skill players are placed by target rank; run lanes are real; and routes are ESTIMATED (est): where this season\'s targets went (direction × depth), read through last season\'s route-by-zone habits for the receiver, shrunk toward the league\'s for his position where thin — a receiver with no targets yet keeps last season\'s tree (szn). '); }
 </script></body></html>

@@ -13,7 +13,8 @@ const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`
   toast=function(){};
   return { range:_advComputeOlRangeTables, score:_rbRunScoreAndRankFromTable, setNV:(n)=>{NFLVERSE=n;}, clear:()=>{_advOlRangeCache={};}, tables:olSeasonTables, ensure:olEnsureWeekly,
-           form:_laOlForm, boards:_laOlFormBoards, pane:laOlineView, season:laSeasonView, TC_SEASON, laState, setWin:laSetOlWin,
+           form:_laOlForm, boards:_laOlFormBoards, pane:laOlineView, season:laSeasonView, TC_SEASON, laState, olWeeks:laOlWeeks,
+           setRange:(a,b)=>{ setSharedWeekRange(ADV_LEAGUE_RANGE_KEY, '2026', a, b); setSharedWeekPicks(ADV_LEAGUE_RANGE_KEY, '2026', null); },
            setEnsure:(f)=>{ensureNflverseSection=f;}, resetWeeklySeed:()=>{_advWeeklySeedReady=false;_advWeeklySeedLoading=false;},
            badge:_advCurrentOlBadge, setActive:(s)=>{activeSeason=s;}, setLive:(b)=>{tcIsLiveSeason=()=>b;},
            setTable:setSharpTable, league:()=>document.getElementById('content').innerHTML, setProjSeason:(y)=>{PROJ_SEASON=y;},
@@ -52,19 +53,18 @@ chk(w12.runTbl.teams.KC.values['YBC/Rush']===1 && w12.runTbl.teams.KC.values['Ya
 console.log('=== the O-Line pane (Season tools) ===');
 app.TC_SEASON.year=2026; app.TC_SEASON.phase='regular'; app.TC_SEASON.week=3;   // two weeks played
 app.clear();
-const F=app.form(3);
-chk(Array.isArray(F) && F.length===3 && F.every(t=>t.lo===1 && t.hi===2), 'one row per line; a 3-week stretch with two played weeks spans weeks 1-2');
+const F=app.form(app.olWeeks());
+chk(app.olWeeks()===null && Array.isArray(F) && F.length===3 && F.every(t=>t.lo===1 && t.hi===2), 'one row per line; with the week card on the whole season the stretch is the two played weeks, the season');
 const kc=F.find(t=>t.tm==='KC');
 chk(kc && kc.runA.rank===1 && kc.runR.rank===1 && kc.dRunRk===0 && kc.passA.score!=null, 'season and stretch scores with ranks; the rank move is season rank minus stretch rank');
-console.log('=== a "recent" window that reaches back to week 1 IS the season — no manufactured surging/slipping ===');
-// Reported bug: with 2 weeks played, every selectable "Last N" window (2/3/4/6) clamps its
-// low end to week 1, so the recent table is literally the season table and every team's
-// rank move is 0 — SURGING/SLIPPING then rendered two headers over "nobody in this scope
-// yet" forever. The boards must fall back to a plain best-to-worst ranking instead.
-const html=app.boards(2);
-chk(/O-LINE · RUN BLOCKING · THRU WK 2/.test(html) && /O-LINE · PASS PROTECTION/.test(html) && /BEST/.test(html) && /WORST/.test(html), 'two weeks played, "Last 3" selected: the season-so-far ranking, not an always-empty surging/slipping split');
-chk(!/SURGING/.test(html) && !/SLIPPING/.test(html), 'no surging/slipping headers when the recent window cannot differ from the season');
-chk(/Last 2/.test(html) && /Last 6/.test(html) && /onclick="laSetOlWin\(4\)"/.test(html), 'the stretch chips still ride the board subtitle');
+console.log('=== the whole season on the card IS the season — no manufactured surging/slipping ===');
+// Once the stretch is the season, the recent table is literally the season table and every
+// team's rank move is 0 — SURGING/SLIPPING would render two headers over "nobody in this
+// scope yet" forever. The boards show a plain best-to-worst ranking instead.
+const html=app.boards();
+chk(/O-LINE · RUN BLOCKING · THRU WK 2/.test(html) && /O-LINE · PASS PROTECTION/.test(html) && /BEST/.test(html) && /WORST/.test(html), 'two weeks played, no window: the season-so-far ranking, not an always-empty surging/slipping split');
+chk(!/SURGING/.test(html) && !/SLIPPING/.test(html), 'no surging/slipping headers when the stretch cannot differ from the season');
+chk(!/la-ol-last/.test(html) && /narrow the weeks above/.test(html), 'no Last 4 chip with only two weeks held; the subtitle points at the card');
 
 console.log('=== a genuine recent stretch (window shorter than weeks played) does split surging vs slipping ===');
 // A separate 4-week pack: KC's run blocking falls off a cliff in weeks 3-4 (slipping), SEA's
@@ -84,21 +84,21 @@ const pack4={weeks:[1,2,3,4], pass_cols, run_cols, teams:{
 app.setNV({'2026':{ol_weekly:pack4, team:{}}});
 app.clear();
 app.TC_SEASON.week=5; app.clear();   // four weeks played, "Last 2" is a real sub-window
-app.setWin(2);
-const F4=app.form(2);
-chk(F4 && F4[0].lo===3 && F4[0].hi===4, 'a 2-week stretch with four played weeks is weeks 3-4, not clamped to week 1');
+app.setRange(3,4);
+const F4=app.form(app.olWeeks());
+chk(JSON.stringify(app.olWeeks())==='[3,4]' && F4 && F4[0].lo===3 && F4[0].hi===4, 'weeks 3-4 on the league-wide card is the stretch, against the season');
 const kc4=F4.find(t=>t.tm==='KC'), sea4=F4.find(t=>t.tm==='SEA');
 chk(kc4.dRunRk<0 && sea4.dRunRk>0, 'the team that got worse recently drops rank, the one that improved climbs it');
-const htmlSplit=app.boards(4);
-chk(/O-LINE · RUN BLOCKING · LAST 2/.test(htmlSplit) && /SURGING/.test(htmlSplit) && /SLIPPING/.test(htmlSplit), 'once the window is genuinely shorter than the season, the surging/slipping board returns');
-app.setWin(3);
+const htmlSplit=app.boards();
+chk(/O-LINE · RUN BLOCKING · WKS 3–4/.test(htmlSplit) && /SURGING/.test(htmlSplit) && /SLIPPING/.test(htmlSplit), 'once the window is genuinely shorter than the season, the surging/slipping board returns');
+app.setRange(1,18);
 app.setNV({'2026':{ol_weekly:pack, team:{}}});
 app.TC_SEASON.week=2; app.clear();
-const h1=app.boards(1);
+const h1=app.boards();
 chk(/THRU WK 1/.test(h1) && /BEST/.test(h1) && /WORST/.test(h1) && !/SURGING/.test(h1), 'with one played week the boards show the season so far, best to worst');
-app.setWin(6); chk(app.laState.olWin===6, 'the stretch selector sticks'); app.setWin(3);
 const pv=app.pane({});
 chk(/O-LINE · RUN BLOCKING/.test(pv) && /laoline/.test(pv), 'the pane renders the boards with its info button');
+chk(/la-ol-weeks/.test(pv) && /week-range-card/.test(pv) && /id="ol-wr-lo-__LEAGUE__"/.test(pv), 'and the shared week card on the league-wide key above them');
 app.setNV({'2026':{}}); app.clear();
 chk(/No offensive-line weeks yet|Loading the weekly offensive-line block/.test(app.pane({})), 'without the weekly block the pane says so (or kicks the sidecar load)');
 

@@ -104,11 +104,39 @@ function _dwCols(group){
   ];
 }
 
-function _dwTitleForSeason(season, rec){
+function _dwTitleForSeason(season, rec, extra){
   const tm = rec && rec.team ? rec.team : '';
   const lg = tm ? NFL_LOGO(tm) : '';
   const teamTag = tm ? ` <span class="pcard-season-team">· ${lg?`<img src="${lg}" class="pcard-season-logo" onerror="this.style.display='none'">`:''}${tm}</span>` : '';
-  return `<div class="pcard-season-title">${season}${teamTag}</div>`;
+  return `<div class="pcard-season-title">${season}${teamTag}${extra||''}</div>`;
+}
+// The totals over the shared week window, built from the rows inside it the way the builder
+// builds the season's (def_weekly in src/nflverse/nflverse.py): the counting stats add; the
+// four rates the builder averages week by week (passer rating allowed, aDOT, missed-tackle %,
+// snap share) are the mean of the window's weeks that carry them; the pressure rate is
+// pressures per pass-rush snap over the weeks carrying both, five snaps or more. `games` is
+// the weeks PFR charted, `gp` the weeks he took a snap — the same pair the season carries.
+const _DW_SUM=['targets','cmp_allowed','yds_allowed','td_allowed','yac_allowed','blitzes','hurries','qb_hits','sacks','pressures',
+  'tackles','missed_tackles','ints','tackles_solo','tfl','pd','ff','def_td','snaps','pass_snaps'];
+const _DW_MEAN=['rating_allowed','adot','missed_tackle_pct','snap_pct'];
+function _dwWindowTotals(rec, win){
+  const rows=(rec.weeks||[]).filter(w=>win.has(w.week));
+  const t={ gp:rows.length, games:rows.filter(w=>['tackles','targets','pressures','sacks'].some(f=>w[f]!=null)).length };
+  for(const f of _DW_SUM){ const v=pcardWSum(rows, f); if(v!=null) t[f]=Math.round(v*100)/100; }
+  for(const f of _DW_MEAN){
+    const vals=rows.map(w=>w[f]).filter(v=>v!=null && Number.isFinite(Number(v)));
+    if(vals.length) t[f]=Math.round(vals.reduce((a,b)=>a+Number(b),0)/vals.length*100)/100;
+  }
+  let prs=0, ps=0;
+  rows.forEach(w=>{ if(w.pressures!=null && w.pass_snaps!=null){ prs+=Number(w.pressures)||0; ps+=Number(w.pass_snaps)||0; } });
+  if(ps>=5) t.prs_rate=Math.round(prs/ps*1000)/10;
+  return t;
+}
+// What a windowed total cell says about itself.
+function _dwWindowTip(key, win){
+  if(_DW_MEAN.indexOf(key)>=0) return `${pcardWeekLabelCap(win)}: the mean of the weeks' values, the way the season figure is built`;
+  if(key==='prs_rate') return `${pcardWeekLabelCap(win)}: pressures per pass-rush snap over the weeks carrying both (five snaps or more)`;
+  return `${pcardWeekLabelCap(win)}: added over the weeks`;
 }
 
 function renderPcardDefWeekly(pid){
@@ -123,7 +151,10 @@ function renderPcardDefWeekly(pid){
     if(!rec || !Array.isArray(rec.weeks) || !rec.weeks.length) continue;
     const cols=_dwCols(rec.group||'DB');
     const colHead = cols.map(c=>`<th>${c.l}</th>`).join('');
+    // The shared week window (64b-pcard-weeks.js): rows outside it dim, totals come from inside.
+    const win=(typeof pcardWeekWindow==='function') ? pcardWeekWindow(season) : null;
     const bodyRows = rec.weeks.map(w=>{
+      const outCls=(win && !win.has(w.week)) ? ' class="pcard-out-row"' : '';
       const ol = w.opp ? NFL_LOGO(w.opp) : '';
       const opp = w.opp
         ? `<span class="pcard-opp-inner"><span class="pcard-vs">vs</span>${ol?`<img src="${ol}" class="pcard-opp-logo" onerror="this.style.display='none'">`:''}<span>${w.opp}</span></span>`
@@ -134,29 +165,31 @@ function renderPcardDefWeekly(pid){
         const txt=v==null?'–':_dwNum(v, c.d, c.pct)+(c.unit||'');
         return `<td class="pcard-cell ${cls}">${noteWrapHtml(escHtml(txt), { label:c.l, value:txt, source:'def_weekly', statKey:c.k, context:`${season} wk ${w.week||''} · ${w.opp?`vs ${w.opp}`:'—'}`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</td>`;
       }).join('');
-      return `<tr><td class="pcard-wk">${w.week||''}</td><td class="pcard-opp home">${opp}</td>${cells}</tr>`;
+      return `<tr${outCls}><td class="pcard-wk">${w.week||''}</td><td class="pcard-opp home">${opp}</td>${cells}</tr>`;
     }).join('');
     // The season in progress: his team's remaining games, opponent shown, every cell blank.
     const futTeam = rec.team || meta.team || '';
     const futureRows = (futTeam && typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season) && typeof pcardFutureRowsHTML==='function')
       ? pcardFutureRowsHTML(futTeam, Math.max(0, ...rec.weeks.map(w=>Number(w.week)||0)), cols.map(()=>'<td class="pcard-cell bye">–</td>').join('')) : '';
-    const totals = rec.totals||{};
+    const totals = win ? _dwWindowTotals(rec, win) : (rec.totals||{});
     const totCells = cols.map(c=>{
       const v=totals[c.k];
       const txt=v==null?'–':_dwNum(v,c.d,c.pct)+(c.unit||'');
-      return `<td class="pcard-cell pcard-total-cell">${noteWrapHtml(escHtml(txt), { label:c.l, value:txt, source:'def_weekly_total', statKey:c.k, context:`${season} totals`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</td>`;
+      return `<td class="pcard-cell pcard-total-cell"${win?` title="${escAttr(_dwWindowTip(c.k, win))}"`:''}>${noteWrapHtml(escHtml(txt), { label:c.l, value:txt, source:'def_weekly_total', statKey:c.k, context:win?`${season} ${win.label} totals`:`${season} totals`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}</td>`;
     }).join('');
     // games = weeks PFR charted; gp = weeks he actually took a snap. When they differ, say so:
     // "9/16g" is honest where a bare "16g" would imply every row carries stats.
     const gp = totals.gp!=null ? totals.gp : rec.weeks.length;
     const ch = totals.games!=null ? totals.games : rec.weeks.length;
     const gLbl = (gp && ch && gp!==ch) ? `${ch}/${gp}g` : `${ch||gp}g`;
-    const gTip = (gp && ch && gp!==ch)
+    const gTip = ((gp && ch && gp!==ch)
       ? `Played ${gp} games; PFR charted advanced stats in ${ch}. Uncharted weeks still appear (snap share proves he played) but their stat cells are blank.`
-      : `${ch||gp} games played`;
-    const totalRow = `<tr class="pcard-total-row"><td class="pcard-wk">TOT</td><td class="pcard-opp" title="${gTip}">${gLbl}</td>${totCells}</tr>`;
+      : `${ch||gp} games played`) + (win ? ` · ${win.label}` : '');
+    const totalRow = (win && !gp)
+      ? `<tr class="pcard-total-row"><td class="pcard-wk">TOT</td><td class="pcard-opp">0g</td><td class="pcard-cell pcard-total-cell pcard-total-none" colspan="${cols.length}">no games played in ${escHtml(win.label)}</td></tr>`
+      : `<tr class="pcard-total-row"><td class="pcard-wk">TOT</td><td class="pcard-opp" title="${gTip}">${gLbl}</td>${totCells}</tr>`;
     seasonBlocks.push(`<div class="pcard-season">
-      ${_dwTitleForSeason(season, rec)}
+      ${_dwTitleForSeason(season, rec, win ? pcardWeekTagHTML(win, 'Totals') : '')}
       <div class="pcard-table-scroll"><table class="pcard-table">
         <thead><tr><th class="pcard-th-wk">WK</th><th>OPP</th>${colHead}</tr></thead>
         <tbody>${bodyRows}${futureRows}${totalRow}</tbody>

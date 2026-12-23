@@ -193,22 +193,27 @@ function _dstSeasonBlock(weeks, season, team){
   weeks = weeks||[];
   const noteTeam=String(team||'').toUpperCase();
   const colHead = _DST_COLS.map(c=>`<th>${c.l}</th>`).join('');
+  // The shared week window (64b-pcard-weeks.js): rows outside it dim and stay out of the sums.
+  const win=(typeof pcardWeekWindow==='function') ? pcardWeekWindow(season) : null;
+  const inWin=(w)=>!win || win.has(w.week);
   const tot = {};
   const bodyRows = weeks.map(w=>{
+    const counted=inWin(w);
     const ol = w.opp ? NFL_LOGO(w.opp) : '';
     const opp = w.opp
       ? `<span class="pcard-opp-inner"><span class="pcard-vs">vs</span>${ol?`<img src="${ol}" class="pcard-opp-logo" onerror="this.style.display='none'">`:''}<span>${w.opp}</span></span>`
       : '–';
     const cells = _DST_COLS.map(c=>{
       const v = w.stats[c.k];
-      if(v!=null && isFinite(+v)) tot[c.k] = (tot[c.k]||0) + (+v);
+      if(counted && v!=null && isFinite(+v)) tot[c.k] = (tot[c.k]||0) + (+v);
       const txt=_dstNum(v, c.d);
       return `<td class="pcard-cell ${_dstCls(c.k, v)}">${noteWrapHtml(escHtml(txt), { label:c.l, value:txt, source:'team_def_weekly', statKey:c.k, context:`${season} wk ${w.week||''} · ${w.opp?`vs ${w.opp}`:'—'}`, team:noteTeam, relevance:'QB,RB,WR,TE' }, 'note-tag-hit')}</td>`;
     }).join('');
-    return `<tr><td class="pcard-wk">${w.week||''}</td><td class="pcard-opp home">${opp}</td>${cells}</tr>`;
+    return `<tr${counted?'':' class="pcard-out-row"'}><td class="pcard-wk">${w.week||''}</td><td class="pcard-opp home">${opp}</td>${cells}</tr>`;
   }).join('');
   // PA/YA total as an average reads better than a sum over a season.
-  const gp = weeks.length || 1;
+  const nIn = win ? weeks.filter(inWin).length : weeks.length;
+  const gp = nIn || 1;
   const totCells = _DST_COLS.map(c=>{
     let v = tot[c.k];
     if(v!=null && (c.k==='pts_allow' || c.k==='yds_allow')) v = v/gp;   // per-game average
@@ -218,14 +223,16 @@ function _dstSeasonBlock(weeks, season, team){
     const perGame = (c.k==='pts_allow'||c.k==='yds_allow');
     const cls = perGame ? _dstCls(c.k, v) : (c.k==='pts_std' && v!=null ? _dstCls(c.k, v/gp) : '');
     const txt=v==null?'\u2013':_dstNum(v, perGame?1:c.d);
-    return `<td class="pcard-cell pcard-total-cell ${cls}">${noteWrapHtml(escHtml(txt), { label:c.l, value:txt, source:'team_def_weekly_total', statKey:c.k, context:`${season} D/ST totals`, team:noteTeam, relevance:'QB,RB,WR,TE' }, 'note-tag-hit')}</td>`;
+    return `<td class="pcard-cell pcard-total-cell ${cls}">${noteWrapHtml(escHtml(txt), { label:c.l, value:txt, source:'team_def_weekly_total', statKey:c.k, context:win?`${season} ${win.label} D/ST totals`:`${season} D/ST totals`, team:noteTeam, relevance:'QB,RB,WR,TE' }, 'note-tag-hit')}</td>`;
   }).join('');
-  const totalRow = `<tr class="pcard-total-row"><td class="pcard-wk">TOT</td><td class="pcard-opp" title="${gp} games (PA/YA shown per game)">${gp}g</td>${totCells}</tr>`;
+  const totalRow = (win && !nIn)
+    ? `<tr class="pcard-total-row"><td class="pcard-wk">TOT</td><td class="pcard-opp">0g</td><td class="pcard-cell pcard-total-cell pcard-total-none" colspan="${_DST_COLS.length}">no games played in ${escHtml(win.label)}</td></tr>`
+    : `<tr class="pcard-total-row"><td class="pcard-wk">TOT</td><td class="pcard-opp" title="${gp} games (PA/YA shown per game)${win?` · ${escAttr(win.label)}`:''}">${gp}g</td>${totCells}</tr>`;
   const full = (typeof teamDisplayName==='function' ? teamDisplayName(team) : team);
   const seasonLbl = (typeof tcSeasonLabel==='function') ? tcSeasonLabel(season) : season;
   const liveTag = (typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season))
     ? ` <span class="pcard-live-tag" title="Season in progress — through the completed weeks">in progress</span>` : '';
-  return `<div class="pcard-season-title"><img src="${NFL_LOGO(team)}" class="pcard-dst-logo" onerror="this.style.display='none'"> ${full} D/ST · ${seasonLbl}${liveTag}</div>
+  return `<div class="pcard-season-title"><img src="${NFL_LOGO(team)}" class="pcard-dst-logo" onerror="this.style.display='none'"> ${full} D/ST · ${seasonLbl}${liveTag}${win?pcardWeekTagHTML(win, 'Totals'):''}</div>
     <div class="pcard-table-scroll"><table class="pcard-table">
       <thead><tr><th class="pcard-th-wk">WK</th><th>OPP</th>${colHead}</tr></thead>
       <tbody>${bodyRows}${futureRows}${weeks.length?totalRow:''}</tbody>

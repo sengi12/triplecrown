@@ -8,6 +8,7 @@ Open work lives in [TODO.md](TODO.md).
 
 ## 2026-12-23
 
+- feat(weeks): the week slider reaches the rest of the app — the Leagues O-Line lens (replacing its Last N chips), the Trends lenses (the window against the rest of the season), the Leaders panel's Season list, every Playbook tab but Tendencies (one card for the whole sheet, the Game dropdown and the card agree), and the player card (game-log totals and every chart over the window). The padlock pins all of them.
 - feat(weeks): a padlock on the week slider — close it and the weeks on screen are the weeks on every week slider in the app, whatever the team or season, until it is opened again; the lock survives a reload.
 - feat(advanced): a finished season shows what happened — the Playoffs tab draws the bracket as played (every score, the conference champions, the Super Bowl) and the Draft Order tab lists the real draft, all seven rounds, each pick a player card; draft picks ship as a new sidecar (`seeds/triplecrown_seed.drafts.json`, `tools/refresh_draft_picks.py`) served over MCP and Ask as `drafts/` (#206)
 

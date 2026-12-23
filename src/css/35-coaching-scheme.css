@@ -204,8 +204,11 @@ html.scheme-locked, html.scheme-locked body{overflow:hidden;overscroll-behavior:
 .scheme-ident .id-chip:last-child{border-right:0;}
 .scheme-ident .id-chip.on{background:#f5e04b;color:#1a1a17;}
 .scheme-ident .id-last4{border:1.5px solid #000;border-radius:2px;}
-.scheme-ident #schemeIdentWeeks{margin-bottom:9px;}
-.scheme-ident #schemeIdentWeeks .week-range-card{font-family:var(--font);color:var(--text);margin-bottom:0;}
+/* The Playbook's week card (73d-scheme-weeks.js): the app's shared card under the season row, on
+   every tab but Tendencies; the sheet's game dropdown and this card show the same window. */
+.scheme-weeks{margin:0 0 8px;}
+.scheme-weeks:empty{display:none;}
+.scheme-weeks .week-range-card{font-family:var(--font);color:var(--text);margin-bottom:0;}
 .scheme-ident .id-grid{grid-template-columns:repeat(auto-fit,minmax(320px,1fr));}
 .scheme-ident .id-wheel{display:block;width:100%;max-width:470px;margin:0 auto;height:auto;overflow:visible;}
 .scheme-ident .id-track{fill:#ddd6c4;stroke:#f4efe2;stroke-width:1;}

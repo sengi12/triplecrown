@@ -570,11 +570,11 @@ function _rbFanSVG(chart, playerName, season, metric, notePlayer){
   const parts=[];
   parts.push(`<svg viewBox="0 0 ${W} ${H}" class="rbf-svg" role="img" aria-label="RB rushing fan chart">`);
   parts.push(`<rect width="${W}" height="${H}" fill="#101214"/>`);
-  parts.push(`<text x="30" y="${G.titleY}" fill="#fff" font-size="${G.titleSize}" font-weight="800">${String(playerName||'RB').toUpperCase()} RUSHING FAN <tspan fill="#9aa0a6" font-size="${G.subtitleSize}" font-weight="600">/ ${chart.is_projection?_rbProjYear()+' PROJECTION':((typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(season))?season+' THRU WEEK '+((typeof tcPlayedWeeks==='function')?tcPlayedWeeks():completedWeeks()):season+' REGULAR SEASON')}</tspan></text>`);
+  parts.push(`<text x="30" y="${G.titleY}" fill="#fff" font-size="${G.titleSize}" font-weight="800">${String(playerName||'RB').toUpperCase()} RUSHING FAN <tspan fill="#9aa0a6" font-size="${G.subtitleSize}" font-weight="600">/ ${chart.is_projection?_rbProjYear()+' PROJECTION':(chart._label?season+' '+String(chart._label).toUpperCase():((typeof tcIsLiveSeason==='function'&&tcIsLiveSeason(season))?season+' THRU WEEK '+((typeof tcPlayedWeeks==='function')?tcPlayedWeeks():completedWeeks()):season+' REGULAR SEASON'))}</tspan></text>`);
   parts.push(`<text x="30" y="${G.subcopyY}" fill="#9aa0a6" font-size="${G.subcopySize}">SR = rush success rate (arrow width) · arrow color = ${chart.is_projection?'projected lane YPC vs league lane average':'lane YPC vs league lane average'}</text>`);
 
   const MET = RB_LANE_METRICS[metric] || RB_LANE_METRICS.eff;
-  const minLaneAtt = (chart._game!=null || (typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season))) ? 1 : 3;
+  const minLaneAtt = (chart._game!=null || chart._window || (typeof tcIsLiveSeason==='function' && tcIsLiveSeason(season))) ? 1 : 3;   // a game, the window, or the season in progress: every gap he hit
   let MAXV=0;
   if(MET.key){ for(const k in lanes){ const v=lanes[k]&&lanes[k][MET.key]; if(v!=null && +v>MAXV) MAXV=+v; } }
   const laneOffsetMap = mobileNarrow
@@ -669,6 +669,34 @@ function _rbFanSVG(chart, playerName, season, metric, notePlayer){
   return parts.join('');
 }
 
+// The shared week window's games combined into a season-shaped fan. Carries, yards and the
+// counting tiles add, lane by lane and in the totals; YPC is Σyards/Σcarries; the success
+// rate is the carries-weighted mean of the weekly rates (exactly Σsuccesses/Σcarries); the
+// lane's league YPC stays the season's, as a single game's does. PFR's contact splits (YBC,
+// YAC, broken tackles) add over the weeks that carry them. The league ranks are a season's
+// or a week's — the window shows none.
+function _rbWindowChart(chart, games, win){
+  const lanes={};
+  const laneKeys=new Set(Object.keys(chart.lanes||{}));
+  games.forEach(g=>Object.keys(g.lanes||{}).forEach(k=>laneKeys.add(k)));
+  laneKeys.forEach(lane=>{
+    const cells=games.map(g=>(g.lanes||{})[lane]).filter(Boolean);
+    if(!cells.length) return;
+    const att=pcardWSum(cells,'attempts')||0, yds=pcardWSum(cells,'yards');
+    const ypc = (yds!=null && att>0) ? Math.round(yds/att*100)/100 : pcardWAvg(cells,'ypc','attempts');
+    const lg=((chart.lanes||{})[lane]||{}).league_ypc;
+    lanes[lane]={ attempts:att, yards:yds, td:pcardWSum(cells,'td'), ypc, success_rate:pcardWAvg(cells,'success_rate','attempts'),
+      league_ypc:lg, ypc_diff:(ypc!=null && lg!=null) ? Math.round((ypc-lg)*100)/100 : null };
+  });
+  const t={};
+  ['attempts','yards','td','fd','expl','stuff','epa','rz','z10','z5','ybc','yac','brk'].forEach(k=>{ const v=pcardWSum(games,k); if(v!=null) t[k]=k==='epa'?Math.round(v*100)/100:v; });
+  t.attempts=t.attempts||0;
+  t.ypc=(t.yards!=null && t.attempts>0) ? Math.round(t.yards/t.attempts*100)/100 : pcardWAvg(games,'ypc','attempts');
+  t.success_rate=pcardWAvg(games,'success_rate','attempts');
+  t.rk={}; t._window=true; t._games=games.length;
+  return Object.assign({}, chart, { lanes, attempts:t.attempts, yards:t.yards, ypc:t.ypc, totals:t, _game:null,
+    _label:`${win.label} · ${games.length} game${games.length===1?'':'s'}`, _window:win });
+}
 function renderPcardRbFan(pid){
   const norm=_pcardRbNorm(pid);
   const seasons=pcardRbFanSeasons(norm);
@@ -688,9 +716,13 @@ function renderPcardRbFan(pid){
   _pcardGameReset(norm);
   const _games=(!_rbIsProjSeason(season)) ? pcardWeeklyGames('rb_fan_weekly', norm, season) : null;
   _pcardDefaultGame('rbfan', _games, season);
-  const _selWk=_games ? (pcardChartGame.rbfan!=null?pcardChartGame.rbfan:null) : null;
-  const _game=_games && _selWk!=null ? _games.find(g=>g.wk===_selWk) : null;
-  if(_game){
+  // Season, one game, or the shared week window's games combined (64b-pcard-weeks.js).
+  const _ch=pcardChartSel('rbfan', _games, season);
+  const _selWk=_ch.sel, _mapSel=pcardMapSel(_ch), _onWin=_ch.sel===PCARD_WIN;
+  const _game=(_games && _selWk!=null && !_onWin) ? _games.find(g=>g.wk===_selWk) : null;
+  if(_onWin){
+    chart=_rbWindowChart(chart, _ch.games, _ch.win);
+  } else if(_game){
     const lanes={};
     for(const lane in (_game.lanes||{})){
       lanes[lane]=Object.assign({}, _game.lanes[lane],
@@ -717,14 +749,18 @@ function renderPcardRbFan(pid){
   // A selected game: the line's run blocking THAT week, ranked against the other 31 lines
   // that week, with the season-to-date number beside it — both from the same windowed
   // recompute the team card's week slider uses (74-team-tabs), so they compare like for like.
-  const _wkGame=(_games && _selWk!=null) ? _games.find(g=>g.wk===_selWk) : null;
-  let wkSc=null, wkSeasonSc=null;
-  if(_wkGame && typeof _advComputeOlRangeTables==='function'){
+  // The window: the same recompute over its weeks (a span, or the picked weeks), labelled.
+  const _wkGame=(_games && _selWk!=null && !_onWin) ? _games.find(g=>g.wk===_selWk) : null;
+  let wkSc=null, wkSeasonSc=null, wkLabel='';
+  if((_wkGame || _onWin) && typeof _advComputeOlRangeTables==='function'){
     try{
-      const one=_advComputeOlRangeTables(season, _wkGame.wk, _wkGame.wk);
+      const one=_onWin ? _advComputeOlRangeTables(season, _ch.win.lo, _ch.win.hi, _ch.win.picks ? _ch.win.set : null)
+                       : _advComputeOlRangeTables(season, _wkGame.wk, _wkGame.wk);
       const all=_advComputeOlRangeTables(season, 1, 18);
       if(one && one.runTbl) wkSc=_rbRunScoreAndRankFromTable(one.runTbl, teamCode);
       if(all && all.runTbl) wkSeasonSc=_rbRunScoreAndRankFromTable(all.runTbl, teamCode);
+      wkLabel=_onWin ? String(_ch.win.label).toUpperCase()
+        : `WK ${_wkGame.wk}${_wkGame.opp?' '+(_pcardGameLabel(_wkGame, teamCode).text.includes('@')?'@':'vs')+' '+_wkGame.opp:''}`;
     }catch(e){ wkSc=null; }
   }
   // the season banner is rendered in the template below, beside the selected game's
@@ -735,7 +771,7 @@ function renderPcardRbFan(pid){
   const noteCtx = (_rbIsProjSeason(season) && chart.is_projection) ? `${_rbProjYear()} projection rushing fan` : `${season} rushing fan`;
   const t=chart.totals||{};
   const seasonBtns=seasonOpts.map(s=>`<button class="rt-season-btn ${String(s)===season?'active':''}" onclick="setPcardRbFanSeason('${s}')">${_rbIsProjSeason(s)?_rbProjYear()+' proj':_pcardSeasonChipText(s, !!_games)}</button>`).join('')
-    + (_games ? _pcardGameChips('rbfan', _games, _selWk, chart.team) : '');
+    + (_games ? _pcardGameChips('rbfan', _games, _selWk, chart.team, season) : '');
   if(!RB_LANE_METRICS[pcardRbMetric]) pcardRbMetric='eff';
   let metric=pcardRbMetric;
   if(!_rbMetricKnown(chart, metric)) metric='eff';   // older seed without per-gap yards/TD
@@ -753,8 +789,9 @@ function renderPcardRbFan(pid){
   const hasMap=!!(_wnode && typeof rbCarryMapBlock==='function' && (_wnode.games||[]).some(g=>Array.isArray(g.plays)&&g.plays.length));
   const mapOn=hasMap && _selWk!=null && pcardRbView==='map';   // the map is per game; Season is the fan
   const _live=(typeof tcIsLiveSeason==='function') && tcIsLiveSeason(season);
-  const mapLabel=_game ? `Week ${_game.wk}${_game.opp?` · ${_game.opp}`:''}` : (_live?'Season to date':'Season');
-  const mapTag=(typeof noteTagAttrs==='function') ? (meta)=>noteTagAttrs(Object.assign({source:'rb_rushing_fan', context:`${noteCtx}${_selWk!=null?` · week ${_selWk}`:''}`, player:notePlayer, team:notePlayer.team, relevance:'RB'}, meta)) : null;
+  const mapLabel=_game ? `Week ${_game.wk}${_game.opp?` · ${_game.opp}`:''}` : (_onWin ? chart._label : (_live?'Season to date':'Season'));
+  const _scope=_onWin ? ` · ${_ch.win.label}` : (_selWk!=null?` · week ${_selWk}`:'');
+  const mapTag=(typeof noteTagAttrs==='function') ? (meta)=>noteTagAttrs(Object.assign({source:'rb_rushing_fan', context:`${noteCtx}${_scope}`, player:notePlayer, team:notePlayer.team, relevance:'RB'}, meta)) : null;
   const viewBtns=hasMap ? `<span class="tm-view"><button class="rt-metric-btn ${mapOn?'active':''}" title="${_selWk==null?'Pick a game — the map is drawn one game at a time; Season is the fan':'Every carry drawn up its lane, as long as the run'}" ${_selWk==null?'disabled':''} onclick="setPcardRbView('map')">Map</button><button class="rt-metric-btn ${mapOn?'':'active'}" title="Lane efficiency against the league, with the line in front of him" onclick="setPcardRbView('fan')">Fan</button></span>` : '';
   const _summary=`<div class="rt-summary">${noteWrapHtml(`${t.attempts||0} carries`, { label:'Carries', value:String(t.attempts||0), source:'rb_rushing_fan', statKey:'attempts', context:noteCtx, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')} · ${noteWrapHtml(`${_rbNum(t.ypc,2)} YPC`, { label:'Yards Per Carry', value:_rbNum(t.ypc,2), source:'rb_rushing_fan', statKey:'ypc', context:noteCtx, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}${(typeof pcardRankTag==='function')?pcardRankTag(t.rk||{},'ypc','RB'):''} · ${noteWrapHtml(`${_rbNum(t.success_rate,1)}% success`, { label:'Success Rate', value:`${_rbNum(t.success_rate,1)}%`, source:'rb_rushing_fan', statKey:'success_rate', context:noteCtx, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')} ${(typeof tcInfoBtn==='function')?tcInfoBtn('rbfan','Reading this chart'):''}</div>`;
   return `<div class="rbf-wrap">
@@ -765,18 +802,18 @@ function renderPcardRbFan(pid){
     </div>
     ${hasMap?`<div class="rt-head rt-viewrow"><div class="rt-metrics">${viewBtns}</div>${_summary}</div>`:''}
     ${(hasMap && !mapOn)?`<div class="rt-head rt-metricrow"><div class="rt-metrics">${metricBtns}</div></div>`:''}
-    ${(wkSc && wkSc.score!=null) ? `<div class="olc-overview">${noteWrapHtml(`<b>Run Blocking · WK ${_wkGame.wk}${_wkGame.opp?' '+(_pcardGameLabel(_wkGame, teamCode).text.includes('@')?'@':'vs')+' '+_wkGame.opp:''}: ${wkSc.score.toFixed(1)}</b> ${_rbRankBadge(wkSc.rank)}`, { label:`Run Blocking Score (week ${_wkGame.wk})`, value:`${wkSc.score.toFixed(1)} · rank ${wkSc.rank!=null?'#'+wkSc.rank:'—'}`, source:'rb_rushing_fan', statKey:'run_block_week', context:`${season} week ${_wkGame.wk} run blocking`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}${(wkSeasonSc && wkSeasonSc.score!=null) ? ` <span class="olc-rank-muted">· season ${wkSeasonSc.score.toFixed(1)}${wkSeasonSc.rank!=null?` (#${wkSeasonSc.rank})`:''}</span>` : ''}</div>` : (runSc.score!=null || runSc.rank!=null ? `<div class="olc-overview">${noteWrapHtml(`<b>Cumulative Run Blocking Score${runWin}: ${runSc.score!=null?runSc.score.toFixed(1):'—'}</b> ${_rbRankBadge(runSc.rank)}`, { label:'Cumulative Run Blocking Score', value:runSc.score!=null?runSc.score.toFixed(1):'—', source:'rb_offensive_line', statKey:'run_blocking_score', context:`${chart.team||notePlayer.team} offensive line · ${(_rbIsProjSeason(season) && chart.is_projection)?`${_rbProjYear()} projections`:`${season}`}`, team:chart.team||notePlayer.team, relevance:'RB' }, 'note-tag-hit')}<div class="pcard-src" style="margin-top:4px">${weeklyRun?'The same number as the team page\'s run-blocking chip. ':''}Letters on the line are run-block grades; the pass-block grades are on the quarterback\'s card.</div></div>` : '')}
+    ${(wkSc && wkSc.score!=null) ? `<div class="olc-overview">${noteWrapHtml(`<b>Run Blocking · ${escHtml(wkLabel)}: ${wkSc.score.toFixed(1)}</b> ${_rbRankBadge(wkSc.rank)}`, { label:`Run Blocking Score (${_onWin?_ch.win.label:`week ${_wkGame.wk}`})`, value:`${wkSc.score.toFixed(1)} · rank ${wkSc.rank!=null?'#'+wkSc.rank:'—'}`, source:'rb_rushing_fan', statKey:'run_block_week', context:`${season} ${_onWin?_ch.win.label:`week ${_wkGame.wk}`} run blocking`, player:notePlayer, team:notePlayer.team }, 'note-tag-hit')}${(wkSeasonSc && wkSeasonSc.score!=null) ? ` <span class="olc-rank-muted">· season ${wkSeasonSc.score.toFixed(1)}${wkSeasonSc.rank!=null?` (#${wkSeasonSc.rank})`:''}</span>` : ''}</div>` : (runSc.score!=null || runSc.rank!=null ? `<div class="olc-overview">${noteWrapHtml(`<b>Cumulative Run Blocking Score${runWin}: ${runSc.score!=null?runSc.score.toFixed(1):'—'}</b> ${_rbRankBadge(runSc.rank)}`, { label:'Cumulative Run Blocking Score', value:runSc.score!=null?runSc.score.toFixed(1):'—', source:'rb_offensive_line', statKey:'run_blocking_score', context:`${chart.team||notePlayer.team} offensive line · ${(_rbIsProjSeason(season) && chart.is_projection)?`${_rbProjYear()} projections`:`${season}`}`, team:chart.team||notePlayer.team, relevance:'RB' }, 'note-tag-hit')}<div class="pcard-src" style="margin-top:4px">${weeklyRun?'The same number as the team page\'s run-blocking chip. ':''}Letters on the line are run-block grades; the pass-block grades are on the quarterback\'s card.</div></div>` : '')}
     ${chart.is_projection?`<div class="olc-overview"><b>${_rbProjYear()} projection</b> · projected starters drive the line${chart.baseline_run_rank!=null?` (${chart.baselineSeason}: #${chart.baseline_run_rank})`:''}</div>${typeof _olProjCoverageNote==='function'?_olProjCoverageNote():''}`:''}
-    ${mapOn ? rbCarryMapBlock(name, _wnode, season, _selWk, mapLabel, mapTag) : `${_rbFanSVG(chart, name, season, metric, notePlayer)}
+    ${mapOn ? rbCarryMapBlock(name, _wnode, season, _mapSel, mapLabel, mapTag) : `${_rbFanSVG(chart, name, season, metric, notePlayer)}
     <div class="rbf-legend">
       <span><i style="background:#2fae4e"></i>Lane YPC above league avg</span>
       <span><i style="background:#d8a51d"></i>Lane YPC near league avg</span>
       <span><i style="background:#d33b2f"></i>Lane YPC below league avg</span>
     </div>`}
-    ${(!_rbIsProjSeason(season)) ? _rbMetricTiles(chart, season, notePlayer, _selWk) : ''}
-    ${(!_rbIsProjSeason(season)) ? _rbQuarterSplits(_wnode, _selWk) : ''}
-    ${(typeof pcardNgsStrip==='function' && !_rbIsProjSeason(season)) ? pcardNgsStrip('rb', norm, season, _selWk) : ''}
-    <div class="pcard-src">All data provided by nflverse.${(typeof ngsChartLink==='function' && _wnode) ? ngsChartLink(_wnode, name, season, _selWk) : ''}</div>
+    ${(!_rbIsProjSeason(season)) ? _rbMetricTiles(chart, season, notePlayer, _selWk, _onWin ? _ch.win.label : null) : ''}
+    ${(!_rbIsProjSeason(season)) ? _rbQuarterSplits(_wnode, _mapSel) : ''}
+    ${(typeof pcardNgsStrip==='function' && !_rbIsProjSeason(season)) ? pcardNgsStrip('rb', norm, season, _mapSel) : ''}
+    <div class="pcard-src">All data provided by nflverse.${_onWin?` ${pcardWeekLabelCap(_ch.win)}: the games inside the week slider’s window — carries, yards and the counting tiles added, YPC and success rate from the sums; the league ranks are left out (they are a season’s or a week’s).`:''}${(typeof ngsChartLink==='function' && _wnode) ? ngsChartLink(_wnode, name, season, pcardOneWeek(_ch)) : ''}</div>
   </div>`;
 }
 
@@ -790,11 +827,11 @@ const RB_METRIC_TILES=[
   ['fd','1st downs',0],['expl','Explosive',0,'Carries of 10+ yards'],['stuff','Stuffed',0,'Carries for no gain or a loss'],
   ['epa','EPA',1,'Rushing expected points added'],['ybc','YBC',0,'Yards before contact (PFR, posts Tuesdays)'],['yac','YAC',0,'Yards after contact (PFR)'],['brk','Broken tkl',0,'Broken tackles (PFR)'],
 ];
-function _rbMetricTiles(chart, season, notePlayer, selWk){
+function _rbMetricTiles(chart, season, notePlayer, selWk, scope){
   const t=chart.totals||{};
   if(t.rz==null && t.fd==null && t.epa==null) return '';
   const rk=t.rk||{};
-  const ctx=`${season} rushing fan${selWk!=null?` · week ${selWk}`:''}`;
+  const ctx=`${season} rushing fan${scope?` · ${scope}`:(selWk!=null?` · week ${selWk}`:'')}`;
   const tiles=RB_METRIC_TILES.map(([k,label,dp,tip])=>{
     const v=t[k]; if(v==null) return '';
     const val=dp?(+v).toFixed(dp):String(Math.round(+v));
