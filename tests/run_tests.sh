@@ -263,6 +263,7 @@ run_js_test test_history_path  "Prebuilt seed HISTORY path produces correct spli
 run_js_test test_snap_fallback "Snap-data-missing fallback counts games correctly"
 run_js_test test_weekrange     "Week-range slider aggregation (Tucker Kraft hot stretch)"
 run_js_test test_weekrange_e2e "Week-range filter flows through shares + pools end-to-end"
+run_js_test test_week_lock     "Week slider padlock: one window on every week card, moved from any page, the tabs' numbers follow it, picks survive a click off, the lock survives a reload, unlock holds the card still"
 run_js_test test_ecr           "ECR lookup, format↔scoring sync, default sort"
 run_js_test test_ypc_build     "YPC calculation + ECR attached to player list"
 run_js_test test_undo          "Per-team undo: restore, multi-step, isolation, dedup"
