@@ -521,6 +521,8 @@
 .la-dvp-weeks,.la-trnd-weeks{margin:8px 0 10px;}
 .la-dvp-weeks .week-range-card,.la-trnd-weeks .week-range-card{margin-bottom:0;}
 .la-trnd-nowin{margin-top:6px;}
+.la-ol-weeks{margin:0 0 10px;}
+.la-ol-weeks .week-range-card{margin-bottom:0;}
 .la-dvp-last{margin-left:8px;}
 .la-dvp-cell.la-dvp-nogame{color:var(--muted);}
 

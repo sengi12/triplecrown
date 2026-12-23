@@ -1027,19 +1027,27 @@ function laDvpWeekCardHTML(){
     onDrag:(which)=>`laDvpWeekDrag('${which}',this.value)`, onCommit:'laDvpWeekCommit()', onReset:'laDvpWeekReset()', rail,
   })}</div>`;
 }
-function laDvpWeekDrag(which, val){
-  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason(), held=_laDvpHeld();
-  const played=held[held.length-1]||18, maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
-  const cur=_laDvpDrag || getSharedWeekRange(key, s);
+// A thumb moving on a league-wide card: the span being dragged, clamped to the weeks played, and
+// the card's own labels and fill repainted in place (ids `${px}-lo/hi/fill-${key}`). Returns the
+// span to keep until the thumb is let go; nothing is stored until then.
+function _laLeagueWeekDrag(px, dragging, played, which, val){
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
+  const cur=dragging || getSharedWeekRange(key, s);
   let lo=Math.min(cur[0], played), hi=Math.min(cur[1], played);
   const n=Math.max(1, Math.min(played, parseInt(val,10)||1));
   if(which==='lo') lo=Math.min(n, hi); else hi=Math.max(n, lo);
-  _laDvpDrag=[lo,hi];
-  if(typeof document==='undefined') return;
-  const loEl=document.getElementById(`dvp-wr-lo-${key}`); if(loEl) loEl.textContent=lo;
-  const hiEl=document.getElementById(`dvp-wr-hi-${key}`); if(hiEl) hiEl.textContent=hi;
-  const fill=document.getElementById(`dvp-wr-fill-${key}`), span=Math.max(1, maxWk-1);
-  if(fill){ fill.style.left=((lo-1)/span*100)+'%'; fill.style.right=((maxWk-hi)/span*100)+'%'; }
+  if(typeof document!=='undefined'){
+    const loEl=document.getElementById(`${px}-lo-${key}`); if(loEl) loEl.textContent=lo;
+    const hiEl=document.getElementById(`${px}-hi-${key}`); if(hiEl) hiEl.textContent=hi;
+    const fill=document.getElementById(`${px}-fill-${key}`), span=Math.max(1, maxWk-1);
+    if(fill){ fill.style.left=((lo-1)/span*100)+'%'; fill.style.right=((maxWk-hi)/span*100)+'%'; }
+  }
+  return [lo,hi];
+}
+function laDvpWeekDrag(which, val){
+  const held=_laDvpHeld();
+  _laDvpDrag=_laLeagueWeekDrag('dvp-wr', _laDvpDrag, held[held.length-1]||18, which, val);
 }
 function _laDvpSetRange(lo, hi){
   const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
@@ -2385,23 +2393,80 @@ function _laTeamPack(){
   const pack=(typeof NFLVERSE!=='undefined'&&NFLVERSE&&NFLVERSE[yr]&&NFLVERSE[yr].adv_weekly)||null;
   return (pack && pack.teams && Array.isArray(pack.weeks) && Array.isArray(pack.cols)) ? pack : null;
 }
-// ── O-line form: run blocking and pass protection, a recent stretch vs the season ──
-// Both windows come from the same recompute the team card's week slider uses
-// (_advComputeOlRangeTables in 74-team-tabs, over the in-season ol_weekly block), so
-// "last 3" and "season" are the same method on different weeks. Run = the rushing fan's
-// rank-average run-blocking score; pass = the windowed Pass Score. Ranked among the lines
-// that played in the window.
-function laSetOlWin(n){ laState.olWin=Math.max(1, Math.min(8, Number(n)||3)); laRerenderKeepScroll(); }
-function _laOlForm(win){
-  if(typeof _advComputeOlRangeTables!=='function' || typeof _rbRunScoreAndRankFromTable!=='function') return null;
-  const season=String(TC_SEASON.year);
+// ── O-line form: run blocking and pass protection, a stretch of weeks vs the season ──
+// Both tables come from the same recompute the team card's week slider uses
+// (_advComputeOlRangeTables in 74-team-tabs, over the in-season ol_weekly block), so the
+// stretch and the season are the same method on different weeks. The stretch is the app's
+// league-wide week window (ADV_LEAGUE_RANGE_KEY — the card the Rankings board and the
+// Defenses lens draw), so weeks set here are the weeks there: a span, or picked weeks, cut
+// to the weeks the weekly block holds. Run = the rushing fan's rank-average run-blocking
+// score; pass = the windowed Pass Score. Ranked among the lines that played in the window.
+var _laOlDrag=null;
+// The weeks the weekly block holds for the season on screen, up to the week played.
+function _laOlHeld(){
+  const season=_laDvpSeason();
+  const pack=(typeof NFLVERSE!=='undefined' && NFLVERSE && NFLVERSE[season] && NFLVERSE[season].ol_weekly)||null;
+  if(!pack || !Array.isArray(pack.weeks)) return [];
   const wk=(typeof tcPlayedWeeks==='function')?tcPlayedWeeks():((typeof completedWeeks==='function')?completedWeeks():0);
-  if(!wk) return null;
+  return pack.weeks.map(Number).filter(n=>n>0 && n<=wk).sort((a,b)=>a-b);
+}
+// The window on the boards — the held weeks in the span, or the picked ones — or null for the season.
+function laOlWeeks(){
+  const held=_laOlHeld(); if(!held.length || typeof getSharedWeekRange!=='function') return null;
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
+  const [lo,hi]=getSharedWeekRange(key, s);
+  const picks=(typeof weekPicks==='function') ? weekPicks(key, s) : new Set();
+  const weeks=picks.size ? held.filter(w=>picks.has(w)) : held.filter(w=>w>=lo && w<=hi);
+  if(!weeks.length || weeks.length>=held.length) return null;       // nothing in it, or all of it: the season
+  return weeks;
+}
+function laOlWeekCardHTML(){
+  const held=_laOlHeld(); if(!held.length || typeof weekRangeCardHTML!=='function') return '';
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
+  const [lo,hi]=getSharedWeekRange(key, s);
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
+  const played=held[held.length-1];
+  const rail=(typeof renderWeekNumberRail==='function') ? renderWeekNumberRail('wr-week-adv', {pickTeam:key, season:s}) : '';
+  return `<div class="la-ol-weeks">${weekRangeCardHTML({
+    team:key, season:s, lo, hi, maxWk, played, league:true, active:!!laOlWeeks(), idPrefix:'ol-wr',
+    onDrag:(which)=>`laOlWeekDrag('${which}',this.value)`, onCommit:'laOlWeekCommit()', onReset:'laOlWeekReset()', rail,
+  })}</div>`;
+}
+function laOlWeekDrag(which, val){
+  const held=_laOlHeld();
+  _laOlDrag=_laLeagueWeekDrag('ol-wr', _laOlDrag, held[held.length-1]||18, which, val);
+}
+function _laOlSetRange(lo, hi){
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
+  _laOlDrag=null;
+  setSharedWeekRange(key, s, lo, hi);
+  if(typeof setSharedWeekPicks==='function') setSharedWeekPicks(key, s, null);   // a span, not picks
+  laRerenderKeepScroll();
+}
+function laOlWeekCommit(){ const n=_laOlDrag || getSharedWeekRange(ADV_LEAGUE_RANGE_KEY, _laDvpSeason()); _laOlSetRange(n[0], n[1]); }
+function laOlWeekReset(){ _laOlSetRange(1, 18); }
+// "Last 4": the four latest weeks the block holds — the one-tap read. A second tap gives the season back.
+function laOlLastIsOn(n){
+  const held=_laOlHeld(), w=laOlWeeks();
+  return !!(w && held.length>n && w.length===n && w.join()===held.slice(-n).join());
+}
+function laOlLast(n){
+  const held=_laOlHeld();
+  if(laOlLastIsOn(n) || held.length<=n){ laOlWeekReset(); return; }
+  _laOlSetRange(held[held.length-n], held[held.length-1]);
+}
+// The rows: season score (rank) and the stretch's, for every line that played. `weeks` is the
+// window (laOlWeeks()) or null, in which case the stretch IS the season and every move is 0.
+function _laOlForm(weeks){
+  if(typeof _advComputeOlRangeTables!=='function' || typeof _rbRunScoreAndRankFromTable!=='function') return null;
+  const season=_laDvpSeason();
+  const held=_laOlHeld(); if(!held.length) return null;
+  const wk=held[held.length-1];
   const all=_advComputeOlRangeTables(season, 1, wk);
   if(!all || !all.runTbl || !all.passTbl) return null;
-  const lo=Math.max(1, wk-win+1);
-  const rec=(lo>1) ? _advComputeOlRangeTables(season, lo, wk) : all;
-  if(!rec || !rec.runTbl) return null;
+  const win=(Array.isArray(weeks) && weeks.length) ? weeks : null;
+  const rec=win ? _advComputeOlRangeTables(season, win[0], win[win.length-1], new Set(win)) : all;
+  if(!rec || !rec.runTbl || !rec.passTbl) return null;
   const passOf=(tbl,tm)=>{ const r=tbl.passTbl.teams[tm]||{}; const v=r.values&&r.values['Pass Score'], k=r.ranks&&r.ranks['Pass Score'];
     return (v!=null && Number.isFinite(Number(v))) ? {score:Number(v), rank:(k!=null?Number(k):null)} : {score:null, rank:null}; };
   const out=[];
@@ -2409,7 +2474,7 @@ function _laOlForm(win){
     const runA=_rbRunScoreAndRankFromTable(all.runTbl, tm), runR=_rbRunScoreAndRankFromTable(rec.runTbl, tm);
     const passA=passOf(all, tm), passR=passOf(rec, tm);
     if(runA.score==null && passA.score==null) continue;
-    out.push({tm, lo, hi:wk, runA, runR, passA, passR,
+    out.push({tm, lo:win?win[0]:1, hi:win?win[win.length-1]:wk, weeks:win, runA, runR, passA, passR,
       dRunRk:(runA.rank!=null && runR.rank!=null) ? runA.rank-runR.rank : null,     // + = climbed
       dPassRk:(passA.rank!=null && passR.rank!=null) ? passA.rank-passR.rank : null});
   }
@@ -2424,10 +2489,16 @@ function _laTwoCols(title,sub,upLbl,upRows,dnLbl,dnRows){
       <div><div class="la-trnd-h la-trnd-dn">${dnLbl}</div>${dnRows||'<div class="la-ins-sub">nobody in this scope yet</div>'}</div>
     </div></div>`;
 }
+// "wk 4" · "wks 3–6" · "wks 3, 5, 7": how a list of weeks reads in a label.
+function _laWeeksLabel(weeks){
+  if(!weeks || !weeks.length) return '';
+  if(weeks.length===1) return `wk ${weeks[0]}`;
+  const a=weeks[0], b=weeks[weeks.length-1];
+  return (b-a+1===weeks.length) ? `wks ${a}–${b}` : `wks ${weeks.join(', ')}`;
+}
 // ── The O-Line pane: every line's run blocking and pass protection, a stretch vs the season ──
 function laOlineView(s){
-  const wk=(typeof tcPlayedWeeks==='function')?tcPlayedWeeks():((typeof completedWeeks==='function')?completedWeeks():0);
-  const boards=_laOlFormBoards(wk);
+  const boards=_laOlFormBoards();
   if(!boards){
     // The boards recompute from the nflverse `ol_weekly` sidecar (74-team-tabs), the same
     // fetch a team card's Advanced tab kicks off when its week-range slider first renders.
@@ -2440,30 +2511,25 @@ function laOlineView(s){
     return `<div class="card la-ins-empty"><div class="empty-title">No offensive-line weeks yet</div>
       <div class="empty-body">Every line's run blocking and pass protection by week builds from played games (nflverse play-by-play, FTN and PFR's weekly files) — it lights up once week 1 is in the books and the hosted seed refreshes.</div></div>`;
   }
-  return boards + `<div class="la-note la-note-min">${(typeof tcInfoBtn==='function')?tcInfoBtn('laoline','Reading these boards'):''}</div>`;
+  return laOlWeekCardHTML() + boards + `<div class="la-note la-note-min">${(typeof tcInfoBtn==='function')?tcInfoBtn('laoline','Reading these boards'):''}</div>`;
 }
-function _laOlFormBoards(wk){
+function _laOlFormBoards(){
   const two=_laTwoCols;
-  const win=laState.olWin||3;
+  const win=laOlWeeks();
   const F=_laOlForm(win);
   if(!F) return '';
-  const sel=`<span class="la-ol-win">${[2,3,4,6].map(n=>`<button class="pos-filter-btn ${win===n?'active':''}" onclick="laSetOlWin(${n})">Last ${n}</button>`).join('')}</span>`;
+  const held=_laOlHeld(), wk=held[held.length-1];
+  const last4=held.length>4 ? `<span class="la-ol-win"><button class="pos-filter-btn la-ol-last ${laOlLastIsOn(4)?'active':''}" onclick="laOlLast(4)" title="Only the four most recent weeks">Last 4 wks</button></span>` : '';
   const fmt=(x)=> x==null?'—':x.toFixed(1);
   const rk=(r)=> r==null?'':`#${r}`;
-  const thin = wk<win;
-  // _laOlForm clamps its "recent" window to start at week 1 once the stretch reaches back
-  // that far — at that point "recent" IS "season" (same table twice), every dRunRk/dPassRk
-  // is 0, and the surging/slipping filters below come up empty no matter how many weeks are
-  // in: show the plain best-to-worst ranking instead, same as the true week-1 case.
-  const lo0 = F[0] ? F[0].lo : 1;
-  if(wk<2 || lo0<=1){
-    // One week: nothing to compare against yet — the season so far, best to worst.
+  if(!win){
+    // The whole season: nothing to compare against — the season so far, best to worst.
     const byRun=[...F].filter(t=>t.runA.score!=null).sort((a,b)=>b.runA.score-a.runA.score);
     const byPass=[...F].filter(t=>t.passA.score!=null).sort((a,b)=>b.passA.score-a.passA.score);
     const runRow=(t,i)=>_laTeamRow(t.tm, `run blocking ${fmt(t.runA.score)} thru wk ${wk}`, _laVerdict(rk(t.runA.rank), 'of 32', t.runA.rank<=10?'la-trnd-up':(t.runA.rank>=23?'la-trnd-dn':'')), t.runA.rank<=10?'pace-ahead':(t.runA.rank>=23?'pace-behind':''), i+1);
     const passRow=(t,i)=>_laTeamRow(t.tm, `pass protection ${fmt(t.passA.score)} thru wk ${wk}`, _laVerdict(rk(t.passA.rank), 'of 32', t.passA.rank<=10?'la-trnd-up':(t.passA.rank>=23?'la-trnd-dn':'')), t.passA.rank<=10?'pace-ahead':(t.passA.rank>=23?'pace-behind':''), i+1);
-    const sub = wk<2 ? `the season so far — form against the season arrives at week 2 ${sel}`
-      : `the season so far — pick a shorter stretch than ${win} to see form against the season ${sel}`;
+    const sub = wk<2 ? `the season so far — form against the season arrives at week 2 ${last4}`
+      : `the season so far — narrow the weeks above to see form against the season ${last4}`;
     return two(`O-LINE · RUN BLOCKING · THRU WK ${wk}`, sub,
         'BEST', byRun.slice(0,10).map(runRow).join(''), 'WORST', byRun.slice().reverse().slice(0,10).map(runRow).join(''))
       + two(`O-LINE · PASS PROTECTION · THRU WK ${wk}`, 'the season so far (pass score: pressure, hits, hurries, sacks, pocket time)',
@@ -2476,10 +2542,12 @@ function _laOlFormBoards(wk){
     _laVerdict(move(t.dRunRk), t.dRunRk>0?'spots up':(t.dRunRk<0?'spots down':'no move'), t.dRunRk>0?'la-trnd-up':(t.dRunRk<0?'la-trnd-dn':'')), t.dRunRk>=4?'pace-ahead':(t.dRunRk<=-4?'pace-behind':''), i+1);
   const passRow=(t,i)=>_laTeamRow(t.tm, `${fmt(t.passA.score)} (${rk(t.passA.rank)}) season → <b>${fmt(t.passR.score)} (${rk(t.passR.rank)})</b>`,
     _laVerdict(move(t.dPassRk), t.dPassRk>0?'spots up':(t.dPassRk<0?'spots down':'no move'), t.dPassRk>0?'la-trnd-up':(t.dPassRk<0?'la-trnd-dn':'')), t.dPassRk>=4?'pace-ahead':(t.dPassRk<=-4?'pace-behind':''), i+1);
-  const span=F[0] ? `wks ${F[0].lo}–${F[0].hi}` : '';
-  return two(`O-LINE · RUN BLOCKING · LAST ${win}${thin?` (only ${wk} played)`:''}`, `${span} vs the season: who is opening holes right now ${sel}`,
+  const span=_laWeeksLabel(win);
+  const n=win.length, games=`${n} week${n===1?'':'s'}`;
+  const small = n<=2 ? ` — ${games} is a small sample` : '';
+  return two(`O-LINE · RUN BLOCKING · ${span.toUpperCase()}`, `${games} vs the season thru wk ${wk}: who is opening holes right now${small} ${last4}`,
       '▲ SURGING', byRun.filter(t=>t.dRunRk>0).slice(0,10).map(runRow).join(''), '▼ SLIPPING', byRun.filter(t=>t.dRunRk<0).reverse().slice(0,10).map(runRow).join(''))
-    + two(`O-LINE · PASS PROTECTION · LAST ${win}${thin?` (only ${wk} played)`:''}`, `${span} vs the season: pass score (pressure, hits, hurries, sacks, pocket time)`,
+    + two(`O-LINE · PASS PROTECTION · ${span.toUpperCase()}`, `${games} vs the season: pass score (pressure, hits, hurries, sacks, pocket time)`,
       '▲ SURGING', byPass.filter(t=>t.dPassRk>0).slice(0,10).map(passRow).join(''), '▼ SLIPPING', byPass.filter(t=>t.dPassRk<0).reverse().slice(0,10).map(passRow).join(''));
 }
 // Team swing: the last 3 weeks (rate3/epa3) against the season (rateA/epaA). With `win`
@@ -2548,16 +2616,18 @@ if(typeof TC_INFO_BOOK!=='undefined'){
     Current points plus what's still projected to come, weighed against the spread of what's
     left on both rosters. Projections are TripleCrown's \u2014 matchup- and form-adjusted.`};
   TC_INFO_BOOK.laoline={title:'O-line form', body:`
-    Every offensive line over a recent stretch (the Last 2 / 3 / 4 / 6 chips) against its
-    season, both from the same week-window recompute the team card's Advanced slider uses.
+    Every offensive line over a stretch of weeks against its season, both from the same
+    week-window recompute the team card's Advanced slider uses. The stretch is the week card
+    above the boards — the same league-wide window the Rankings board and the Defenses lens
+    filter on, so weeks set here are the weeks there; <b>Last 4 wks</b> is the one-tap read.
     <b>Run blocking</b> is the rushing fan's score: the line's league rank on stuff rate,
     explosive rate, yards per rush, yards before and after contact, first-down rate, broken
     tackles, rush yards over expected, box counts and time to the line, averaged.
     <b>Pass protection</b> is the windowed pass score: pressure, hit, hurry and sack rates,
     non-QB sacks, no-blitz pressure and pocket time. Rows read season score (rank) → stretch
     score (rank); the move on the right is rank spots gained or lost. Fields PFR has not
-    published yet are left out, never counted as zero. Under two played weeks the boards
-    show the season so far, best to worst.`};
+    published yet are left out, never counted as zero. With the card on the whole season the
+    boards show the season so far, best to worst.`};
   TC_INFO_BOOK.laprimer={title:'Playoff primer', body:`
     For every NFL offense, the defenses it meets in the fantasy playoffs. Each game is scored as
     the fantasy points that defense allows to the position, per game under your league's
