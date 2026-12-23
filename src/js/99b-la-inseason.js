@@ -1788,6 +1788,59 @@ function _laSidecarKick(){
 }
 function laSetTrndScope(sc){ laState.trndScope=sc; laRerenderKeepScroll(); }
 function laSetTrndTab(t){ laState.trndTab=t; laRerenderKeepScroll(); }
+// ── The Trends lenses' week filter ───────────────────────────────────────────
+// The same league-wide window the Defenses lens (and Rankings) use, read through the shared
+// store every render so the padlock's pinned window is honoured. A window redefines a
+// board's comparison as the chosen weeks against the rest of the season OUTSIDE them — not
+// against the whole season, which would count the window twice. laDvpWeeks() is the window
+// (null = none set); the weeks are already cut to the ones the sidecar holds.
+var _laTrndDrag=null;
+// "wks 1–10, 17" / "wk 5": consecutive weeks collapse to a range, gaps stay as commas.
+function _laWeeksLabel(ws, word){
+  const w=(ws||[]).map(Number).filter(n=>n>0).sort((a,b)=>a-b);
+  if(!w.length) return '';
+  const runs=[]; let a=w[0], b=w[0];
+  for(let i=1;i<w.length;i++){ if(w[i]===b+1){ b=w[i]; continue; } runs.push([a,b]); a=b=w[i]; }
+  runs.push([a,b]);
+  const txt=runs.map(([x,y])=>x===y?`${x}`:`${x}–${y}`).join(', ');
+  const one=w.length===1;
+  const noun=word ? (one ? word.replace(/s$/,'') : word) : (one ? 'wk' : 'wks');
+  return `${noun} ${txt}`;
+}
+function laTrndWeekCardHTML(){
+  const held=_laDvpHeld(); if(!held.length || typeof weekRangeCardHTML!=='function') return '';
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason();
+  const [lo,hi]=getSharedWeekRange(key, s);
+  const maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
+  const played=held[held.length-1];
+  const rail=(typeof renderWeekNumberRail==='function') ? renderWeekNumberRail('wr-week-adv', {pickTeam:key, season:s}) : '';
+  return `<div class="la-trnd-weeks">${weekRangeCardHTML({
+    team:key, season:s, lo, hi, maxWk, played, league:true, active:!!laDvpWeeks(), idPrefix:'tr-wr',
+    onDrag:(which)=>`laTrndWeekDrag('${which}',this.value)`, onCommit:'laTrndWeekCommit()', onReset:'laTrndWeekReset()', rail,
+  })}</div>`;
+}
+function laTrndWeekDrag(which, val){
+  const key=ADV_LEAGUE_RANGE_KEY, s=_laDvpSeason(), held=_laDvpHeld();
+  const played=held[held.length-1]||18, maxWk=(typeof tcSeasonMaxWeek==='function') ? tcSeasonMaxWeek(s) : 18;
+  const cur=_laTrndDrag || getSharedWeekRange(key, s);
+  let lo=Math.min(cur[0], played), hi=Math.min(cur[1], played);
+  const n=Math.max(1, Math.min(played, parseInt(val,10)||1));
+  if(which==='lo') lo=Math.min(n, hi); else hi=Math.max(n, lo);
+  _laTrndDrag=[lo,hi];
+  if(typeof document==='undefined') return;
+  const loEl=document.getElementById(`tr-wr-lo-${key}`); if(loEl) loEl.textContent=lo;
+  const hiEl=document.getElementById(`tr-wr-hi-${key}`); if(hiEl) hiEl.textContent=hi;
+  const fill=document.getElementById(`tr-wr-fill-${key}`), span=Math.max(1, maxWk-1);
+  if(fill){ fill.style.left=((lo-1)/span*100)+'%'; fill.style.right=((maxWk-hi)/span*100)+'%'; }
+}
+function laTrndWeekCommit(){ const n=_laTrndDrag || getSharedWeekRange(ADV_LEAGUE_RANGE_KEY, _laDvpSeason()); _laTrndDrag=null; _laDvpSetRange(n[0], n[1]); }
+function laTrndWeekReset(){ _laTrndDrag=null; _laDvpSetRange(1, 18); }
+// A board the window cannot reach says so when one is set, so the reader is not left
+// wondering why the slider did nothing.
+function _laTrndNoWindowNote(win, why){
+  if(!win) return '';
+  return `<div class="la-note la-note-min la-trnd-nowin">The week slider (${_laWeeksLabel(win, 'weeks')}) does not apply to this board: ${why}</div>`;
+}
 // Names rostered in this league, for the scope filters.
 function _laLeagueNameSet(s){
   const set=new Set();
@@ -1847,13 +1900,16 @@ function _laScopeKeeps(scope, mySet, lgSet){
     return true;   // league
   };
 }
-// Sidecar per-player summaries the Usage/Regression/Trending boards share.
-function _laUsagePlayers(){
+// Sidecar per-player summaries the Usage/Regression/Trending boards share. `win` (an array
+// of weeks) cuts every sum to the weeks in it — a player's `weeks` are then only the weeks
+// he has a row for inside the window, so his totals are the window's totals.
+function _laUsagePlayers(win){
   const pw=(typeof TC_INSEASON!=='undefined'&&TC_INSEASON&&TC_INSEASON.player_weekly)||null;
   if(!pw) return null;
   const ci={}; (pw.cols||[]).forEach((c,i)=>ci[c]=i);
+  const winSet=Array.isArray(win) ? new Set(win.map(Number)) : null;
   const players=Object.keys(pw.players).map(g=>{
-    const p=pw.players[g]; const weeks=Object.keys(p.w).map(Number).sort((a,b)=>a-b);
+    const p=pw.players[g]; const weeks=Object.keys(p.w).map(Number).filter(w=>!winSet || winSet.has(w)).sort((a,b)=>a-b);
     const sum=(c,set)=> (set||weeks).reduce((a,w)=>a+((p.w[String(w)]||[])[ci[c]]||0),0);
     const last3=weeks.slice(-3);
     const shareOf=(set)=>{ let tg=0,tt=0; (set||weeks).forEach(w=>{ const r=p.w[String(w)]||[]; tg+=r[ci['tgt']]||0; tt+=r[ci['team_tgt']]||0; }); return tt?100*tg/tt:0; };
@@ -1887,6 +1943,13 @@ function laTrendsView(s){
     .map(([k,l])=>`<button class="pos-filter-btn ${scope===k?'active':''}" onclick="laSetTrndScope('${k}')">${l}</button>`).join('')}</div>`;
   const bar=`<div class="la-trnd-bar"><div class="la-pane-tabs la-trnd-tabs">${tabs}</div>
     ${scopes?`<div class="la-trnd-scoperow"><span class="tc-label">Scope</span>${scopes}</div>`:''}</div>`;
+  // The shared week window (null = none set). The boards that compare a stretch against the
+  // season take it — Trending, Usage, Snaps, Teams — and show the card; Pace, TDs and ROS
+  // read season aggregates (or look forward) and only say so when a window is set.
+  const win=(typeof laDvpWeeks==='function') ? laDvpWeeks() : null;
+  const windowedTab=/^(trending|usage|snaps|teams)$/.test(tab);
+  const weekCard=windowedTab ? laTrndWeekCardHTML() : '';
+  const winLbl=win ? _laWeeksLabel(win) : '';
   const two=(title,sub,upLbl,upRows,dnLbl,dnRows)=>`
     <div class="la-ins-bar la-trnd-barhd"><span class="la-ins-lbl la-trnd-lbl">${title}</span><span class="la-ins-sub">${sub}</span></div>
     <div class="card la-trnd-card"><div class="la-trnd-cols">
@@ -1919,33 +1982,51 @@ function laTrendsView(s){
         _laVerdict(`${e.pct>=0?'+':'−'}${Math.round(Math.abs(e.pct)*100)}%`, 'vs projection', e.pct>=0?'la-trnd-up':'la-trnd-dn')+mineMark(e.name,e.pos), e.cls, i+1)).join('');
       body=two('PACE VS PROJECTION',`17-game pace vs the kickoff baseline · thru wk ${wk}${wk<3?' · thin under 3 games':''}`,
         '▲ AHEAD',half(rows.filter(e=>e.delta>0).slice(0,15)),
-        '▼ BEHIND',half(rows.filter(e=>e.delta<0).reverse().slice(0,15)));
+        '▼ BEHIND',half(rows.filter(e=>e.delta<0).reverse().slice(0,15)))
+        + _laTrndNoWindowNote(win, 'pace is the season’s fantasy points to date (Sleeper’s season totals) against the kickoff projection, and those totals do not split by week.');
     }
   } else if(tab==='usage'){
     const idx=(typeof buildPaceIndex==='function')?buildPaceIndex():null;
     if(!idx){
       body=`<div class="card la-ins-empty"><div class="empty-body">Opportunity vs projection needs the kickoff baseline — it lights up once week 1 completes.</div></div>`;
     } else {
+      // With a window, the actual side is the window's targets (carries) per game from the
+      // sidecar's weekly rows — the projection is the same per-game rate either way, so
+      // nothing is double-counted. Without one, Sleeper's season rate, as before.
+      const form=_laUsagePlayers(win);
+      let winOf=null;
+      if(win && form){
+        const byId=new Map(), byName=new Map();
+        form.players.forEach(p=>{ if(p.id!=null) byId.set(String(p.id), p); byName.set(ecrNormName(_laDisplayName(p,p.id))+'|'+p.pos, p); });
+        winOf=(e)=> (e.id!=null && byId.get(String(e.id))) || byName.get(ecrNormName(e.name)+'|'+e.pos) || null;
+      }
       const seen=new Set(); const tgtRows=[], carRows=[];
       idx.forEach((e,key)=>{
         if(key.indexOf('|')<0 || seen.has(key)) return; seen.add(key);
         if(!(e.gp>=1) || !e.stats) return;
         if(!keeps(e.name,e.pos)) return;
-        const tg=e.stats.receiving_targets, ca=e.stats.rushing_attempts;
-        if(tg && tg.bRate>=2.5 && e.pos!=='QB') tgtRows.push({e, st:tg});
-        if(ca && ca.bRate>=4 && e.pos==='RB') carRows.push({e, st:ca});
+        let tg=e.stats.receiving_targets, ca=e.stats.rushing_attempts, gp=e.gp;
+        if(winOf){
+          const p=winOf(e); if(!p || !p.gp) return;            // no game in the window
+          gp=p.gp;
+          const rate=(st, n)=>{ if(!st || !(st.bRate>0)) return st; const aRate=n/gp; return {aRate, bRate:st.bRate, pct:(aRate-st.bRate)/st.bRate}; };
+          tg=rate(tg, p.tgt); ca=rate(ca, p.carry);
+        }
+        if(tg && tg.bRate>=2.5 && e.pos!=='QB') tgtRows.push({e, st:tg, gp});
+        if(ca && ca.bRate>=4 && e.pos==='RB') carRows.push({e, st:ca, gp});
       });
       tgtRows.sort((a,b)=>b.st.pct-a.st.pct); carRows.sort((a,b)=>b.st.pct-a.st.pct);
-      const uRow=(x,i,cap)=>_laTrendRow(x.e, `${x.st.aRate.toFixed(1)}/gm vs proj ${x.st.bRate.toFixed(1)} · ${x.e.gp} gm${x.e.gp===1?'':'s'}${x.e.gp<3?' · thin':''}`,
+      const uRow=(x,i,cap)=>_laTrendRow(x.e, `${x.st.aRate.toFixed(1)}/gm${winOf?` ${winLbl}`:''} vs proj ${x.st.bRate.toFixed(1)} · ${x.gp} gm${x.gp===1?'':'s'}${x.gp<3?' · thin':''}`,
         _laVerdict(`${x.st.pct>=0?'+':'−'}${Math.round(Math.abs(x.st.pct)*100)}%`, cap, x.st.pct>=0?'la-trnd-up':'la-trnd-dn')+mineMark(x.e.name,x.e.pos),
         x.st.pct>=0.1?'pace-ahead':x.st.pct<=-0.1?'pace-behind':'', i+1);
-      body=two('TARGETS VS PROJECTION',`who's seeing more (or less) than the projection called for · thru wk ${wk}`,
+      const winTitle=winOf ? ` · ${winLbl.toUpperCase()}` : '';
+      const winSub=winOf ? `${_laWeeksLabel(win,'weeks')} only (the week slider) · ` : '';
+      body=two(`TARGETS VS PROJECTION${winTitle}`,`${winSub}who's seeing more (or less) than the projection called for${winOf?'':` · thru wk ${wk}`}`,
           '▲ MORE THAN PROJECTED',tgtRows.filter(x=>x.st.pct>0).slice(0,12).map((x,i)=>uRow(x,i,'tgt volume')).join(''),
           '▼ LESS THAN PROJECTED',tgtRows.filter(x=>x.st.pct<0).reverse().slice(0,12).map((x,i)=>uRow(x,i,'tgt volume')).join(''))
-        + two('CARRIES VS PROJECTION','rushing workload against the projected share (RB)',
+        + two(`CARRIES VS PROJECTION${winTitle}`,`${winSub}rushing workload against the projected share (RB)`,
           '▲ MORE THAN PROJECTED',carRows.filter(x=>x.st.pct>0).slice(0,12).map((x,i)=>uRow(x,i,'carry volume')).join(''),
           '▼ LESS THAN PROJECTED',carRows.filter(x=>x.st.pct<0).reverse().slice(0,12).map((x,i)=>uRow(x,i,'carry volume')).join(''));
-      const form=_laUsagePlayers();
       if(form){
         const allStateRows=form.players.map(p=>{
           const touches=p.tgt+p.carry, comp=p.compTgt+p.compCarry, garbage=p.garbageTgt+p.garbageCarry;
@@ -1957,10 +2038,10 @@ function laTrendsView(s){
         const stateRow=(x,i)=>_laTrendRow({id:x.p.id,name:x.p.name,pos:x.p.pos,team:x.p.team}, `${x.comp}/${x.touches} competitive · ${x.garbage} garbage${x.classified<x.touches?` · ${x.touches-x.classified} unclassified`:''}`, _laVerdict(`${Math.round(x.comp/x.touches*100)}%`, 'competitive volume', x.comp/x.touches>=0.8?'la-trnd-up':(x.comp/x.touches<0.5?'la-trnd-dn':'')), '', i+1);
         const stateTarget=stateRows.filter(x=>x.p.tgt>0).sort((a,b)=>b.comp-a.comp || b.touches-a.touches);
         const stateCarry=stateRows.filter(x=>x.p.carry>0).sort((a,b)=>b.comp-a.comp || b.touches-a.touches);
-        body += two('GAMEPLAN VOLUME · TARGETS',`pre-play win probability: competitive 5–95% · garbage outside that range · thru wk ${wk}${stateScopeNote}`,
+        body += two(`GAMEPLAN VOLUME · TARGETS${winTitle}`,`pre-play win probability: competitive 5–95% · garbage outside that range · ${win?`${_laWeeksLabel(win,'weeks')} only`:`thru wk ${wk}`}${stateScopeNote}`,
           'MOST COMPETITIVE',stateTarget.slice(0,12).map(stateRow).join(''),
           'MOST GARBAGE-TIME DEPENDENT',stateTarget.slice().sort((a,b)=>b.garbage/b.touches-a.garbage/a.touches).slice(0,12).map(stateRow).join(''))
-          + two('GAMEPLAN VOLUME · CARRIES',`the same game-state split for rushing volume · unclassified plays lacked win probability${stateScopeNote}`,
+          + two(`GAMEPLAN VOLUME · CARRIES${winTitle}`,`the same game-state split for rushing volume · unclassified plays lacked win probability${stateScopeNote}`,
           'MOST COMPETITIVE',stateCarry.slice(0,12).map(stateRow).join(''),
           'MOST GARBAGE-TIME DEPENDENT',stateCarry.slice().sort((a,b)=>b.garbage/b.touches-a.garbage/a.touches).slice(0,12).map(stateRow).join(''));
       }
@@ -1968,7 +2049,7 @@ function laTrendsView(s){
   } else if(tab==='snaps'){
     // The snap tracker (99h-la-snaps.js): Sleeper's weekly snap counts, the sidecar's
     // nflverse numbers where Sleeper is blank, last season as the week-1 baseline.
-    body=(typeof laSnapsBoardHTML==='function') ? laSnapsBoardHTML(s, keeps, mineMark, two) : '';
+    body=(typeof laSnapsBoardHTML==='function') ? laSnapsBoardHTML(s, keeps, mineMark, two, win) : '';
   } else if(tab==='regression'){
     const U=_laUsagePlayers();
     if(!U) body=needSidecar();
@@ -1994,19 +2075,22 @@ function laTrendsView(s){
           _laVerdict(`${x.p.rec_td+x.p.rush_td} TD`, up?'TDs coming':'TD-dependent', up?'la-trnd-up':'la-trnd-dn')+mineMark(_laDisplayName(x.p,x.p.id),x.p.pos), '', i+1); };
       body=two('TD REGRESSION','heavy volume + few TDs (or the reverse) — touchdown luck evens out',
         'POSITIVE (TDs coming)',reg.pos.slice(0,12).map((x,i)=>regRow(x,true,i)).join(''),
-        'NEGATIVE (TD-dependent)',reg.neg.slice(0,12).map((x,i)=>regRow(x,false,i)).join(''));
+        'NEGATIVE (TD-dependent)',reg.neg.slice(0,12).map((x,i)=>regRow(x,false,i)).join(''))
+        + _laTrndNoWindowNote(win, 'touchdown luck evens out over a season, and the red-zone chances that weigh double here are Sleeper’s season totals, which do not split by week.');
     }
   } else if(tab==='teams'){
-    const T=_laTeamTrends();
+    const T=_laTeamTrends(win);
     // The swing board compares the last 3 weeks to the season. Until a fourth week is in,
     // that window IS the whole season (idx3===idxAll in _laTeamTrends), so every dRate/dEpa
     // is exactly 0 and both filtered columns come up empty — hence "nobody in this scope yet".
     // Gate on the weeks actually in the pack (not just completedWeeks) and fall back to the
     // season-so-far board until there are more than 3, the same way the O-Line pane does.
+    // A week window has its own gate: both sides (the window, the rest) hold a week.
     const _pk=_laTeamPack();
     const _nWk=(_pk && Array.isArray(_pk.weeks) && _pk.weeks.length) || wk;
+    const tWin=T && T.windowed;
     if(!T) body=needSidecar();
-    else if(_nWk<4){
+    else if(!tWin && _nWk<4){
       // Not enough weeks for a swing against the season: show the season so far instead.
       const avgRate=T.reduce((a,t)=>a+t.rateA,0)/T.length;
       const byRate=[...T].sort((a,b)=>b.rateA-a.rateA);
@@ -2024,18 +2108,23 @@ function laTrendsView(s){
           '🔥 HOTTEST',byEpa.slice(0,10).map(epaRow).join(''),
           '🧊 COLDEST',byEpa.slice().reverse().slice(0,10).map(epaRow).join(''));
     } else {
+      // With a window: the window's weeks against the rest of the season (not the whole
+      // season, which would count the window twice). Without: last 3 vs the season, as ever.
+      const recL=tWin ? _laWeeksLabel(T.recentW) : 'last 3', baseL=tWin ? _laWeeksLabel(T.baseW) : 'season';
       const byLean=[...T].sort((a,b)=>b.dRate-a.dRate);
-      const leanRow=(t,i)=>_laTeamRow(t.tm, `${t.rateA.toFixed(0)}% pass season → <b>${t.rate3.toFixed(0)}%</b> last 3`,
+      const leanRow=(t,i)=>_laTeamRow(t.tm, `${t.rateA.toFixed(0)}% pass ${baseL} → <b>${t.rate3.toFixed(0)}%</b> ${recL}`,
         _laVerdict(`${t.dRate>=0?'+':'−'}${Math.abs(t.dRate).toFixed(1)}%`, t.dRate>=0?'more passing':'more rushing', t.dRate>=0?'la-trnd-up':'la-trnd-dn'),
         t.dRate>=3?'pace-ahead':t.dRate<=-3?'pace-behind':'', i+1);
       const byHeat=[...T].sort((a,b)=>b.dEpa-a.dEpa);
-      const heatRow=(t,i)=>_laTeamRow(t.tm, `${t.epa3>=0?'+':'−'}${Math.abs(t.epa3).toFixed(2)} EPA/play last 3 · ${t.epaA>=0?'+':'−'}${Math.abs(t.epaA).toFixed(2)} season`,
+      const heatRow=(t,i)=>_laTeamRow(t.tm, `${t.epa3>=0?'+':'−'}${Math.abs(t.epa3).toFixed(2)} EPA/play ${recL} · ${t.epaA>=0?'+':'−'}${Math.abs(t.epaA).toFixed(2)} ${baseL}`,
         _laVerdict(`${t.dEpa>=0?'+':'−'}${Math.abs(t.dEpa).toFixed(2)}`, 'EPA/play swing', t.dEpa>=0?'la-trnd-up':'la-trnd-dn'),
         t.dEpa>=0.05?'pace-ahead':t.dEpa<=-0.05?'pace-behind':'', i+1);
-      body=two('PASS ↔ RUN LEAN · LAST 3 WEEKS','who is throwing more than their season identity — and who is leaning on the ground game',
+      const vs=tWin ? `${_laWeeksLabel(T.recentW,'weeks')} vs ${_laWeeksLabel(T.baseW,'weeks')} (the week slider against the rest of the season)` : '';
+      body=two(tWin ? `PASS ↔ RUN LEAN · ${recL.toUpperCase()} VS ${baseL.toUpperCase()}` : 'PASS ↔ RUN LEAN · LAST 3 WEEKS',
+          tWin ? `${vs} · who is throwing more in these weeks than in the rest` : 'who is throwing more than their season identity — and who is leaning on the ground game',
           'PASSING MORE',byLean.filter(t=>t.dRate>0).slice(0,10).map(leanRow).join(''),
           'RUN-HEAVY LATELY',byLean.filter(t=>t.dRate<0).reverse().slice(0,10).map(leanRow).join(''))
-        + two('OFFENSES · HOT & COLD','efficiency last 3 weeks vs the season baseline (EPA per play)',
+        + two('OFFENSES · HOT & COLD', tWin ? `efficiency ${vs} (EPA per play)` : 'efficiency last 3 weeks vs the season baseline (EPA per play)',
           '🔥 HEATING UP',byHeat.filter(t=>t.dEpa>0).slice(0,10).map(heatRow).join(''),
           '🧊 GOING COLD',byHeat.filter(t=>t.dEpa<0).reverse().slice(0,10).map(heatRow).join(''));
     }
@@ -2079,7 +2168,8 @@ function laTrendsView(s){
         x.pct>=0.08?'pace-ahead':x.pct<=-0.08?'pace-behind':'', i+1);
       body=two('REST OF SEASON OUTLOOK','projection rate blended with season + recent form, adjusted for the remaining schedule and injuries',
         '▲ UPGRADED',rows.filter(x=>x.pct>0).slice(0,15).map(rosRow).join(''),
-        '▼ DOWNGRADED',rows.filter(x=>x.pct<0).reverse().slice(0,15).map(rosRow).join(''));
+        '▼ DOWNGRADED',rows.filter(x=>x.pct<0).reverse().slice(0,15).map(rosRow).join(''))
+        + _laTrndNoWindowNote(win, 'the outlook looks forward — the whole season to date and the last three weeks feed it, and the games still to come decide it.');
     }
   } else { // trending — the Sleeper-style headline board
     const U=_laUsagePlayers();
@@ -2091,9 +2181,8 @@ function laTrendsView(s){
     if(!U) body=needSidecar()+sleeperBoard;
     else if(weeksAll.length<2) body=_laWeekBreakoutsHTML(U, wk, keeps, mineMark)+sleeperBoard;
     else {
-      const T=_laRoleTrends(U, weeksAll, keeps);
-      const span=(ws)=>ws.length>1?`wks ${ws[0]}–${ws[ws.length-1]}`:`wk ${ws[0]}`;
-      const recL=span(T.recentW), priL=span(T.priorW);
+      const T=_laRoleTrends(U, weeksAll, keeps, win);
+      const recL=_laWeeksLabel(T.recentW), priL=_laWeeksLabel(T.priorW);
       const fmt=(x,v)=> x.p.pos==='RB' ? v.toFixed(1) : `${v.toFixed(1)}%`;
       const tRow=(x,i)=>_laTrendRow(x.p,
         `${fmt(x,x.prior)} → <b>${fmt(x,x.recent)}</b> ${x.p.pos==='RB'?'touches/gm':'tgt share'}${x.missedPrior?` · missed ${x.missedPrior} of ${x.priorGames} prior`:''}${x.missedRecent?` · missed ${x.missedRecent} of ${x.recentGames} recent`:''}`,
@@ -2103,14 +2192,15 @@ function laTrendsView(s){
       // The bar keeps one short line and a count.
       _laTrendInfo={T, recL, priL};
       const nHeld=T.heldInjured.length+T.heldAbsent.length+T.heldReturn.length;
-      const sub=`tgt share (WR/TE) · touches/gm (RB)${nHeld?` · ${nHeld} held out`:''} ${(typeof tcInfoBtn==='function')?tcInfoBtn('la_role_trends','How role trends are measured, and who was held out'):''}`;
+      const vsNote=T.windowed ? `${_laWeeksLabel(T.recentW,'weeks')} vs ${_laWeeksLabel(T.priorW,'weeks')} (the week slider against the rest of the season) · ` : '';
+      const sub=`${vsNote}tgt share (WR/TE) · touches/gm (RB)${nHeld?` · ${nHeld} held out`:''} ${(typeof tcInfoBtn==='function')?tcInfoBtn('la_role_trends','How role trends are measured, and who was held out'):''}`;
       body=two(`ROLE TRENDS · ${recL.toUpperCase()} VS ${priL.toUpperCase()}`, sub,
           '▲ TRENDING UP · role growing',T.up.slice(0,12).map(tRow).join(''),
           '▼ TRENDING DOWN · role shrinking',T.down.slice(0,12).map(tRow).join(''))
         + sleeperBoard;
     }
   }
-  return `${bar}${body}<div class="la-note">★ = on your roster · tap a name for the player card</div>`;
+  return `${bar}${weekCard}${body}<div class="la-note">★ = on your roster · tap a name for the player card</div>`;
 }
 
 // The Trending board's ⓘ: the method, then the names held out of the current board.
@@ -2119,7 +2209,7 @@ TC_INFO_BOOK.la_role_trends={title:'Role trends', body:()=>{
   const i=_laTrendInfo; const T=i&&i.T;
   const nm=(x)=>escHtml(_laDisplayName(x.p,x.p.id));
   const list=(arr,fmt)=>arr.length?`<div class="tc-info-list">${arr.map(fmt).join(', ')}</div>`:'';
-  return `<p>Who is getting more of the ball, and who less. For a WR or TE it is his <b>share of his team’s targets</b>; for an RB it is his <b>touches per game</b> (carries + targets).${i?` The last window (<b>${escHtml(i.recL)}</b>) is set against the one before it (<b>${escHtml(i.priL)}</b>)`:' Two completed weeks compare the latest against the one before; from four, the last three against the three before'}; the window grows with the season and uses only weeks every team has finished.</p>
+  return `<p>Who is getting more of the ball, and who less. For a WR or TE it is his <b>share of his team’s targets</b>; for an RB it is his <b>touches per game</b> (carries + targets).${i&&T&&T.windowed?` The weeks on the week slider (<b>${escHtml(i.recL)}</b>) are set against the rest of the season outside them (<b>${escHtml(i.priL)}</b>) — not against the whole season, which would count the window twice`:i?` The last window (<b>${escHtml(i.recL)}</b>) is set against the one before it (<b>${escHtml(i.priL)}</b>)`:' Two completed weeks compare the latest against the one before; from four, the last three against the three before'}; ${T&&T.windowed?'reset the slider and ':''}the window grows with the season and uses only weeks every team has finished.</p>
     <p>A bye week is left out of both windows. A game the team played and the player did not shows up as a game with zero usage, so a backup stepping into a role has a real zero behind him. Shares are pooled over the window’s games (targets ÷ team targets), not averaged week by week. A riser has to be at 10% of the targets or 7 touches a game now; a faller has to have been there before. Moves under 3 points do not make the board.</p>
     <p><b>Held out</b>, because a trend that stopped at the training room predicts nothing: players on IR, OUT, PUP or suspended; players who missed every game of the recent window (an absence, not a drop); and players who missed every game of the prior window (a return, not a rise).</p>
     ${T&&T.heldInjured.length?`<p class="tc-info-sub"><b>Injured (${T.heldInjured.length})</b></p>${list(T.heldInjured,(x)=>`${nm(x)} <span class="muted">${escHtml(x.code)}</span>`)}`:''}
@@ -2157,10 +2247,23 @@ function _laSidecarWeeks(U){
 // now have, a role worth the floor; a fringe player's absence is nobody's news. Relevance floors keep the noise off: a riser must be at
 // 10% of the targets or 7 touches a game now, a faller must have been there before.
 const LA_TREND_MIN_DELTA=3, LA_TREND_MIN_SHARE=10, LA_TREND_MIN_TOUCH=7;
-function _laRoleTrends(U, weeksAll, keeps){
+//
+// `win` (an array of weeks, the shared week slider) makes the recent window those weeks and
+// the prior window every other completed week — the window against the rest of the season,
+// not against the whole season (which would count the window twice). It needs a week on
+// each side; otherwise, and with no window, the growing last-vs-before windows above.
+function _laRoleTrends(U, weeksAll, keeps, win){
   const n=weeksAll.length;
-  const R=Math.min(3, Math.max(1, Math.floor(n/2))), P=R;
-  const recentW=weeksAll.slice(-R), priorW=weeksAll.slice(0,-R).slice(-P);
+  let recentW, priorW, windowed=false;
+  if(Array.isArray(win) && win.length){
+    const set=new Set(win.map(Number));
+    const r=weeksAll.filter(w=>set.has(w)), rest=weeksAll.filter(w=>!set.has(w));
+    if(r.length && rest.length){ recentW=r; priorW=rest; windowed=true; }
+  }
+  if(!windowed){
+    const R=Math.min(3, Math.max(1, Math.floor(n/2))), P=R;
+    recentW=weeksAll.slice(-R); priorW=weeksAll.slice(0,-R).slice(-P);
+  }
   // which teams played which weeks, and each team's targets per week (from any teammate's row);
   // the sidecar spells the Rams both ways (LA from nflverse, LAR elsewhere), so team keys are
   // normalised or a Ram's teammates would not count as his team
@@ -2199,7 +2302,7 @@ function _laRoleTrends(U, weeksAll, keeps){
     else if(score<0 && prior>=floor) down.push(row);
   });
   up.sort((a,b)=>b.score-a.score); down.sort((a,b)=>a.score-b.score);
-  return {recentW, priorW, up, down, heldInjured, heldAbsent, heldReturn};
+  return {recentW, priorW, windowed, up, down, heldInjured, heldAbsent, heldReturn};
 }
 // ── Week-1 trends: this week's breakouts, and Sleeper's own trending feed ────────────
 // Week 1 has no "before" to trend against, but it has the games: a starter's usage this
@@ -2379,23 +2482,35 @@ function _laOlFormBoards(wk){
     + two(`O-LINE · PASS PROTECTION · LAST ${win}${thin?` (only ${wk} played)`:''}`, `${span} vs the season: pass score (pressure, hits, hurries, sacks, pocket time)`,
       '▲ SURGING', byPass.filter(t=>t.dPassRk>0).slice(0,10).map(passRow).join(''), '▼ SLIPPING', byPass.filter(t=>t.dPassRk<0).reverse().slice(0,10).map(passRow).join(''));
 }
-function _laTeamTrends(){
+// Team swing: the last 3 weeks (rate3/epa3) against the season (rateA/epaA). With `win`
+// (the shared week slider, an array of weeks) the "recent" side is the window's weeks and
+// the "season" side is every other week in the pack — the window against the rest, never
+// against a season that already holds the window. The array carries `windowed`, `recentW`
+// and `baseW` so the board can say which weeks each number is.
+function _laTeamTrends(win){
   const pack=_laTeamPack(); if(!pack) return null;
   const ci={}; pack.cols.forEach((c,i)=>ci[c]=i);
   if(ci.off_pass_plays==null || ci.off_epa==null) return null;
   const n=pack.weeks.length;
-  const idxAll=[...Array(n).keys()], idx3=idxAll.slice(-3);
+  const idxAll=[...Array(n).keys()];
+  let idx3=idxAll.slice(-3), idxBase=idxAll, windowed=false;
+  if(Array.isArray(win) && win.length){
+    const set=new Set(win.map(Number));
+    const r=idxAll.filter(i=>set.has(Number(pack.weeks[i]))), rest=idxAll.filter(i=>!set.has(Number(pack.weeks[i])));
+    if(r.length && rest.length){ idx3=r; idxBase=rest; windowed=true; }
+  }
   const get=(rows,set,c)=>set.reduce((a,i)=>a+((rows[i]||[])[ci[c]]||0),0);
   const out=[];
+  out.windowed=windowed; out.recentW=idx3.map(i=>Number(pack.weeks[i])); out.baseW=idxBase.map(i=>Number(pack.weeks[i]));
   for(const tm in pack.teams){
     const rows=pack.teams[tm];
     if(!Array.isArray(rows)) continue;
-    const passA=get(rows,idxAll,'off_pass_plays'), runA=get(rows,idxAll,'off_run_plays');
+    const passA=get(rows,idxBase,'off_pass_plays'), runA=get(rows,idxBase,'off_run_plays');
     const pass3=get(rows,idx3,'off_pass_plays'), run3=get(rows,idx3,'off_run_plays');
     if(!(passA+runA)) continue;
     const rateA=100*passA/(passA+runA);
     const rate3=(pass3+run3)?100*pass3/(pass3+run3):rateA;
-    const epaSumA=get(rows,idxAll,'off_epa'), playsA=get(rows,idxAll,'off_plays');
+    const epaSumA=get(rows,idxBase,'off_epa'), playsA=get(rows,idxBase,'off_plays');
     const epaSum3=get(rows,idx3,'off_epa'), plays3=get(rows,idx3,'off_plays');
     const epaA=playsA?epaSumA/playsA:0, epa3=plays3?epaSum3/plays3:epaA;
     out.push({tm, rateA, rate3, dRate:rate3-rateA, epaA, epa3, dEpa:epa3-epaA});

@@ -300,6 +300,7 @@ run_js_test test_playoff_primer "Playoff primer, opponent-adjusted DvP, upcoming
 run_js_test test_nav_history "Advanced view tabs and nav entry; back/forward history, player card entry"
 run_js_test test_la_trends      "Trends overhaul: Season panes, team tendencies, real RZ regression input, ROS schedule multiplier, injury tags"
 run_js_test test_la_snaps       "Trends · Snaps: snap share week over week from Sleeper's cached weekly rows, the sidecar's nflverse snaps where Sleeper is blank, last season as the week-1 baseline, role tiers, season highs, scope; a missing week is unknown, never a benching"
+run_js_test test_la_trends_weeks "Trends over a stretch of weeks: the shared week card on Trending, Usage, Snaps and Teams, each comparing the chosen weeks against the rest of the season outside them (never the whole season); no window reads as before; Pace, TDs and ROS say the window does not apply"
 run_js_test test_qb_room       "QB room: SPLIT SQUAD only with 2+ projected starters; one starter collapses to a minimized block; room toggle reveals the bench"
 run_js_test test_qb_games_only  "Games-only mode: games shift without rescaling totals (rates re-derive), floor of 1, per-team toggle"
 run_js_test test_swipe_la_preview "Tab swipe: laSetTab parsing, LA preview whitelist, cache-only previews (no fetch from a gesture)"
