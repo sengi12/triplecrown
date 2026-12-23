@@ -239,6 +239,7 @@ run_js_test test_la_ol_weeks     "Leagues · O-Line on the shared week card: the
 run_js_test test_tendencies_tab  "The Playbook's Tendencies tab: team vs league on paper, ranks, the live season in the season row, the sheet left as one page whose scripts parse"
 run_js_test test_identity_tab  "The Playbook's Identity tab: per-week counts summed over the weeks picked, ranked into league percentiles and drawn as a wheel for either side of the ball; the trait's weekly line, signature, similar teams and table; byes and missing charting read honestly"
 run_js_test test_playbook_charting  "The Playbook on charted sets for the season in progress: the flag, the assumed split, no routes, the subtitle"
+run_js_test test_scheme_weeks  "The Playbook over a stretch of weeks: one shared week card under the tabs on the team's key; the aggregate takes a window; the playsheet gets it as FV.weeks and its game dropdown is a one-week window; Scheme, Red Zone drive panels, Sleeper RZ usage and the regression sum the window and cache by it"
 run_js_test test_native_auth      "Google sign-in inside the phone app: system browser + the app's own callback scheme"
 run_js_test test_manifest         "Installable app: the web manifest, its icons and the Pages deploy, the Capacitor shell config"
 run_js_test test_week_hub        "This Week hub: per-league scoring contexts, week projection, lineup fill + lineup.py callout grades, waiver reasons, FAAB pacing, end-to-end league"

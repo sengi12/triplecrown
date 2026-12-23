@@ -10,7 +10,7 @@ const fs=require('fs'), path=require('path');
 const code=fs.readFileSync(path.join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return { render:_schemeRenderIdentity, body:_schemeIdentityBody, has:_schemeHasIdentity, season:_schemeIdentitySeason, norm:_schemeNormTab, tabHas:_schemeTabHasSeason,
   clamp:_identWheelClamp, twoUp:_identWheelTwoUp, resizeReset:_schemeIdentityResizeReset,
-  weeks:_identWeeks, card:_schemeIdentityWeekCard, drag:_schemeIdentityWeekDrag, commit:_schemeIdentityWeekCommit, reset:_schemeIdentityWeekReset, last:_schemeIdentityLast,
+  weeks:_identWeeks, card:_schemeWeekCard, drag:_schemeWeekDrag, commit:_schemeWeekCommit, reset:_schemeWeekReset, last:_schemeIdentityLast,
   range:(t,s)=>getSharedWeekRange(t,s), setRange:(t,s,a,b)=>setSharedWeekRange(t,s,a,b), picks:(t,s,w)=>setSharedWeekPicks(t,s,w), open:(v)=>{ schemeOverlayOpen=v; },
   values:_identValues, pcts:_identPercentiles, similar:_identSimilar, fmt:_identFmt, wheel:_identWheelSVG, set:_schemeIdentitySet,
   state:()=>({side:_identSide, pick:_identPick}),
@@ -67,8 +67,9 @@ chk((h.match(/class="id-track"/g)||[]).length===8 && (h.match(/class="id-hit"/g)
 chk(/PERSONNEL/.test(h) && /PLAY SELECTION/.test(h) && /PASSING/.test(h) && /RUSHING/.test(h), 'the four families are named on the wheel');
 chk(/aria-label="[^"]*offense identity, Weeks 1–4/.test(h) && /role="img"/.test(h), 'the wheel is labelled for a screen reader');
 chk(/data-ident-side="off"[^>]*>Offense/.test(h) && /_schemeIdentityLast\(4\)/.test(h), 'offense/defense and the last-four shortcut');
-chk(/week-range-card/.test(h) && (h.match(/class="dual-range/g)||[]).length===2 && /_schemeIdentityWeekDrag\('lo',this.value\)/.test(h) && /_schemeIdentityWeekDrag\('hi',this.value\)/.test(h) && /onchange="_schemeIdentityWeekCommit\(\)"/.test(h), 'the week filter is the app\'s own two-thumb card');
-chk(/data-wr-team="AAA"/.test(h) && /data-wr-season="2026"/.test(h), 'on the team\'s shared week filter');
+const wc=app.card('AAA','2026');
+chk(!/week-range-card/.test(h) && /week-range-card/.test(wc) && (wc.match(/class="dual-range/g)||[]).length===2 && /_schemeWeekDrag\('lo',this.value\)/.test(wc) && /_schemeWeekDrag\('hi',this.value\)/.test(wc) && /onchange="_schemeWeekCommit\(\)"/.test(wc), 'the week filter is the Playbook\'s one shared two-thumb card above the tab, not one of the tab\'s own');
+chk(/data-wr-team="AAA"/.test(wc) && /data-wr-season="2026"/.test(wc), 'on the team\'s shared week filter');
 chk(/Signature/.test(h) && /Leans on/.test(h) && /Stays away from/.test(h) && /Most similar offenses/.test(h) && /All sixteen/.test(h), 'signature, similar teams and the table sit under the wheel');
 chk(!/class="id-ghost"/.test(h), 'the whole season draws no season tick');
 chk(/5th of 5/.test(h) && /tn-rank lo/.test(h), 'ranks are stamped, the bottom quarter pink');
@@ -104,7 +105,7 @@ app.setNflverse({'2025':{identity:Object.assign({}, blk, {has_ftn:true})}, '2026
 app.setTab('identity'); chk(app.tabHas('2025') && app.tabHas('2026'), 'a past season with counts is live in the season row');
 app.setSeason('2025'); app.setYear(2026);
 h=app.render({team:'AAA', season:'2025'});
-chk(/Identity · 2025</.test(h) && !/· live/.test(h) && /data-wr-season="2025"/.test(h) && /id-wheel/.test(h), 'and draws its own wheel, on its own weeks');
+chk(/Identity · 2025</.test(h) && !/· live/.test(h) && /data-wr-season="2025"/.test(app.card('AAA','2025')) && /id-wheel/.test(h), 'and draws its own wheel, on its own weeks');
 app.setSeason('2026'); app.setNflverse({'2025':{team:{}}, '2026':{identity:blk}});
 
 console.log('=== resizable wheel ===');
