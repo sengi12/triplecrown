@@ -120,4 +120,42 @@ chk(/la-swing-wait/.test(html) && /board/.test(html), 'no board yet: the block s
 app.laState.swingHide=true;
 chk(/la-swing-closed/.test(app.laSwingSectionHTML(5, {}, {}, {})), 'hidden: a one-line button to bring it back');
 
+console.log('=== a stack: the quarterback and the man who caught it on one roster ===');
+// b1 throws to c1, both mine: the catch is 1 + 0.6 + 6 = 7.6, the throw 0.24 + 4 = 4.24.
+// Then b1 throws a score to o1, who starts for the other side: 4.4 for me, 8 for them.
+app.laState.swingHide=false; app.laState.swingAll=false;
+const stk={
+  mine:['b1','c1'], opp:['o1','q1'],
+  proj:{b1:20, c1:14, o1:12, q1:15}, teamOf:{b1:'CIN', c1:'CIN', o1:'CIN', q1:'DAL'}, pos:{b1:'QB', c1:'WR', o1:'WR', q1:'RB'},
+  games:{CIN:{eid:'e1', kick:t0, state:'in', loaded:true}, DAL:{eid:'e3', kick:t0, state:'in', loaded:true}},
+  scoring:SC, actualFinal:{},
+  plays:[
+    {eid:'e3', at:t0+10*60000, q:1, clock:'9:00', kind:'rushTd', title:'T. Pollard 40 yd rush TD', yds:40, roles:{primary:'q1'}, stats:{q1:{rush_yd:40, rush_att:1, rush_td:1}}},
+    {eid:'e1', at:t0+60*60000, q:2, clock:'5:00', kind:'recTd', title:'J. Chase 6 yd TD catch 🎉', yds:6, roles:{primary:'b1', receiver:'c1'},
+      stats:{b1:{pass_yd:6, pass_td:1, pass_att:1, pass_cmp:1}, c1:{rec:1, rec_yd:6, rec_td:1}}},
+    {eid:'e1', at:t0+100*60000, q:3, clock:'5:00', kind:'recTd', title:'O. Other 10 yd TD catch 🎉', yds:10, roles:{primary:'b1', receiver:'o1'},
+      stats:{b1:{pass_yd:10, pass_td:1, pass_att:1, pass_cmp:1}, o1:{rec:1, rec_yd:10, rec_td:1}}},
+  ]};
+const SB=app.laSwingBuild(stk);
+const NM={b1:'Joe Burrow', c1:"Ja'Marr Chase", o1:'Otto Other', q1:'Tony Pollard'};
+const solo=SB.series.find(x=>x.pid==='q1'), st=SB.series.find(x=>x.pid==='c1'), sp=SB.series.find(x=>x.pid==='o1');
+const before=SB.series[SB.series.indexOf(st)-1];
+chk(st && st.stack===true && near(st.total,11.84) && near(st.delta,7.6) && st.side==='mine' && st.parts.length===2 && st.parts[0].pid==='c1' && near(st.parts[1].pts,4.24),
+    'the play is a stack worth 11.84 to my side: the catch (7.6) still names it, the throw (4.24) rides along');
+chk(st.from==='b1' && st.to==='c1', 'and it knows who threw it to whom');
+chk(near(st.pts.mine-before.pts.mine, 11.84), 'the line had already moved by both men\'s points — only the words were short');
+chk(solo && !solo.stack && !solo.parts && solo.total===undefined, 'a play one man scored on is as it was: no parts, no stack');
+chk(sp && !sp.stack && sp.side==='opp' && near(sp.delta,8) && sp.parts.length===2 && sp.parts.some(p=>p.side==='mine' && near(p.pts,4.4)) && !sp.from,
+    'my quarterback to THEIR receiver is no stack: it is their play (8), with my 4.4 kept beside it');
+app.laState.swingAll=true;
+const srecap=app.laSwingRecapHTML(SB, NM);
+const rowOf=(re)=>(srecap.split('<div class="la-swing-row').find(r=>re.test(r))||'');
+const stackRow=rowOf(/J\. Burrow → J\. Chase/), soloRow=rowOf(/Pollard 40 yd rush TD/), splitRow=rowOf(/O\. Other 10 yd TD catch/);
+chk(/J\. Burrow → J\. Chase 6 yd TD/.test(stackRow) && /la-swing-stackrow/.test(stackRow) && /class="la-swing-stack"/.test(stackRow), 'the stack\'s row names both men and wears the stack tag');
+chk(/\+11\.84 pts · J\. Chase 7\.6 \+ J\. Burrow 4\.24/.test(stackRow), 'its points are the side\'s total, then each man\'s share');
+chk((stackRow.match(/la-swing-hsimg/g)||[]).length===2 && /la-swing-hsmate/.test(stackRow), 'both headshots are on the row, the passer tucked behind');
+chk(/Tony Pollard · \+10 pts/.test(soloRow) && !/la-swing-stack/.test(soloRow) && (soloRow.match(/la-swing-hsimg/g)||[]).length===1, 'a solo play reads exactly as before: his name, his points, one headshot');
+chk(/Otto Other · \+8 pts · other side \+4\.4 \(J\. Burrow\)/.test(splitRow) && !/la-swing-stack/.test(splitRow), 'the split play says what each side got');
+app.laState.swingAll=false;
+
 console.log('\nRESULT: '+pass+'/'+total+' '+(pass===total?'ALL PASS':'SOME FAILED'));

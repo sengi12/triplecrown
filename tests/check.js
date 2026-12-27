@@ -49727,15 +49727,33 @@ function laSwingBuild(inp){
     if(e.kind==='final'){ progress[e.eid]=1; snapFinals(e.eid); }
     else progress[e.eid]=Math.max(progress[e.eid]||0, laSwingGameFrac(e.q, e.clock));
     const pClock=pOf(totals());
-    let pid=null, delta=0;
+    let pid=null, delta=0; const scored=[];
     for(const id in (e.stats||{})){
       if(!side[id]) continue;
       const d=pts(id, e.stats[id]); actual[id]=(actual[id]||0)+d;
+      if(d) scored.push({pid:id, side:side[id], raw:d});
       if(Math.abs(d)>Math.abs(delta)){ delta=d; pid=id; }
     }
     T=totals(); const np=pOf(T);
     const pt={t:e.at, p:np, dp:np-pClock, mine:T.minePts+T.mineRem, opp:T.oppPts+T.oppRem, pts:{mine:T.minePts, opp:T.oppPts}};
-    if(pid){ pt.pid=pid; pt.side=side[pid]; pt.delta=Math.round(delta*100)/100; pt.title=e.title||''; pt.kind=e.kind; pt.yds=Number(e.yds||0); }
+    if(pid){
+      pt.pid=pid; pt.side=side[pid]; pt.delta=Math.round(delta*100)/100; pt.title=e.title||''; pt.kind=e.kind; pt.yds=Number(e.yds||0);
+      // More than one starter scored on the play — a quarterback and the man who caught it on
+      // one roster (the stack), or one on each side. The line above already moved by all of
+      // them; this is so the row can SAY so: the play is named for its top scorer (pid,
+      // delta), parts is everyone, and a stack carries the side's combined points and, on a
+      // pass, who threw it to whom.
+      if(scored.length>1){
+        scored.sort((x,y)=>Math.abs(y.raw)-Math.abs(x.raw));
+        pt.parts=scored.map(x=>({pid:x.pid, side:x.side, pts:Math.round(x.raw*100)/100}));
+        const same=scored.filter(x=>x.side===pt.side);
+        if(same.length>1){
+          pt.stack=true; pt.total=Math.round(same.reduce((s,x)=>s+x.raw,0)*100)/100;
+          const r=e.roles||{}, inStack=(id)=>!!id && same.some(x=>x.pid===String(id));
+          if((e.kind==='recTd' || e.kind==='rec') && inStack(r.primary) && inStack(r.receiver)){ pt.from=String(r.primary); pt.to=String(r.receiver); }
+        }
+      }
+    }
     else if(e.kind==='final'){ pt.final=e.eid; }
     series.push(pt); p=np;
   });
@@ -49867,6 +49885,42 @@ function laSwingSVG(built, ctx){
     ${ticks}${finalTick}
   </svg>`;
 }
+// A name the way the rows say it: "J. Chase".
+function _laSwingShort(names, pid){
+  const n=(names && names[pid]) || '';
+  return n ? ((typeof gcShort==='function') ? gcShort(n) : n) : '';
+}
+// A stacked pass is named for both men — "J. Burrow → J. Chase 6 yd TD 🎉" — since both
+// scored on it; every other play keeps the title the feed gave it.
+function laSwingTitle(k, names){
+  if(!(k && k.stack && k.from && k.to)) return (k && k.title) || '';
+  const a=_laSwingShort(names, k.from), b=_laSwingShort(names, k.to);
+  if(!a || !b) return k.title||'';
+  return k.kind==='recTd' ? `${a} → ${b} ${k.yds} yd TD 🎉` : `${a} → ${b} ${k.yds} yd catch`;
+}
+// What the play was worth, in words. One scorer: his name and his points, as ever. A stack:
+// the side's combined points, then each man's share. A man on the other side who scored on
+// the same play (their receiver, my quarterback) is said too, so the swing adds up.
+function laSwingPtsText(k, names){
+  const sg=(v)=>`${v>0?'+':''}${v}`;
+  const nm=(names && names[k.pid]) || '';
+  const parts=k.parts||[];
+  let txt;
+  if(k.stack){
+    const same=parts.filter(p=>p.side===k.side);
+    txt=`${sg(k.total)} pts · ` + same.map((p,i)=>{
+      const who=_laSwingShort(names, p.pid) || 'teammate';
+      return i===0 ? `${who} ${p.pts}` : `${p.pts<0?'−':'+'} ${who} ${Math.abs(p.pts)}`;
+    }).join(' ');
+  } else txt=`${nm?`${nm} · `:''}${sg(k.delta)} pts`;
+  const other=parts.filter(p=>p.side!==k.side);
+  if(other.length){
+    const sum=Math.round(other.reduce((s,p)=>s+p.pts,0)*100)/100;
+    const who=other.map(p=>_laSwingShort(names, p.pid)).filter(Boolean).join(', ');
+    txt+=` · other side ${sg(sum)}${who?` (${who})`:''}`;
+  }
+  return txt;
+}
 // The recap under the picture: the swings in the order they happened.
 function laSwingRecapHTML(built, names){
   if(!built.keys.length) return `<div class="la-swing-none">${built.series.length>1?'No single play moved the chance three points — a steady weekend.':'Nothing has happened yet.'}</div>`;
@@ -49878,9 +49932,13 @@ function laSwingRecapHTML(built, names){
     const when=laSwingTickLabel(k.t);
     const pct=Math.abs(k.dp)*100;
     const sign=(k.dp>0?'+':'−')+(pct<9.95 && all ? pct.toFixed(1) : String(Math.round(pct)));
-    return `<div class="la-swing-row ${k.side==='mine'?'la-swing-mine':'la-swing-opp'} ${k.dp>0?'la-swing-up':'la-swing-dn'}${all && k.key?' la-swing-keyrow':''}"${k.i!=null?` onclick="laSwingScrub(${k.i})" title="Show this moment on the chart"`:''}>
-      <span class="clickable-player la-swing-hs" onclick="event.stopPropagation();pcardOnclick(${JSON.stringify(k.pid)},'','')"><img class="la-swing-hsimg" src="${escAttr((typeof SLEEPER_HEADSHOT==='function')?SLEEPER_HEADSHOT(k.pid):'')}" alt="" onerror="this.style.visibility='hidden'"></span>
-      <div class="la-swing-rtext"><b>${escHtml(k.title||nm||'Play')}</b><span class="la-swing-rsub">${escHtml(when)}${nm?` · ${escHtml(nm)}`:''} · ${k.delta>0?'+':''}${k.delta} pts</span></div>
+    const hsOf=(pid, cls)=>`<span class="clickable-player la-swing-hs${cls||''}" onclick="event.stopPropagation();pcardOnclick(${JSON.stringify(pid)},'','')"><img class="la-swing-hsimg" src="${escAttr((typeof SLEEPER_HEADSHOT==='function')?SLEEPER_HEADSHOT(pid):'')}" alt="" onerror="this.style.visibility='hidden'"></span>`;
+    // a stack shows the man he shared the play with, tucked behind the top scorer
+    const mate=k.stack ? ((k.parts||[]).find(p=>p.side===k.side && p.pid!==k.pid)||{}).pid : null;
+    const title=laSwingTitle(k, names)||nm||'Play';
+    return `<div class="la-swing-row ${k.side==='mine'?'la-swing-mine':'la-swing-opp'} ${k.dp>0?'la-swing-up':'la-swing-dn'}${all && k.key?' la-swing-keyrow':''}${k.stack?' la-swing-stackrow':''}"${k.i!=null?` onclick="laSwingScrub(${k.i})" title="Show this moment on the chart"`:''}>
+      ${mate?`<span class="la-swing-hspair">${hsOf(k.pid)}${hsOf(mate,' la-swing-hsmate')}</span>`:hsOf(k.pid)}
+      <div class="la-swing-rtext"><b>${escHtml(title)}</b><span class="la-swing-rsub">${escHtml(when)} · ${k.stack?`<span class="la-swing-stack" title="More than one of this side's starters scored on the play">stack</span>`:''}${escHtml(laSwingPtsText(k, names))}</span></div>
       <span class="la-swing-dp">${sign}%</span>
     </div>`;
   };
@@ -50083,9 +50141,13 @@ function laSwingCallout(k){
   const cx=G.L+laSwingX(b.windows, k.t)*G.pw, cy=G.T+(1-k.p)*G.ph;
   const m=(_laSwing.meta||{})[k.pid]||{};
   const nm=m.name ? ((typeof gcShort==='function') ? gcShort(m.name) : m.name) : '';
+  // a stacked pass: both men by name, and what the play was worth to the side
+  const both=(k.stack && k.from && k.to) ? [k.from, k.to].map(id=>_laSwingShort(_laSwing.names, id)) : null;
+  const stackNm=(both && both[0] && both[1]) ? `${both[0]} → ${both[1]}` : '';
+  const stackPts=k.stack ? ` · ${k.total>0?'+':''}${k.total} pts` : '';
   const col=(typeof pwTeamColor==='function' && m.team) ? pwTeamColor(m.team) : '#3b4a6b';
   const hs=(typeof SLEEPER_HEADSHOT==='function' && k.pid) ? SLEEPER_HEADSHOT(k.pid) : '';
-  el.innerHTML=`<img class="la-swing-co-hs" src="${escAttr(hs)}" alt="" onerror="this.style.visibility='hidden'"><div class="la-swing-co-txt"><b>${escHtml(nm)}${m.pos?` <span class="la-swing-co-pos">${escHtml(m.pos)}</span>`:''}</b><span>${escHtml(laSwingPhrase(k))}</span></div>`;
+  el.innerHTML=`<img class="la-swing-co-hs" src="${escAttr(hs)}" alt="" onerror="this.style.visibility='hidden'"><div class="la-swing-co-txt"><b>${stackNm?escHtml(stackNm):`${escHtml(nm)}${m.pos?` <span class="la-swing-co-pos">${escHtml(m.pos)}</span>`:''}`}</b><span>${escHtml(laSwingPhrase(k)+stackPts)}</span></div>`;
   el.style.background=col;
   el.style.left=Math.min(88, Math.max(12, cx/G.W*100)).toFixed(2)+'%';
   el.style.top=(cy/G.H*100).toFixed(2)+'%';

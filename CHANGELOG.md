@@ -6,6 +6,10 @@ this file is the merge history, newest first, one line per PR. Add a line when a
 
 Open work lives in [TODO.md](TODO.md).
 
+## 2026-12-27
+
+- feat(leagues): the win-chance recap shows a stack — when a quarterback and the man who caught it start for the same side, the row names both, shows the side's combined points with each man's share, and wears a stack tag; a play that scored for both sides says what each got. The line itself always counted both.
+
 ## 2026-12-23
 
 - feat(weeks): the week slider reaches the rest of the app — the Leagues O-Line lens (replacing its Last N chips), the Trends lenses (the window against the rest of the season), the Leaders panel's Season list, every Playbook tab but Tendencies (one card for the whole sheet, the Game dropdown and the card agree), and the player card (game-log totals and every chart over the window). The padlock pins all of them.
