@@ -470,6 +470,12 @@
 .la-swing-rtext{display:flex;flex-direction:column;min-width:0;flex:1;font-size:12.5px;}
 .la-swing-rtext b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .la-swing-rsub{font-size:11px;color:var(--muted);}
+/* a stack: the man who shared the play sits behind the top scorer, and the title says so */
+.la-swing-hspair{display:inline-flex;align-items:flex-end;flex:none;}
+.la-swing-hsmate{margin-left:-11px;}
+.la-swing-hsmate .la-swing-hsimg{width:21px;height:21px;display:block;}
+.la-swing-stack{font-size:9.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--accent);
+  border:1px solid color-mix(in srgb,var(--accent) 50%,transparent);border-radius:999px;padding:0 5px;margin-right:5px;vertical-align:1px;}
 .la-swing-dp{font-weight:900;font-size:13px;} .la-swing-up .la-swing-dp{color:var(--success);} .la-swing-dn .la-swing-dp{color:var(--danger);}
 .la-swing-none,.la-swing-wait{font-size:12px;color:var(--muted);padding:6px 0;}
 .la-swing-closed{margin-top:8px;}
