@@ -6,6 +6,11 @@ this file is the merge history, newest first, one line per PR. Add a line when a
 
 Open work lives in [TODO.md](TODO.md).
 
+## 2026-12-31
+
+- fix(leagues): the season picker keeps the way forward — after a reload on an earlier season the re-sync rebuilt the list of seasons backward from that year and the later ones were gone. The list now outlives the re-sync and is saved with the session, and a picker that had already lost its later seasons finds them again through the account's own leagues.
+- feat(leagues): a playoff matchup wears its round — a bronze banner for the early rounds, silver for the semi-finals, gold for the championship, with a trophy at each end (a cup, and for the title game a football on its stand). Sleeper's bracket decides which games are on the title path, so the 3rd-place game played the same week stays plain.
+
 ## 2026-12-27
 
 - feat(leagues): the win-chance recap shows a stack — when a quarterback and the man who caught it start for the same side, the row names both, shows the side's combined points with each man's share, and wears a stack tag; a play that scored for both sides says what each got. The line itself always counted both.
