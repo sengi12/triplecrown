@@ -41463,6 +41463,50 @@ function laCacheChain(chain){
   chain.forEach(c=>{ _laChainCache[String(c.leagueId)]=chain; });
   return chain;
 }
+// What the snapshot about to be replaced knows of this league's seasons has to outlive it. A
+// sync builds a NEW snapshot, and its chain can only be re-walked backward from its own year —
+// so after a reload (this cache empty) the re-sync of an EARLIER season's league rebuilt the
+// picker from that year down: the seasons after it were gone and there was no way forward.
+// Called with the ref a sync is about to load; the chain is kept when that league is in it.
+function laKeepSeasonChain(ref){
+  const s=leagueSnapshot;
+  const chain=(s && Array.isArray(s.seasonChain)) ? s.seasonChain : null;
+  if(!chain || !chain.length) return;
+  const key=String(laRefKey(ref));
+  if(chain.some(c=>c && String(c.leagueId)===key)) laCacheChain(laMergeChain(_laChainCache[key], chain));
+}
+// previous_league_id only points backward, so a league reached by an earlier year's id can
+// never find the seasons after it on its own. The account's league list can: each league in
+// it is walked back, and the one whose history passes through this league supplies the
+// missing years. Once per league a session, and only when the chain stops short of the
+// account's newest season — it is what rescues a picker that already lost its way forward.
+let _laChainHealTried={};
+function laHealSeasonChainForward(){
+  const s=leagueSnapshot;
+  if(!s || (s.provider && s.provider!=='sleeper') || typeof laLoadSleeperProfile!=='function') return;
+  const ref=String(laSnapshotRef(s));
+  if(_laChainHealTried[ref]) return;
+  const prof=laLoadSleeperProfile();
+  const have=new Set((s.seasonChain||[]).map(c=>String(c.leagueId)));
+  const newest=Math.max(parseInt(s.season,10)||0, ...(s.seasonChain||[]).map(c=>parseInt(c.season,10)||0));
+  const yr=(l)=>parseInt(l.season,10)||0;
+  const cands=((prof && prof.leagues)||[]).filter(l=>l && l.league_id && !have.has(String(l.league_id)) && yr(l)>newest)
+    .sort((a,b)=>((b.name===s.name)-(a.name===s.name)) || (yr(b)-yr(a))).slice(0,6);   // the same name first: a league rarely renames
+  if(!cands.length) return;
+  _laChainHealTried[ref]=true;
+  (async()=>{
+    for(const l of cands){
+      let chain=null;
+      try{ chain=await laBuildSeasonChain(l.league_id, l.season, l.name); }catch(e){ chain=null; }
+      if(!chain || !chain.some(c=>String(c.leagueId)===ref)) continue;
+      if(!leagueSnapshot || String(laSnapshotRef())!==ref) return;
+      leagueSnapshot.seasonChain=laCacheChain(laMergeChain(leagueSnapshot.seasonChain, chain));
+      try{ saveSession(); }catch(e){}
+      renderLeagueAnalyzer();
+      return;
+    }
+  })();
+}
 function laRefreshSeasonChain(){
   const s=leagueSnapshot;
   if(!s) return;
@@ -41470,9 +41514,13 @@ function laRefreshSeasonChain(){
   // Anything we already know about this lineage — from the cache, or carried on the snapshot.
   const known=laMergeChain(_laChainCache[String(ref)], s.seasonChain);
   if(known.length){
+    const had=(s.seasonChain||[]).length;
     s.seasonChain=laCacheChain(known);
+    // the chain rides the saved session, so a reload on an earlier season still knows the later ones
+    if(known.length!==had){ try{ saveSession(); }catch(e){} }
     if(known.some(c=>String(c.leagueId)===String(ref)) && known.length>1){
       // Already complete enough to render the picker; no need to re-walk.
+      laHealSeasonChainForward();
       return;
     }
   }
@@ -41486,6 +41534,7 @@ function laRefreshSeasonChain(){
     leagueSnapshot.seasonChain=laCacheChain(merged);
     try{ saveSession(); }catch(e){}
     if(merged.length>1) renderLeagueAnalyzer();
+    laHealSeasonChainForward();
   }).catch(()=>{});
 }
 
@@ -41511,6 +41560,7 @@ function tcLeagueContextChanged(){
 async function laTakeSnapshot(ref){
   const opts = (arguments.length>1 && arguments[1]) ? arguments[1] : null;
   const r = laParseRef(ref);
+  laKeepSeasonChain(r);
   if(r.provider==='espn') return laTakeSnapshotEspn(r, opts);
   return laTakeSnapshotSleeper(r.leagueId, opts);
 }
@@ -44144,6 +44194,10 @@ function laMatchupView(s){
     const isMine = !!(s.myUserId && my && my.ownerId===s.myUserId) && pr.some(r=>r.roster_id===my.rosterId);   // "my" only when the league knows who is looking
     const [a,b] = (isMine && pr[1].roster_id===my.rosterId) ? [pr[1],pr[0]] : [pr[0],pr[1]];
     const A=summarize(a), B=summarize(b);
+    // A playoff game wears its round: bronze, silver, gold (99g). The bracket is asked for
+    // here too, so the banner does not wait for a visit to the Standings pane.
+    if(typeof laBracketEnsure==='function') laBracketEnsure(s);
+    const po=(typeof laPlayoffRoundOf==='function') ? laPlayoffRoundOf(s, wk, a.roster_id, b.roster_id) : null;
     let fscore;
     if(bafl){
       // Category score, projected category score, the bar from the five-draw model, then the
@@ -44193,8 +44247,8 @@ function laMatchupView(s){
     const pager = pairList.length>1
       ? `<span class="la-mu-pager">${pairList.map((_,i)=>`<span class="la-mu-dot ${i===focus?'on':''}" onclick="laMuFocus(${i})"></span>`).join('')}</span>`
       : '';
-    featured = `<div class="card la-mu-hero" data-mu-total="${pairList.length}">
-      <div class="la-mu-fhead"><span class="la-ins-lbl">${isMine?'MY MATCHUP':'MATCHUP'} · WEEK ${wk}</span>${wk===cur?(heroDecided?`<span class="la-mu-final">FINAL</span>`:`<span class="draft-live">LIVE</span>`):''}${pager}</div>
+    featured = `<div class="card la-mu-hero${po?` la-po la-po-${po.tier}`:''}" data-mu-total="${pairList.length}">
+      ${po?laPoBannerHTML(po):''}<div class="la-mu-fhead"><span class="la-ins-lbl">${isMine?'MY MATCHUP':'MATCHUP'} · WEEK ${wk}</span>${wk===cur?(heroDecided?`<span class="la-mu-final">FINAL</span>`:`<span class="draft-live">LIVE</span>`):''}${pager}</div>
       ${fscore}${swing}
       <div class="la-mu-starters">
         <div class="la-mu-rowhead"><span>Starters</span><span class="la-ins-sub">${bafl?'stat line · → projected':'points · projected'}</span></div>
@@ -48065,6 +48119,101 @@ function laBracketEnsure(s){
   }).catch(()=>{ _laBr.at=Date.now(); if(!_laBr.rows) _laBr.rows=[]; })
     .then(()=>{ if(_laBr.ref===ref) _laBr.fetching=false; });
 }
+// ── The round on the matchup card: bronze, silver, gold ────────────────────────
+// Which playoff round is this pairing playing in week wk? Sleeper's bracket answers, not the
+// calendar: the same week holds the title game and the 3rd-place game, and only the first
+// is the Championship. Null for a regular-season week, a place game, a consolation game, and
+// until the bracket has been read (laBracketEnsure repaints when it lands).
+//   → {tier:'gold'|'silver'|'bronze', label, round, leg:[i, n] | null}
+function laPlayoffRoundOf(s, wk, ridA, ridB){
+  if(!s || !s.playoffs || ridA==null || ridB==null) return null;
+  const ref=(typeof laSnapshotRef==='function') ? laSnapshotRef(s) : String(s.leagueId||'');
+  const rows=(_laBr.ref===ref) ? _laBr.rows : null;
+  if(!Array.isArray(rows) || !rows.length) return null;
+  const fmt=laBracketFormat(s);
+  const round=fmt.rounds.find(r=>r.weeks.indexOf(Number(wk))>=0);
+  if(!round) return null;
+  const a=Number(ridA), b=Number(ridB);
+  const num=(t)=>(t!=null && typeof t!=='object') ? Number(t) : null;
+  const m=rows.find(x=>Number(x.r)===round.n && ((num(x.t1)===a && num(x.t2)===b) || (num(x.t1)===b && num(x.t2)===a)));
+  if(!m) return null;
+  const fromLoser=(x)=>!!(x && typeof x==='object' && x.l!=null);
+  if(fromLoser(m.t1_from) || fromLoser(m.t2_from) || !(m.p==null || Number(m.p)===1)) return null;   // 3rd place, 5th place
+  const left=fmt.rounds.length-round.n;
+  const tier = left<=0 ? 'gold' : left===1 ? 'silver' : 'bronze';
+  const label = left<=0 ? 'Championship' : left===1 ? 'Semi-Finals' : `Round ${round.n}`;
+  const leg = round.weeks.length>1 ? [round.weeks.indexOf(Number(wk))+1, round.weeks.length] : null;
+  return { tier, label, round:round.n, leg };
+}
+// The banner's art. Two original trophies, drawn to read at 30–60px: a football on a faceted
+// stand for the title game, a two-handled cup for the rounds before it. Each is filled from
+// its tier's metal (the --po-* colours the banner sets), with a dark outline so it stands
+// off a banner of the same metal. The gradient ids carry the tier: a swipe can put two
+// rounds' cards on the page at once, and a shared id would paint both in the first one's.
+function laPoTrophySVG(kind, tier){
+  const g=`laPoG-${tier}`, gd=`laPoD-${tier}`;
+  const defs=`<defs>
+    <linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--po-hi)"/><stop offset=".45" style="stop-color:var(--po-mid)"/><stop offset="1" style="stop-color:var(--po-lo)"/></linearGradient>
+    <linearGradient id="${gd}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--po-lo)"/><stop offset="1" style="stop-color:var(--po-deep)"/></linearGradient></defs>`;
+  const O=`style="stroke:var(--po-deep)" stroke-width="1.3" stroke-linejoin="round"`;
+  const base=`<path d="M14.5 53h19l2.5 5h-24z" fill="url(#${g})" ${O}/><path d="M9.5 58h29v5h-29z" fill="url(#${gd})" ${O}/>`;
+  if(kind==='football'){
+    // The title game's, drawn after the trophy itself: a football tilted up to the right with a
+    // fine row of laces just inside its upper-left rim, a bright crown, and a seam below the
+    // middle with the panel under it in shadow — on a slim tapered column with a bright near
+    // edge, a front face shadowed under the ball, a dark facet right of centre and a shaded
+    // side. It carries its own gradients (the ball's chrome bands, the column's faces).
+    return `<svg class="la-po-svg" viewBox="0 0 40 64" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><defs>
+    <linearGradient id="laPoB-${tier}" gradientUnits="userSpaceOnUse" x1="-3" y1="-10.6" x2="4" y2="10.6">
+      <stop offset="0" style="stop-color:var(--po-shine)"/><stop offset=".22" style="stop-color:var(--po-hi)"/><stop offset=".5" style="stop-color:var(--po-mid)"/>
+      <stop offset=".6" style="stop-color:var(--po-lo)"/><stop offset=".78" style="stop-color:var(--po-mid)"/><stop offset="1" style="stop-color:var(--po-lo)"/></linearGradient>
+    <linearGradient id="laPoC-${tier}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--po-lo)"/><stop offset=".3" style="stop-color:var(--po-mid)"/><stop offset=".8" style="stop-color:var(--po-mid)"/><stop offset="1" style="stop-color:var(--po-hi)"/></linearGradient>
+    <linearGradient id="laPoS-${tier}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--po-deep)"/><stop offset="1" style="stop-color:var(--po-lo)"/></linearGradient>
+  </defs>
+    <path d="M16.2 24h7.6L30 64H10z" fill="url(#laPoC-${tier})"/>
+    <path d="M22.6 24h1.2L30 64h-4z" fill="url(#laPoS-${tier})"/>
+    <path d="M21.9 24h.8L26.1 64h-1.7z" style="fill:var(--po-deep)"/>
+    <path d="M16.2 24 10 64h1.5L17.1 24z" style="fill:var(--po-shine)" opacity=".9"/>
+    <path d="M17.1 24h4.8l.6 9.5c-2.1 1.4-4.5 1.7-6.6 1.2z" style="fill:var(--po-deep)" opacity=".28"/>
+    <path d="M16.2 24h7.6L30 64H10z" fill="none" style="stroke:var(--po-deep)" stroke-width=".9" stroke-linejoin="round"/>
+    <g transform="translate(21 13.6) rotate(-44)">
+      <path d="M-15.5 0C-12-7.8-6-10.6 0-10.6S12-7.8 15.5 0C12 7.8 6 10.6 0 10.6S-12 7.8-15.5 0Z" fill="url(#laPoB-${tier})" style="stroke:var(--po-deep)" stroke-width=".9" stroke-linejoin="round"/>
+      <ellipse cx="-1.5" cy="-4.6" rx="8.4" ry="3.1" style="fill:var(--po-shine)" opacity=".5"/>
+      <path d="M-15 .6C-8 5.2 8 5.2 15 .6" style="stroke:var(--po-deep)" stroke-width=".8" stroke-linecap="round" fill="none" opacity=".75"/>
+      <path d="M-13.6 2.4C-7 7 7.3 7.2 13.8 2.3" style="stroke:var(--po-shine)" stroke-width=".65" stroke-linecap="round" fill="none" opacity=".55"/>
+      <path d="M-6.6 -8.44Q-1 -10.05 4.6 -8.97" style="stroke:var(--po-deep)" stroke-width=".55" stroke-linecap="round" fill="none" opacity=".8"/>
+      <path d="M-6.39 -9.24L-6.81 -7.74M-5.03 -9.64L-5.37 -8.14M-3.68 -9.93L-3.92 -8.43M-2.32 -10.12L-2.48 -8.62M-0.97 -10.23L-1.03 -8.73M0.39 -10.25L0.41 -8.75M1.74 -10.18L1.86 -8.68M3.1 -10.02L3.3 -8.52M4.45 -9.77L4.75 -8.27" style="stroke:var(--po-deep)" stroke-width="1.15" stroke-linecap="round" fill="none"/>
+      <path d="M-6.39 -9.24L-6.81 -7.74M-5.03 -9.64L-5.37 -8.14M-3.68 -9.93L-3.92 -8.43M-2.32 -10.12L-2.48 -8.62M-0.97 -10.23L-1.03 -8.73M0.39 -10.25L0.41 -8.75M1.74 -10.18L1.86 -8.68M3.1 -10.02L3.3 -8.52M4.45 -9.77L4.75 -8.27" style="stroke:var(--po-shine)" stroke-width=".6" stroke-linecap="round" fill="none"/>
+    </g>
+  </svg>`;
+  }
+  const hl=`fill="none" stroke-linecap="round"`;
+  return `<svg class="la-po-svg" viewBox="0 0 48 64" preserveAspectRatio="xMidYMax meet" aria-hidden="true">${defs}
+    <path d="M12 11.5c-7.5 0-9.8 5-8.8 10.5 1.2 6.5 6.3 9.5 11.3 9.5" ${hl} style="stroke:var(--po-deep)" stroke-width="5.2"/>
+    <path d="M36 11.5c7.5 0 9.8 5 8.8 10.5-1.2 6.5-6.3 9.5-11.3 9.5" ${hl} style="stroke:var(--po-deep)" stroke-width="5.2"/>
+    <path d="M12 11.5c-7.5 0-9.8 5-8.8 10.5 1.2 6.5 6.3 9.5 11.3 9.5" ${hl} stroke="url(#${g})" stroke-width="2.8"/>
+    <path d="M36 11.5c7.5 0 9.8 5 8.8 10.5-1.2 6.5-6.3 9.5-11.3 9.5" ${hl} stroke="url(#${gd})" stroke-width="2.8"/>
+    <path d="M10.5 7.5h27c0 15-3 27.5-13.5 30.5C13.5 35 10.5 22.5 10.5 7.5z" fill="url(#${g})" ${O}/>
+    <path d="M24 7.5h13.5c0 15-3 27.5-13.5 30.5z" fill="url(#${gd})" opacity=".5"/>
+    <path d="M14.8 11c0 9.5 1.7 17 5.4 22" style="stroke:var(--po-hi)" stroke-width="1.9" ${hl} opacity=".9"/>
+    <rect x="8.5" y="4.5" width="31" height="4.2" rx="2" fill="url(#${g})" ${O}/>
+    <path d="M20.5 38h7l1.8 8.5h-10.6z" fill="url(#${g})" ${O}/><ellipse cx="24" cy="46.8" rx="6.8" ry="2.4" fill="url(#${gd})" ${O}/>
+    <path d="M19.5 48.5h9l3.5 4.5H16z" fill="url(#${g})" ${O}/>
+    ${base}
+  </svg>`;
+}
+const LA_PO_SPARK=`<svg class="la-po-spark" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 0l1.4 4.6L12 6 7.4 7.4 6 12 4.6 7.4 0 6l4.6-1.4z" fill="currentColor"/></svg>`;
+function laPoBannerHTML(po){
+  if(!po) return '';
+  const t=laPoTrophySVG(po.tier==='gold' ? 'football' : 'cup', po.tier);
+  const sp=po.tier==='gold' ? `${LA_PO_SPARK}${LA_PO_SPARK}${LA_PO_SPARK}` : '';
+  const txt=po.leg ? `${po.label} · week ${po.leg[0]} of ${po.leg[1]}` : po.label;
+  return `<div class="la-po-banner la-po-${po.tier}" role="img" aria-label="${escAttr(txt)}">
+    <span class="la-po-trophy la-po-l">${t}${sp}</span>
+    <span class="la-po-title"><span class="la-po-rule"></span>${escHtml(txt)}<span class="la-po-rule"></span></span>
+    <span class="la-po-trophy la-po-r">${t}${sp}</span>
+  </div>`;
+}
 // Points a roster scored over a round's weeks, from the matchup cache (null until it is there).
 function _laBracketPts(rosterId, weeks){
   if(typeof _laMu==='undefined') return null;
@@ -49727,15 +49876,33 @@ function laSwingBuild(inp){
     if(e.kind==='final'){ progress[e.eid]=1; snapFinals(e.eid); }
     else progress[e.eid]=Math.max(progress[e.eid]||0, laSwingGameFrac(e.q, e.clock));
     const pClock=pOf(totals());
-    let pid=null, delta=0;
+    let pid=null, delta=0; const scored=[];
     for(const id in (e.stats||{})){
       if(!side[id]) continue;
       const d=pts(id, e.stats[id]); actual[id]=(actual[id]||0)+d;
+      if(d) scored.push({pid:id, side:side[id], raw:d});
       if(Math.abs(d)>Math.abs(delta)){ delta=d; pid=id; }
     }
     T=totals(); const np=pOf(T);
     const pt={t:e.at, p:np, dp:np-pClock, mine:T.minePts+T.mineRem, opp:T.oppPts+T.oppRem, pts:{mine:T.minePts, opp:T.oppPts}};
-    if(pid){ pt.pid=pid; pt.side=side[pid]; pt.delta=Math.round(delta*100)/100; pt.title=e.title||''; pt.kind=e.kind; pt.yds=Number(e.yds||0); }
+    if(pid){
+      pt.pid=pid; pt.side=side[pid]; pt.delta=Math.round(delta*100)/100; pt.title=e.title||''; pt.kind=e.kind; pt.yds=Number(e.yds||0);
+      // More than one starter scored on the play — a quarterback and the man who caught it on
+      // one roster (the stack), or one on each side. The line above already moved by all of
+      // them; this is so the row can SAY so: the play is named for its top scorer (pid,
+      // delta), parts is everyone, and a stack carries the side's combined points and, on a
+      // pass, who threw it to whom.
+      if(scored.length>1){
+        scored.sort((x,y)=>Math.abs(y.raw)-Math.abs(x.raw));
+        pt.parts=scored.map(x=>({pid:x.pid, side:x.side, pts:Math.round(x.raw*100)/100}));
+        const same=scored.filter(x=>x.side===pt.side);
+        if(same.length>1){
+          pt.stack=true; pt.total=Math.round(same.reduce((s,x)=>s+x.raw,0)*100)/100;
+          const r=e.roles||{}, inStack=(id)=>!!id && same.some(x=>x.pid===String(id));
+          if((e.kind==='recTd' || e.kind==='rec') && inStack(r.primary) && inStack(r.receiver)){ pt.from=String(r.primary); pt.to=String(r.receiver); }
+        }
+      }
+    }
     else if(e.kind==='final'){ pt.final=e.eid; }
     series.push(pt); p=np;
   });
@@ -49867,6 +50034,42 @@ function laSwingSVG(built, ctx){
     ${ticks}${finalTick}
   </svg>`;
 }
+// A name the way the rows say it: "J. Chase".
+function _laSwingShort(names, pid){
+  const n=(names && names[pid]) || '';
+  return n ? ((typeof gcShort==='function') ? gcShort(n) : n) : '';
+}
+// A stacked pass is named for both men — "J. Burrow → J. Chase 6 yd TD 🎉" — since both
+// scored on it; every other play keeps the title the feed gave it.
+function laSwingTitle(k, names){
+  if(!(k && k.stack && k.from && k.to)) return (k && k.title) || '';
+  const a=_laSwingShort(names, k.from), b=_laSwingShort(names, k.to);
+  if(!a || !b) return k.title||'';
+  return k.kind==='recTd' ? `${a} → ${b} ${k.yds} yd TD 🎉` : `${a} → ${b} ${k.yds} yd catch`;
+}
+// What the play was worth, in words. One scorer: his name and his points, as ever. A stack:
+// the side's combined points, then each man's share. A man on the other side who scored on
+// the same play (their receiver, my quarterback) is said too, so the swing adds up.
+function laSwingPtsText(k, names){
+  const sg=(v)=>`${v>0?'+':''}${v}`;
+  const nm=(names && names[k.pid]) || '';
+  const parts=k.parts||[];
+  let txt;
+  if(k.stack){
+    const same=parts.filter(p=>p.side===k.side);
+    txt=`${sg(k.total)} pts · ` + same.map((p,i)=>{
+      const who=_laSwingShort(names, p.pid) || 'teammate';
+      return i===0 ? `${who} ${p.pts}` : `${p.pts<0?'−':'+'} ${who} ${Math.abs(p.pts)}`;
+    }).join(' ');
+  } else txt=`${nm?`${nm} · `:''}${sg(k.delta)} pts`;
+  const other=parts.filter(p=>p.side!==k.side);
+  if(other.length){
+    const sum=Math.round(other.reduce((s,p)=>s+p.pts,0)*100)/100;
+    const who=other.map(p=>_laSwingShort(names, p.pid)).filter(Boolean).join(', ');
+    txt+=` · other side ${sg(sum)}${who?` (${who})`:''}`;
+  }
+  return txt;
+}
 // The recap under the picture: the swings in the order they happened.
 function laSwingRecapHTML(built, names){
   if(!built.keys.length) return `<div class="la-swing-none">${built.series.length>1?'No single play moved the chance three points — a steady weekend.':'Nothing has happened yet.'}</div>`;
@@ -49878,9 +50081,13 @@ function laSwingRecapHTML(built, names){
     const when=laSwingTickLabel(k.t);
     const pct=Math.abs(k.dp)*100;
     const sign=(k.dp>0?'+':'−')+(pct<9.95 && all ? pct.toFixed(1) : String(Math.round(pct)));
-    return `<div class="la-swing-row ${k.side==='mine'?'la-swing-mine':'la-swing-opp'} ${k.dp>0?'la-swing-up':'la-swing-dn'}${all && k.key?' la-swing-keyrow':''}"${k.i!=null?` onclick="laSwingScrub(${k.i})" title="Show this moment on the chart"`:''}>
-      <span class="clickable-player la-swing-hs" onclick="event.stopPropagation();pcardOnclick(${JSON.stringify(k.pid)},'','')"><img class="la-swing-hsimg" src="${escAttr((typeof SLEEPER_HEADSHOT==='function')?SLEEPER_HEADSHOT(k.pid):'')}" alt="" onerror="this.style.visibility='hidden'"></span>
-      <div class="la-swing-rtext"><b>${escHtml(k.title||nm||'Play')}</b><span class="la-swing-rsub">${escHtml(when)}${nm?` · ${escHtml(nm)}`:''} · ${k.delta>0?'+':''}${k.delta} pts</span></div>
+    const hsOf=(pid, cls)=>`<span class="clickable-player la-swing-hs${cls||''}" onclick="event.stopPropagation();pcardOnclick(${JSON.stringify(pid)},'','')"><img class="la-swing-hsimg" src="${escAttr((typeof SLEEPER_HEADSHOT==='function')?SLEEPER_HEADSHOT(pid):'')}" alt="" onerror="this.style.visibility='hidden'"></span>`;
+    // a stack shows the man he shared the play with, tucked behind the top scorer
+    const mate=k.stack ? ((k.parts||[]).find(p=>p.side===k.side && p.pid!==k.pid)||{}).pid : null;
+    const title=laSwingTitle(k, names)||nm||'Play';
+    return `<div class="la-swing-row ${k.side==='mine'?'la-swing-mine':'la-swing-opp'} ${k.dp>0?'la-swing-up':'la-swing-dn'}${all && k.key?' la-swing-keyrow':''}${k.stack?' la-swing-stackrow':''}"${k.i!=null?` onclick="laSwingScrub(${k.i})" title="Show this moment on the chart"`:''}>
+      ${mate?`<span class="la-swing-hspair">${hsOf(k.pid)}${hsOf(mate,' la-swing-hsmate')}</span>`:hsOf(k.pid)}
+      <div class="la-swing-rtext"><b>${escHtml(title)}</b><span class="la-swing-rsub">${escHtml(when)} · ${k.stack?`<span class="la-swing-stack" title="More than one of this side's starters scored on the play">stack</span>`:''}${escHtml(laSwingPtsText(k, names))}</span></div>
       <span class="la-swing-dp">${sign}%</span>
     </div>`;
   };
@@ -50083,9 +50290,13 @@ function laSwingCallout(k){
   const cx=G.L+laSwingX(b.windows, k.t)*G.pw, cy=G.T+(1-k.p)*G.ph;
   const m=(_laSwing.meta||{})[k.pid]||{};
   const nm=m.name ? ((typeof gcShort==='function') ? gcShort(m.name) : m.name) : '';
+  // a stacked pass: both men by name, and what the play was worth to the side
+  const both=(k.stack && k.from && k.to) ? [k.from, k.to].map(id=>_laSwingShort(_laSwing.names, id)) : null;
+  const stackNm=(both && both[0] && both[1]) ? `${both[0]} → ${both[1]}` : '';
+  const stackPts=k.stack ? ` · ${k.total>0?'+':''}${k.total} pts` : '';
   const col=(typeof pwTeamColor==='function' && m.team) ? pwTeamColor(m.team) : '#3b4a6b';
   const hs=(typeof SLEEPER_HEADSHOT==='function' && k.pid) ? SLEEPER_HEADSHOT(k.pid) : '';
-  el.innerHTML=`<img class="la-swing-co-hs" src="${escAttr(hs)}" alt="" onerror="this.style.visibility='hidden'"><div class="la-swing-co-txt"><b>${escHtml(nm)}${m.pos?` <span class="la-swing-co-pos">${escHtml(m.pos)}</span>`:''}</b><span>${escHtml(laSwingPhrase(k))}</span></div>`;
+  el.innerHTML=`<img class="la-swing-co-hs" src="${escAttr(hs)}" alt="" onerror="this.style.visibility='hidden'"><div class="la-swing-co-txt"><b>${stackNm?escHtml(stackNm):`${escHtml(nm)}${m.pos?` <span class="la-swing-co-pos">${escHtml(m.pos)}</span>`:''}`}</b><span>${escHtml(laSwingPhrase(k)+stackPts)}</span></div>`;
   el.style.background=col;
   el.style.left=Math.min(88, Math.max(12, cx/G.W*100)).toFixed(2)+'%';
   el.style.top=(cy/G.H*100).toFixed(2)+'%';

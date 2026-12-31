@@ -8,7 +8,7 @@ global.window={getSelection:()=>({removeAllRanges(){},addRange(){}}),addEventLis
 global.Chart=function(){return{destroy(){}}};global.confirm=()=>true;global.btoa=s=>s;global.FileReader=function(){};global.Range=function(){};global.fetch=()=>Promise.reject(new Error('no net'));global.AbortController=class{constructor(){this.signal={}}abort(){}};
 global.localStorage={_s:{},getItem(k){return this._s[k]||null;},setItem(k,v){this._s[k]=String(v);},removeItem(k){delete this._s[k];}};
 const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
-const app=new Function(code+`return { TC_SEASON, format:laBracketFormat, projected:laBracketProjected, actual:laBracketActual, card:laBracketCardHTML,
+const app=new Function(code+`return { TC_SEASON, roundOf:laPlayoffRoundOf, banner:laPoBannerHTML, trophy:laPoTrophySVG, matchup:laMatchupView, format:laBracketFormat, projected:laBracketProjected, actual:laBracketActual, card:laBracketCardHTML,
   order:_bkOrder, pick:(id,k,sd)=>{ (_bkPicks[id]=_bkPicks[id]||{})[k]=sd; }, clearPicks:()=>{ _bkPicks={}; }, scen:bkScenarios, compute:bkCompute, open:bkOpen, standings:laStandingsView, fmt:_laPlayoffFormat,
   setBracket:(ref, rows)=>{ _laBr={ref, rows, fetching:false, at:Date.now()}; }, ref:(s)=>laSnapshotRef(s), getBr:()=>_laBr,
   setMu:(wk, rows)=>{ _laMu.byWeek[wk]={rows, fetchedAt:Date.now(), sig:''}; },
@@ -208,6 +208,52 @@ console.log('=== an earlier season of the league: every week is played, none is 
   app.go(17, 1);
   chk(app.st().muWeek===null && app.muWeek()===17, 'the title week is the pane\'s own default');
   app.st().muFocusRoster=null; app.st().seasonPane=null; app.setSnapshot(null); app.TC_SEASON.week=13;
+}
+
+console.log('=== the round on the matchup card: bronze, silver, gold ===');
+{
+  // Six of twelve make it; 1 and 2 sit out round 1. Week 16 also holds the 5th-place game and
+  // week 17 the 3rd-place game: only the title path wears a banner.
+  const s6=snap();
+  const rows6=[{r:1,m:1,t1:3,t2:6},{r:1,m:2,t1:4,t2:5},
+    {r:2,m:3,t1:1,t2:3,t2_from:{w:1}},{r:2,m:4,t1:2,t2:5,t2_from:{w:2}},{r:2,m:5,t1:6,t2:4,t1_from:{l:1},t2_from:{l:2},p:5},
+    {r:3,m:6,t1:1,t2:2,t1_from:{w:3},t2_from:{w:4},p:1},{r:3,m:7,t1:3,t2:5,t1_from:{l:3},t2_from:{l:4},p:3}];
+  app.setBracket(app.ref(s6), null);
+  chk(app.roundOf(s6, 17, 1, 2)===null, 'no banner is guessed before the bracket has been read');
+  app.setBracket(app.ref(s6), rows6);
+  const r1=app.roundOf(s6, 15, 3, 6), sf=app.roundOf(s6, 16, 5, 2), fin=app.roundOf(s6, 17, 1, 2);
+  chk(r1 && r1.tier==='bronze' && r1.label==='Round 1' && r1.leg===null, 'the first round is bronze, "Round 1"');
+  chk(sf && sf.tier==='silver' && sf.label==='Semi-Finals', 'the semi-finals are silver, whichever way round the two clubs are given');
+  chk(fin && fin.tier==='gold' && fin.label==='Championship' && fin.round===3, 'the title game is gold');
+  chk(app.roundOf(s6, 17, 3, 5)===null && app.roundOf(s6, 16, 6, 4)===null, 'the 3rd-place and 5th-place games, played the same weeks, wear nothing');
+  chk(app.roundOf(s6, 14, 1, 2)===null && app.roundOf(s6, 17, 9, 10)===null, 'nor does a regular-season week, or two clubs outside the bracket');
+  chk(app.roundOf(s6, 16, 1, 2)===null, 'nor a pairing that is in the bracket, but not in that round');
+  app.setBracket('some-other-league', rows6);
+  chk(app.roundOf(s6, 17, 1, 2)===null, 'another league\'s bracket is never read for this one');
+  // four clubs, a two-week final: the semis are silver in week 15, the title game gold in 16 and 17
+  const s4=snap({teams:4, roundType:1});
+  app.setBracket(app.ref(s4), [{r:1,m:1,t1:1,t2:4},{r:1,m:2,t1:2,t2:3},{r:2,m:3,t1:1,t2:2,p:1},{r:2,m:4,t1:4,t2:3,t1_from:{l:1},t2_from:{l:2},p:3}]);
+  const f1=app.roundOf(s4, 16, 1, 2), f2=app.roundOf(s4, 17, 2, 1);
+  chk(app.roundOf(s4, 15, 1, 4).tier==='silver' && f1.tier==='gold' && f1.leg.join()==='1,2' && f2.leg.join()==='2,2', 'a four-club bracket starts at silver; a two-week final is gold both weeks and says which');
+  const gold=app.banner(fin), silver=app.banner(sf), leg=app.banner(f2);
+  chk(/la-po-banner la-po-gold/.test(gold) && />Championship</.test(gold) && (gold.match(/la-po-svg/g)||[]).length===2 && /la-po-spark/.test(gold), 'the gold banner: its name, a trophy at each end, and the sparkle');
+  chk(/la-po-silver/.test(silver) && />Semi-Finals</.test(silver) && !/la-po-spark/.test(silver), 'silver has its own colours and no sparkle');
+  chk(/laPoB-gold/.test(gold) && /laPoG-silver/.test(silver) && !/laPo[A-Z]-gold/.test(silver) && !/laPo[A-Z]-silver/.test(gold), 'each tier paints from its own gradient, so two rounds on one page cannot share a colour');
+  chk(app.trophy('football','gold')!==app.trophy('cup','gold') && /rotate\(-44\)/.test(app.trophy('football','gold')) && !/rotate\(/.test(app.trophy('cup','gold')), 'the title game\'s trophy is the football on its stand; the earlier rounds get the cup');
+  chk(/Championship · week 2 of 2/.test(leg), 'a two-week final says which week it is');
+  chk(app.banner(null)==='', 'no round, no banner');
+  // on the card itself
+  app.setSnapshot(s6); app.setBracket(app.ref(s6), rows6); app.TC_SEASON.week=17; app.clearMu();
+  const mu=(rid, mid, pts)=>({roster_id:rid, matchup_id:mid, points:pts, starters:[], starters_points:[]});
+  app.setMu(17, [mu(1,1,120), mu(2,1,110), mu(3,2,100), mu(5,2,90)]);
+  app.st().muWeek=17; app.st().swingHide=true;
+  app.st().muFocus=0; const cardA=app.matchup(s6);
+  app.st().muFocus=1; const cardB=app.matchup(s6);
+  const heroOf=(h)=>((/<div class="card la-mu-hero[^"]*"/.exec(h)||[''])[0]);
+  const [title, third] = /la-po-gold/.test(heroOf(cardA)) ? [cardA, cardB] : [cardB, cardA];
+  chk(/la-mu-hero la-po la-po-gold/.test(heroOf(title)) && /la-po-banner la-po-gold/.test(title), 'the championship pairing\'s card is gold, banner and border');
+  chk(heroOf(third)==='<div class="card la-mu-hero"' && !/la-po-banner/.test(third), 'the 3rd-place card beside it is the plain card');
+  app.st().muWeek=null; app.st().muFocus=0; app.st().swingHide=false; app.clearMu(); app.TC_SEASON.week=13;
 }
 
 console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);

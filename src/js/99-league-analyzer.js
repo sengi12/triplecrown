@@ -1127,6 +1127,50 @@ function laCacheChain(chain){
   chain.forEach(c=>{ _laChainCache[String(c.leagueId)]=chain; });
   return chain;
 }
+// What the snapshot about to be replaced knows of this league's seasons has to outlive it. A
+// sync builds a NEW snapshot, and its chain can only be re-walked backward from its own year —
+// so after a reload (this cache empty) the re-sync of an EARLIER season's league rebuilt the
+// picker from that year down: the seasons after it were gone and there was no way forward.
+// Called with the ref a sync is about to load; the chain is kept when that league is in it.
+function laKeepSeasonChain(ref){
+  const s=leagueSnapshot;
+  const chain=(s && Array.isArray(s.seasonChain)) ? s.seasonChain : null;
+  if(!chain || !chain.length) return;
+  const key=String(laRefKey(ref));
+  if(chain.some(c=>c && String(c.leagueId)===key)) laCacheChain(laMergeChain(_laChainCache[key], chain));
+}
+// previous_league_id only points backward, so a league reached by an earlier year's id can
+// never find the seasons after it on its own. The account's league list can: each league in
+// it is walked back, and the one whose history passes through this league supplies the
+// missing years. Once per league a session, and only when the chain stops short of the
+// account's newest season — it is what rescues a picker that already lost its way forward.
+let _laChainHealTried={};
+function laHealSeasonChainForward(){
+  const s=leagueSnapshot;
+  if(!s || (s.provider && s.provider!=='sleeper') || typeof laLoadSleeperProfile!=='function') return;
+  const ref=String(laSnapshotRef(s));
+  if(_laChainHealTried[ref]) return;
+  const prof=laLoadSleeperProfile();
+  const have=new Set((s.seasonChain||[]).map(c=>String(c.leagueId)));
+  const newest=Math.max(parseInt(s.season,10)||0, ...(s.seasonChain||[]).map(c=>parseInt(c.season,10)||0));
+  const yr=(l)=>parseInt(l.season,10)||0;
+  const cands=((prof && prof.leagues)||[]).filter(l=>l && l.league_id && !have.has(String(l.league_id)) && yr(l)>newest)
+    .sort((a,b)=>((b.name===s.name)-(a.name===s.name)) || (yr(b)-yr(a))).slice(0,6);   // the same name first: a league rarely renames
+  if(!cands.length) return;
+  _laChainHealTried[ref]=true;
+  (async()=>{
+    for(const l of cands){
+      let chain=null;
+      try{ chain=await laBuildSeasonChain(l.league_id, l.season, l.name); }catch(e){ chain=null; }
+      if(!chain || !chain.some(c=>String(c.leagueId)===ref)) continue;
+      if(!leagueSnapshot || String(laSnapshotRef())!==ref) return;
+      leagueSnapshot.seasonChain=laCacheChain(laMergeChain(leagueSnapshot.seasonChain, chain));
+      try{ saveSession(); }catch(e){}
+      renderLeagueAnalyzer();
+      return;
+    }
+  })();
+}
 function laRefreshSeasonChain(){
   const s=leagueSnapshot;
   if(!s) return;
@@ -1134,9 +1178,13 @@ function laRefreshSeasonChain(){
   // Anything we already know about this lineage — from the cache, or carried on the snapshot.
   const known=laMergeChain(_laChainCache[String(ref)], s.seasonChain);
   if(known.length){
+    const had=(s.seasonChain||[]).length;
     s.seasonChain=laCacheChain(known);
+    // the chain rides the saved session, so a reload on an earlier season still knows the later ones
+    if(known.length!==had){ try{ saveSession(); }catch(e){} }
     if(known.some(c=>String(c.leagueId)===String(ref)) && known.length>1){
       // Already complete enough to render the picker; no need to re-walk.
+      laHealSeasonChainForward();
       return;
     }
   }
@@ -1150,6 +1198,7 @@ function laRefreshSeasonChain(){
     leagueSnapshot.seasonChain=laCacheChain(merged);
     try{ saveSession(); }catch(e){}
     if(merged.length>1) renderLeagueAnalyzer();
+    laHealSeasonChainForward();
   }).catch(()=>{});
 }
 
@@ -1175,6 +1224,7 @@ function tcLeagueContextChanged(){
 async function laTakeSnapshot(ref){
   const opts = (arguments.length>1 && arguments[1]) ? arguments[1] : null;
   const r = laParseRef(ref);
+  laKeepSeasonChain(r);
   if(r.provider==='espn') return laTakeSnapshotEspn(r, opts);
   return laTakeSnapshotSleeper(r.leagueId, opts);
 }

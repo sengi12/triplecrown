@@ -8,12 +8,16 @@ function mkEl(id){if(!elStore[id])elStore[id]={innerHTML:'',style:{},textContent
 global.document={getElementById:(id)=>mkEl(id),querySelector:()=>null,querySelectorAll:()=>[],createElement:()=>({click(){},style:{},appendChild(){}}),activeElement:null,body:{appendChild(){},removeChild(){}},addEventListener(){},visibilityState:'visible'};
 global.window={getSelection:()=>({removeAllRanges(){},addRange(){}}),addEventListener(){}};
 global.Chart=function(){return{destroy(){}}};global.confirm=()=>true;global.btoa=s=>s;global.FileReader=function(){};global.Range=function(){};global.fetch=()=>Promise.reject(new Error('no net'));global.AbortController=class{constructor(){this.signal={}}abort(){}};
+global.localStorage={_s:{},getItem(k){return Object.prototype.hasOwnProperty.call(this._s,k)?this._s[k]:null;},setItem(k,v){this._s[k]=String(v);},removeItem(k){delete this._s[k];}};
 const fs=require('fs');
 const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return { TC_SEASON, laState, laTabViewHTML, laMatchupView, laAdjWeekProj, laPlanWeek, laCurrentWeek, laMuWeek, laSeasonView,
   setHold:(f)=>{tcHoldsFinishedWeek=f;}, getMu:()=>_laMu, setSnapshot:(s)=>{leagueSnapshot=s;}, setPhaseVar:(p)=>{currentPhase=p;},
   setSched:(season, map)=>{ _weeklyOppBySeason[String(season)]=map; }, clearPast:()=>{ _laPast.byKey={}; },
-  setSleeperFetch:(f)=>{sleeperFetch=f;} };`)();
+  setSleeperFetch:(f)=>{sleeperFetch=f;},
+  keepChain:laKeepSeasonChain, refreshChain:laRefreshSeasonChain, forgetChains:()=>{ _laChainCache={}; _laChainHealTried={}; }, getSnapshot:()=>leagueSnapshot,
+  saveProfile:laSaveSleeperProfile, takeSrc:()=>String(laTakeSnapshot), setRender:(f)=>{ renderLeagueAnalyzer=f; },
+  roundOf:laPlayoffRoundOf, ensureBracket:laBracketEnsure, setBracket:(ref, rows)=>{ _laBr={ref, rows, fetching:false, at:rows?Date.now():0}; }, ref:(s)=>laSnapshotRef(s) };`)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
 const tick=()=>new Promise(r=>setTimeout(r,5));
 
@@ -78,6 +82,56 @@ app.setSched('2025', { CHI:{16:{opp:'GB', home:true, pf:22, pa:16, res:'W'}}, LV
   chk(/la-mu-gwp">100%<[\s\S]*la-mu-gwp">0%</.test(h), 'and its scoreboard line is 100–0');
   const lv=app.laSeasonView(NOW, 'lineup');
   chk(/WEEK 16/.test(lv) && !/OPTIMAL LINEUP · WEEK 15/.test(lv), 'the lineup pane plans week 16');
+
+  console.log('=== the season picker keeps the way forward ===');
+  {
+    // On the 2025 season, the app is reloaded: the cache is empty, and the re-sync builds a NEW
+    // snapshot that can only walk backward from 2025.
+    const fresh=()=>({provider:'sleeper', leagueId:'L25', season:'2025', name:'Ohio Dynasty', myUserId:'u1', rosterPositions:['QB'], teamList:[]});
+    const back=async(url)=>{ if(/\/league\/L25$/.test(url)) return {season:'2025', previous_league_id:'L24'}; if(/\/league\/L24$/.test(url)) return {season:'2024', previous_league_id:null}; if(/\/league\/L26$/.test(url)) return {season:'2026', previous_league_id:'L25'}; if(/\/league\/L99$/.test(url)) return {season:'2026', previous_league_id:null}; throw new Error('no such league '+url); };
+    let renders=0; app.setRender(()=>{ renders++; });
+    app.setSleeperFetch(back);
+    const seasons=()=>(app.getSnapshot().seasonChain||[]).map(c=>c.season).join(',');
+    chk(/laKeepSeasonChain\(/.test(app.takeSrc()), 'every sync first keeps what the outgoing snapshot knew of the seasons');
+
+    app.forgetChains();
+    app.setSnapshot(Object.assign(fresh(), {seasonChain:[{season:'2026', leagueId:'L26'},{season:'2025', leagueId:'L25'}]}));   // as restored from the session
+    app.keepChain('L25');                         // what the re-sync does before it replaces the snapshot
+    app.setSnapshot(fresh());                     // the re-synced snapshot: no chain of its own
+    app.refreshChain(); for(let i=0;i<6;i++) await tick();
+    chk(/^2026,2025/.test(seasons()), 'after a reload and a re-sync on 2025, 2026 is still in the picker');
+
+    app.forgetChains();
+    app.setSnapshot(Object.assign(fresh(), {seasonChain:[{season:'2025', leagueId:'L25'}]}));
+    app.keepChain('L77');
+    app.setSnapshot(Object.assign(fresh(), {leagueId:'L77', name:'Another League'}));
+    app.setSleeperFetch(async()=>({season:'2025', previous_league_id:null}));
+    app.refreshChain(); for(let i=0;i<6;i++) await tick();
+    chk(seasons()==='2025' && app.getSnapshot().seasonChain[0].leagueId==='L77', 'a different league never inherits this one\'s seasons');
+
+    // already stuck: the saved chain stops at 2025. The account's league list finds the way.
+    app.forgetChains(); app.setSleeperFetch(back); renders=0;
+    app.saveProfile('sengi12', {user_id:'u1', display_name:'sengi12'}, [{league_id:'L99', name:'Some Redraft', season:'2026'}, {league_id:'L26', name:'Ohio Dynasty', season:'2026'}]);
+    app.setSnapshot(fresh());
+    app.refreshChain(); for(let i=0;i<12;i++) await tick();
+    chk(seasons()==='2026,2025,2024', 'a picker that had lost 2026 gets it back from the account\'s own leagues');
+    chk(app.getSnapshot().seasonChain[0].leagueId==='L26' && renders>0, 'the right league supplies it (not the unrelated one), and the picker is redrawn');
+    app.setRender(()=>{});
+  }
+
+  console.log('=== an earlier season\'s playoff games wear their round too ===');
+  {
+    const P=Object.assign({}, SNAP, {playoffs:{teams:4, weekStart:15, roundType:0, seedType:0, divisions:0, divNames:{}},
+      teamList:[1,2,3,4].map(i=>({rosterId:i, ownerId:'u'+i, teamName:'T'+i, wins:0, losses:0, players:[]}))});
+    app.setSnapshot(P);
+    const asked=[]; app.setSleeperFetch(async(url)=>{ asked.push(url); return [{r:1,m:1,t1:1,t2:4},{r:1,m:2,t1:2,t2:3},{r:2,m:3,t1:1,t2:2,p:1},{r:2,m:4,t1:4,t2:3,t1_from:{l:1},t2_from:{l:2},p:3}]; });
+    app.setBracket(null, null);
+    app.ensureBracket(P); for(let i=0;i<4;i++) await tick();
+    chk(asked.some(u=>/\/league\/L25\/winners_bracket$/.test(u)), 'the bracket asked for is that season\'s own league');
+    const fin=app.roundOf(P, 16, 1, 2), semi=app.roundOf(P, 15, 2, 3);
+    chk(fin && fin.tier==='gold' && semi && semi.tier==='silver' && app.roundOf(P, 16, 4, 3)===null, 'its title game is gold, its semi-final silver, its 3rd-place game plain');
+  }
+
   console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);
   if(pass!==total) process.exit(1);
 })();
