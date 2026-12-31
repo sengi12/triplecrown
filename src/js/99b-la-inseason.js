@@ -576,6 +576,10 @@ function laMatchupView(s){
     const isMine = !!(s.myUserId && my && my.ownerId===s.myUserId) && pr.some(r=>r.roster_id===my.rosterId);   // "my" only when the league knows who is looking
     const [a,b] = (isMine && pr[1].roster_id===my.rosterId) ? [pr[1],pr[0]] : [pr[0],pr[1]];
     const A=summarize(a), B=summarize(b);
+    // A playoff game wears its round: bronze, silver, gold (99g). The bracket is asked for
+    // here too, so the banner does not wait for a visit to the Standings pane.
+    if(typeof laBracketEnsure==='function') laBracketEnsure(s);
+    const po=(typeof laPlayoffRoundOf==='function') ? laPlayoffRoundOf(s, wk, a.roster_id, b.roster_id) : null;
     let fscore;
     if(bafl){
       // Category score, projected category score, the bar from the five-draw model, then the
@@ -625,8 +629,8 @@ function laMatchupView(s){
     const pager = pairList.length>1
       ? `<span class="la-mu-pager">${pairList.map((_,i)=>`<span class="la-mu-dot ${i===focus?'on':''}" onclick="laMuFocus(${i})"></span>`).join('')}</span>`
       : '';
-    featured = `<div class="card la-mu-hero" data-mu-total="${pairList.length}">
-      <div class="la-mu-fhead"><span class="la-ins-lbl">${isMine?'MY MATCHUP':'MATCHUP'} · WEEK ${wk}</span>${wk===cur?(heroDecided?`<span class="la-mu-final">FINAL</span>`:`<span class="draft-live">LIVE</span>`):''}${pager}</div>
+    featured = `<div class="card la-mu-hero${po?` la-po la-po-${po.tier}`:''}" data-mu-total="${pairList.length}">
+      ${po?laPoBannerHTML(po):''}<div class="la-mu-fhead"><span class="la-ins-lbl">${isMine?'MY MATCHUP':'MATCHUP'} · WEEK ${wk}</span>${wk===cur?(heroDecided?`<span class="la-mu-final">FINAL</span>`:`<span class="draft-live">LIVE</span>`):''}${pager}</div>
       ${fscore}${swing}
       <div class="la-mu-starters">
         <div class="la-mu-rowhead"><span>Starters</span><span class="la-ins-sub">${bafl?'stat line · → projected':'points · projected'}</span></div>

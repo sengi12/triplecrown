@@ -69,6 +69,92 @@ function laBracketEnsure(s){
   }).catch(()=>{ _laBr.at=Date.now(); if(!_laBr.rows) _laBr.rows=[]; })
     .then(()=>{ if(_laBr.ref===ref) _laBr.fetching=false; });
 }
+// ── The round on the matchup card: bronze, silver, gold ────────────────────────
+// Which playoff round is this pairing playing in week wk? Sleeper's bracket answers, not the
+// calendar: the same week holds the title game and the 3rd-place game, and only the first
+// is the Championship. Null for a regular-season week, a place game, a consolation game, and
+// until the bracket has been read (laBracketEnsure repaints when it lands).
+//   → {tier:'gold'|'silver'|'bronze', label, round, leg:[i, n] | null}
+function laPlayoffRoundOf(s, wk, ridA, ridB){
+  if(!s || !s.playoffs || ridA==null || ridB==null) return null;
+  const ref=(typeof laSnapshotRef==='function') ? laSnapshotRef(s) : String(s.leagueId||'');
+  const rows=(_laBr.ref===ref) ? _laBr.rows : null;
+  if(!Array.isArray(rows) || !rows.length) return null;
+  const fmt=laBracketFormat(s);
+  const round=fmt.rounds.find(r=>r.weeks.indexOf(Number(wk))>=0);
+  if(!round) return null;
+  const a=Number(ridA), b=Number(ridB);
+  const num=(t)=>(t!=null && typeof t!=='object') ? Number(t) : null;
+  const m=rows.find(x=>Number(x.r)===round.n && ((num(x.t1)===a && num(x.t2)===b) || (num(x.t1)===b && num(x.t2)===a)));
+  if(!m) return null;
+  const fromLoser=(x)=>!!(x && typeof x==='object' && x.l!=null);
+  if(fromLoser(m.t1_from) || fromLoser(m.t2_from) || !(m.p==null || Number(m.p)===1)) return null;   // 3rd place, 5th place
+  const left=fmt.rounds.length-round.n;
+  const tier = left<=0 ? 'gold' : left===1 ? 'silver' : 'bronze';
+  const label = left<=0 ? 'Championship' : left===1 ? 'Semi-Finals' : `Round ${round.n}`;
+  const leg = round.weeks.length>1 ? [round.weeks.indexOf(Number(wk))+1, round.weeks.length] : null;
+  return { tier, label, round:round.n, leg };
+}
+// The banner's art. Two original trophies, drawn to read at 30–60px: a football on a faceted
+// stand for the title game, a two-handled cup for the rounds before it. Each is filled from
+// its tier's metal (the --po-* colours the banner sets), with a dark outline so it stands
+// off a banner of the same metal. The gradient ids carry the tier: a swipe can put two
+// rounds' cards on the page at once, and a shared id would paint both in the first one's.
+function laPoTrophySVG(kind, tier){
+  const g=`laPoG-${tier}`, gd=`laPoD-${tier}`;
+  const defs=`<defs>
+    <linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--po-hi)"/><stop offset=".45" style="stop-color:var(--po-mid)"/><stop offset="1" style="stop-color:var(--po-lo)"/></linearGradient>
+    <linearGradient id="${gd}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--po-lo)"/><stop offset="1" style="stop-color:var(--po-deep)"/></linearGradient></defs>`;
+  const O=`style="stroke:var(--po-deep)" stroke-width="1.3" stroke-linejoin="round"`;
+  const base=`<path d="M14.5 53h19l2.5 5h-24z" fill="url(#${g})" ${O}/><path d="M9.5 58h29v5h-29z" fill="url(#${gd})" ${O}/>`;
+  if(kind==='football'){
+    // The title game's: a plump football lying at a shallow tilt, laces along its top edge and
+    // its underside in shadow, on a straight tapered column — a light front face, a dark
+    // edge, a shaded side.
+  return `<svg class="la-po-svg" viewBox="0 0 48 64" aria-hidden="true">${defs}
+    <path d="M20.8 26h6.7L35.5 61h-23z" fill="url(#${g})" ${O}/>
+    <path d="M25.3 26h2.2L35.5 61h-6.2z" fill="url(#${gd})" opacity=".8"/>
+    <path d="M24.3 26h1.1L29.4 61h-2.1z" style="fill:var(--po-deep)" opacity=".9"/>
+    <path d="M20.8 26h3.5l.8 9.5c-2 .9-4.3 1.2-6.6 .9z" style="fill:var(--po-deep)" opacity=".35"/>
+    <path d="M20.3 31.5 14.3 59.5" style="stroke:var(--po-hi)" stroke-width="1.2" stroke-linecap="round" fill="none" opacity=".9"/>
+    <path d="M11 61h26v2.6H11z" fill="url(#${gd})" ${O}/>
+    <g transform="translate(24.5 14.8) rotate(-33)">
+      <path d="M-17.5 0C-13-12 13-12 17.5 0 13 12-13 12-17.5 0Z" fill="url(#${g})" ${O}/>
+      <path d="M-17 1.2C-9 6 9 6 17 1.2 12.5 11.3-12.5 11.3-17 1.2Z" fill="url(#${gd})" opacity=".55"/>
+      <path d="M-16.5 .8C-8.5 5.3 8.5 5.3 16.5 .8" style="stroke:var(--po-deep)" stroke-width=".9" stroke-linecap="round" fill="none" opacity=".7"/>
+      <path d="M-12.5-3C-7-8.3 6-8.6 12-4" style="stroke:var(--po-hi)" stroke-width="2.6" stroke-linecap="round" fill="none" opacity=".75"/>
+      <path d="M-11.8-6.8C-9-8.9-5.5-9.9-1.5-10.1" style="stroke:var(--po-hi)" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+      <path d="M-10.6-9l1.1 2.6M-8.3-10.1l.9 2.7M-5.9-10.8l.6 2.7M-3.5-11.1l.3 2.7" style="stroke:var(--po-deep)" stroke-width="1" stroke-linecap="round" fill="none"/>
+    </g>
+  </svg>`;
+  }
+  const hl=`fill="none" stroke-linecap="round"`;
+  return `<svg class="la-po-svg" viewBox="0 0 48 64" aria-hidden="true">${defs}
+    <path d="M12 11.5c-7.5 0-9.8 5-8.8 10.5 1.2 6.5 6.3 9.5 11.3 9.5" ${hl} style="stroke:var(--po-deep)" stroke-width="5.2"/>
+    <path d="M36 11.5c7.5 0 9.8 5 8.8 10.5-1.2 6.5-6.3 9.5-11.3 9.5" ${hl} style="stroke:var(--po-deep)" stroke-width="5.2"/>
+    <path d="M12 11.5c-7.5 0-9.8 5-8.8 10.5 1.2 6.5 6.3 9.5 11.3 9.5" ${hl} stroke="url(#${g})" stroke-width="2.8"/>
+    <path d="M36 11.5c7.5 0 9.8 5 8.8 10.5-1.2 6.5-6.3 9.5-11.3 9.5" ${hl} stroke="url(#${gd})" stroke-width="2.8"/>
+    <path d="M10.5 7.5h27c0 15-3 27.5-13.5 30.5C13.5 35 10.5 22.5 10.5 7.5z" fill="url(#${g})" ${O}/>
+    <path d="M24 7.5h13.5c0 15-3 27.5-13.5 30.5z" fill="url(#${gd})" opacity=".5"/>
+    <path d="M14.8 11c0 9.5 1.7 17 5.4 22" style="stroke:var(--po-hi)" stroke-width="1.9" ${hl} opacity=".9"/>
+    <rect x="8.5" y="4.5" width="31" height="4.2" rx="2" fill="url(#${g})" ${O}/>
+    <path d="M20.5 38h7l1.8 8.5h-10.6z" fill="url(#${g})" ${O}/><ellipse cx="24" cy="46.8" rx="6.8" ry="2.4" fill="url(#${gd})" ${O}/>
+    <path d="M19.5 48.5h9l3.5 4.5H16z" fill="url(#${g})" ${O}/>
+    ${base}
+  </svg>`;
+}
+const LA_PO_SPARK=`<svg class="la-po-spark" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 0l1.4 4.6L12 6 7.4 7.4 6 12 4.6 7.4 0 6l4.6-1.4z" fill="currentColor"/></svg>`;
+function laPoBannerHTML(po){
+  if(!po) return '';
+  const t=laPoTrophySVG(po.tier==='gold' ? 'football' : 'cup', po.tier);
+  const sp=po.tier==='gold' ? `${LA_PO_SPARK}${LA_PO_SPARK}` : '';
+  const txt=po.leg ? `${po.label} · week ${po.leg[0]} of ${po.leg[1]}` : po.label;
+  return `<div class="la-po-banner la-po-${po.tier}" role="img" aria-label="${escAttr(txt)}">
+    <span class="la-po-trophy la-po-l">${t}${sp}</span>
+    <span class="la-po-title"><span class="la-po-rule"></span>${escHtml(txt)}<span class="la-po-rule"></span></span>
+    <span class="la-po-trophy la-po-r">${t}${sp}</span>
+  </div>`;
+}
 // Points a roster scored over a round's weeks, from the matchup cache (null until it is there).
 function _laBracketPts(rosterId, weeks){
   if(typeof _laMu==='undefined') return null;
