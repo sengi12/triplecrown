@@ -48154,29 +48154,29 @@ function laPoTrophySVG(kind, tier){
   const g=`laPoG-${tier}`, gd=`laPoD-${tier}`;
   const defs=`<defs>
     <linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--po-hi)"/><stop offset=".45" style="stop-color:var(--po-mid)"/><stop offset="1" style="stop-color:var(--po-lo)"/></linearGradient>
-    <linearGradient id="${gd}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--po-lo)"/><stop offset="1" style="stop-color:var(--po-deep)"/></linearGradient></defs>`;
+    <linearGradient id="${gd}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--po-lo)"/><stop offset="1" style="stop-color:var(--po-deep)"/></linearGradient>
+    <linearGradient id="laPoB-${tier}" gradientUnits="userSpaceOnUse" x1="0" y1="-13.5" x2="0" y2="13.5"><stop offset="0" style="stop-color:var(--po-shine)"/><stop offset=".3" style="stop-color:var(--po-hi)"/><stop offset=".52" style="stop-color:var(--po-mid)"/><stop offset=".6" style="stop-color:var(--po-lo)"/><stop offset=".8" style="stop-color:var(--po-mid)"/><stop offset="1" style="stop-color:var(--po-lo)"/></linearGradient>
+    <linearGradient id="laPoC-${tier}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--po-lo)"/><stop offset=".3" style="stop-color:var(--po-mid)"/><stop offset="1" style="stop-color:var(--po-hi)"/></linearGradient></defs>`;
   const O=`style="stroke:var(--po-deep)" stroke-width="1.3" stroke-linejoin="round"`;
   const base=`<path d="M14.5 53h19l2.5 5h-24z" fill="url(#${g})" ${O}/><path d="M9.5 58h29v5h-29z" fill="url(#${gd})" ${O}/>`;
   if(kind==='football'){
-    // The title game's: a plump football lying at a shallow tilt, laces along its top edge and
-    // its underside in shadow, on a straight tapered column — a light front face, a dark
+    // The title game's: a plump football lying at a shallow tilt — laces along its top edge,
+    // a bright crown, a dark band of reflection across its middle — on a slim tapered column:
+    // a bright sliver down the near edge, a broad front face shadowed under the ball, a dark
     // edge, a shaded side.
-  return `<svg class="la-po-svg" viewBox="0 0 48 64" aria-hidden="true">${defs}
-    <path d="M20.8 26h6.7L35.5 61h-23z" fill="url(#${g})" ${O}/>
-    <path d="M25.3 26h2.2L35.5 61h-6.2z" fill="url(#${gd})" opacity=".8"/>
-    <path d="M24.3 26h1.1L29.4 61h-2.1z" style="fill:var(--po-deep)" opacity=".9"/>
-    <path d="M20.8 26h3.5l.8 9.5c-2 .9-4.3 1.2-6.6 .9z" style="fill:var(--po-deep)" opacity=".35"/>
-    <path d="M20.3 31.5 14.3 59.5" style="stroke:var(--po-hi)" stroke-width="1.2" stroke-linecap="round" fill="none" opacity=".9"/>
-    <path d="M11 61h26v2.6H11z" fill="url(#${gd})" ${O}/>
-    <g transform="translate(24.5 14.8) rotate(-33)">
-      <path d="M-17.5 0C-13-12 13-12 17.5 0 13 12-13 12-17.5 0Z" fill="url(#${g})" ${O}/>
-      <path d="M-17 1.2C-9 6 9 6 17 1.2 12.5 11.3-12.5 11.3-17 1.2Z" fill="url(#${gd})" opacity=".55"/>
-      <path d="M-16.5 .8C-8.5 5.3 8.5 5.3 16.5 .8" style="stroke:var(--po-deep)" stroke-width=".9" stroke-linecap="round" fill="none" opacity=".7"/>
-      <path d="M-12.5-3C-7-8.3 6-8.6 12-4" style="stroke:var(--po-hi)" stroke-width="2.6" stroke-linecap="round" fill="none" opacity=".75"/>
-      <path d="M-11.8-6.8C-9-8.9-5.5-9.9-1.5-10.1" style="stroke:var(--po-hi)" stroke-width="2.2" stroke-linecap="round" fill="none"/>
-      <path d="M-10.6-9l1.1 2.6M-8.3-10.1l.9 2.7M-5.9-10.8l.6 2.7M-3.5-11.1l.3 2.7" style="stroke:var(--po-deep)" stroke-width="1" stroke-linecap="round" fill="none"/>
-    </g>
-  </svg>`;
+    return `<svg class="la-po-svg" viewBox="0 0 48 64" aria-hidden="true">${defs}
+      <path d="M21.4 27h5.6L33.8 62.5H14.2z" fill="url(#laPoC-${tier})" ${O}/>
+      <path d="M25.6 27H27l6.8 35.5h-5.3z" fill="url(#${gd})" opacity=".85"/>
+      <path d="M24.7 27h.9l2.9 35.5h-1.8z" style="fill:var(--po-deep)" opacity=".92"/>
+      <path d="M21.4 27 14.2 62.5h2.2L22.6 27z" style="fill:var(--po-shine)" opacity=".8"/>
+      <g transform="translate(24.3 15.6) rotate(-33)">
+        <path d="M-19 0C-14.5-13.5 14.5-13.5 19 0 14.5 13.5-14.5 13.5-19 0Z" fill="url(#laPoB-${tier})" ${O}/>
+        <path d="M-18.3 1.5C-9.5 6.7 9.5 6.7 18.3 1.5" style="stroke:var(--po-deep)" stroke-width=".9" stroke-linecap="round" fill="none" opacity=".65"/>
+        <path d="M-12.5-5.5C-7-10.3 7-10.3 12.5-5.5" style="stroke:var(--po-shine)" stroke-width="2.4" stroke-linecap="round" fill="none" opacity=".8"/>
+        <path d="M-13.8-7.3C-11-9.9-7-11.3-2.5-11.6" style="stroke:var(--po-shine)" stroke-width="2.3" stroke-linecap="round" fill="none"/>
+        <path d="M-12.5-9.7l1.2 2.7M-10.1-11.1l1 2.8M-7.5-12l.8 2.8M-4.9-12.5l.5 2.8" style="stroke:var(--po-deep)" stroke-width="1" stroke-linecap="round" fill="none"/>
+      </g>
+    </svg>`;
   }
   const hl=`fill="none" stroke-linecap="round"`;
   return `<svg class="la-po-svg" viewBox="0 0 48 64" aria-hidden="true">${defs}
@@ -48197,7 +48197,7 @@ const LA_PO_SPARK=`<svg class="la-po-spark" viewBox="0 0 12 12" aria-hidden="tru
 function laPoBannerHTML(po){
   if(!po) return '';
   const t=laPoTrophySVG(po.tier==='gold' ? 'football' : 'cup', po.tier);
-  const sp=po.tier==='gold' ? `${LA_PO_SPARK}${LA_PO_SPARK}` : '';
+  const sp=po.tier==='gold' ? `${LA_PO_SPARK}${LA_PO_SPARK}${LA_PO_SPARK}` : '';
   const txt=po.leg ? `${po.label} · week ${po.leg[0]} of ${po.leg[1]}` : po.label;
   return `<div class="la-po-banner la-po-${po.tier}" role="img" aria-label="${escAttr(txt)}">
     <span class="la-po-trophy la-po-l">${t}${sp}</span>

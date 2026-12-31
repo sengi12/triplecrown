@@ -645,26 +645,33 @@ tr.pcard-out-row .pcard-opp-inner,tr.pcard-out-row .pcard-live-dot{filter:graysc
    The banner is pinned to the card's top edge (not laid out against the card's padding, which
    the theme sets and a phone changes), the card pads itself down by the banner's height, and
    the trophies stand on the banner and rise above the card, so the card leaves room above. */
-.la-po-gold{--po-hi:#fff6c2;--po-mid:#f3c544;--po-lo:#b9860f;--po-deep:#6f4a00;--po-glow:rgba(243,197,68,.35);}
-.la-po-silver{--po-hi:#ffffff;--po-mid:#cdd5de;--po-lo:#8793a1;--po-deep:#4a5461;--po-glow:rgba(205,213,222,.28);}
-.la-po-bronze{--po-hi:#f8cfa6;--po-mid:#cf8540;--po-lo:#8f5220;--po-deep:#55300f;--po-glow:rgba(207,133,64,.3);}
-.la-mu-hero.la-po{position:relative;margin-top:34px;padding-top:48px;border:1.5px solid var(--po-mid);box-shadow:0 10px 28px -14px var(--po-glow);}
-.la-po-banner{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:center;height:36px;
+.la-po-gold{--po-shine:#ffffff;--po-hi:#fff3b8;--po-mid:#ffcf3f;--po-lo:#c98a00;--po-deep:#6a4200;--po-glow:rgba(255,200,60,.45);}
+.la-po-silver{--po-shine:#ffffff;--po-hi:#f2f6fa;--po-mid:#c9d4df;--po-lo:#7c8b9c;--po-deep:#3d4856;--po-glow:rgba(200,214,228,.34);}
+.la-po-bronze{--po-shine:#fff1e0;--po-hi:#ffd6a8;--po-mid:#dc8a45;--po-lo:#95531f;--po-deep:#4e290a;--po-glow:rgba(220,138,69,.38);}
+.la-mu-hero.la-po{position:relative;margin-top:58px;padding-top:50px;border:1.5px solid var(--po-mid);box-shadow:0 0 0 1px var(--po-deep),0 12px 30px -14px var(--po-glow);}
+.la-po-banner{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:center;height:38px;
   border-radius:calc(var(--r-lg,16px) - 2px) calc(var(--r-lg,16px) - 2px) 0 0;
-  background:linear-gradient(180deg,var(--po-hi) 0%,var(--po-mid) 42%,var(--po-lo) 100%);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -1px 0 var(--po-deep);}
-.la-po-title{display:inline-flex;align-items:center;gap:10px;font-size:13px;font-weight:900;letter-spacing:.16em;text-transform:uppercase;
-  color:var(--po-deep);text-shadow:0 1px 0 rgba(255,255,255,.45);white-space:nowrap;}
-.la-po-rule{width:22px;height:2px;border-radius:2px;background:var(--po-deep);opacity:.45;}
-.la-po-trophy{position:absolute;bottom:-4px;width:51px;height:68px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.5));pointer-events:none;}
-.la-po-l{left:8px;} .la-po-r{right:8px;transform:scaleX(-1);}
-.la-po-svg{width:100%;height:100%;display:block;}
-.la-po-spark{position:absolute;width:9px;height:9px;color:#fff;opacity:.95;}
-.la-po-spark:nth-of-type(2){top:-4px;right:-7px;width:11px;height:11px;}
-.la-po-spark:nth-of-type(3){top:22px;left:-8px;width:7px;height:7px;opacity:.85;}
+  background:linear-gradient(180deg,var(--po-shine) 0%,var(--po-hi) 14%,var(--po-mid) 46%,var(--po-lo) 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.85),inset 0 -1px 0 var(--po-deep),inset 0 -5px 8px -4px var(--po-deep);}
+/* the gloss: a band of light across the metal, clipped to the bar so the trophies stay outside it */
+.la-po-banner::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(104deg,transparent 22%,rgba(255,255,255,.5) 34%,transparent 44%,transparent 62%,rgba(255,255,255,.28) 70%,transparent 78%);}
+.la-po-title{position:relative;display:inline-flex;align-items:center;gap:10px;max-width:calc(100% - 176px);font-size:13.5px;font-weight:900;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--po-deep);text-shadow:0 1px 0 rgba(255,255,255,.55);white-space:nowrap;overflow:hidden;}
+.la-po-rule{width:22px;height:2px;border-radius:2px;background:var(--po-deep);opacity:.5;flex:none;}
+.la-po-trophy{position:absolute;bottom:-5px;width:69px;height:92px;filter:drop-shadow(0 4px 5px rgba(0,0,0,.55));pointer-events:none;}
+.la-po-l{left:6px;} .la-po-r{right:6px;transform:scaleX(-1);}
+.la-po-svg{width:100%;height:100%;display:block;overflow:visible;}
+.la-po-spark{position:absolute;width:12px;height:12px;color:#fff;filter:drop-shadow(0 0 3px var(--po-mid));animation:la-po-twinkle 2.8s ease-in-out infinite;}
+.la-po-spark:nth-of-type(2){top:-7px;right:-9px;}
+.la-po-spark:nth-of-type(3){top:30px;left:-10px;width:8px;height:8px;animation-delay:.9s;}
+.la-po-spark:nth-of-type(4){top:8px;left:2px;width:6px;height:6px;animation-delay:1.7s;}
+@keyframes la-po-twinkle{0%,100%{opacity:.95;transform:scale(1);}50%{opacity:.35;transform:scale(.6);}}
+@media (prefers-reduced-motion:reduce){.la-po-spark{animation:none;}}
 @media (max-width:600px){
-  .la-po-banner{height:32px;}
-  .la-po-title{font-size:11.5px;letter-spacing:.13em;gap:7px;} .la-po-rule{width:14px;}
-  .la-po-trophy{width:40px;height:53px;bottom:-3px;} .la-po-l{left:5px;} .la-po-r{right:5px;}
-  .la-mu-hero.la-po{margin-top:28px;padding-top:42px;}
+  .la-po-banner{height:34px;}
+  .la-po-title{font-size:12px;letter-spacing:.13em;gap:7px;max-width:calc(100% - 132px);} .la-po-rule{width:12px;}
+  .la-po-trophy{width:54px;height:72px;bottom:-4px;} .la-po-l{left:3px;} .la-po-r{right:3px;}
+  .la-po-spark{width:10px;height:10px;} .la-po-spark:nth-of-type(2){top:-6px;right:-6px;}
+  .la-mu-hero.la-po{margin-top:44px;padding-top:44px;}
 }
