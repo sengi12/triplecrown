@@ -238,8 +238,8 @@ console.log('=== the round on the matchup card: bronze, silver, gold ===');
   const gold=app.banner(fin), silver=app.banner(sf), leg=app.banner(f2);
   chk(/la-po-banner la-po-gold/.test(gold) && />Championship</.test(gold) && (gold.match(/la-po-svg/g)||[]).length===2 && /la-po-spark/.test(gold), 'the gold banner: its name, a trophy at each end, and the sparkle');
   chk(/la-po-silver/.test(silver) && />Semi-Finals</.test(silver) && !/la-po-spark/.test(silver), 'silver has its own colours and no sparkle');
-  chk(/laPoG-gold/.test(gold) && /laPoG-silver/.test(silver) && !/laPoG-gold/.test(silver), 'each tier paints from its own gradient, so two rounds on one page cannot share a colour');
-  chk(app.trophy('football','gold')!==app.trophy('cup','gold') && /rotate\(-33\)/.test(app.trophy('football','gold')) && !/rotate\(/.test(app.trophy('cup','gold')), 'the title game\'s trophy is the football on its stand; the earlier rounds get the cup');
+  chk(/laPoB-gold/.test(gold) && /laPoG-silver/.test(silver) && !/laPo[A-Z]-gold/.test(silver) && !/laPo[A-Z]-silver/.test(gold), 'each tier paints from its own gradient, so two rounds on one page cannot share a colour');
+  chk(app.trophy('football','gold')!==app.trophy('cup','gold') && /rotate\(-44\)/.test(app.trophy('football','gold')) && !/rotate\(/.test(app.trophy('cup','gold')), 'the title game\'s trophy is the football on its stand; the earlier rounds get the cup');
   chk(/Championship · week 2 of 2/.test(leg), 'a two-week final says which week it is');
   chk(app.banner(null)==='', 'no round, no banner');
   // on the card itself
