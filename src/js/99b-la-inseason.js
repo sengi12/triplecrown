@@ -173,7 +173,7 @@ async function laFetchMatchups(week, silent){
     if(Array.isArray(rows) && rows.length){
       // BAFL: the category lines come from the week's stats, re-read on the same cadence.
       if(typeof laBaflActive==='function' && laBaflActive() && typeof laBaflWeekData==='function') laBaflWeekData(week);
-      const sig = rows.map(r=>`${r.roster_id}:${r.points}`).sort().join('|');
+      const sig = rows.map(r=>`${r.roster_id}:${r.points}`).sort().join('|') + '#' + laLiveClockSig(week);
       const prev = _laMu.byWeek[week];
       _laMu.byWeek[week] = { rows, fetchedAt: Date.now(), sig };
       // Re-render only when something actually moved (poll ticks would otherwise reset scroll).
@@ -284,6 +284,11 @@ function laGameInfo(team, wk){
 }
 // Has this team's game for the week kicked off (ET kickoff vs now)? null = unknown.
 function laGameStarted(team, wk){
+  const t=laKickoffAt(team, wk);
+  return t==null ? null : Date.now()>=t;
+}
+// The instant a team's game kicks off, or null when the schedule does not say.
+function laKickoffAt(team, wk){
   const g=laGameInfo(team, wk);
   if(!g || g.bye || !g.date) return null;
   try{
@@ -293,8 +298,55 @@ function laGameStarted(team, wk){
     const [y,mo,d]=g.date.split('-').map(Number);
     const off=(mo>=11||mo<=3)?5:4;   // EST Nov–Mar, EDT otherwise (close enough for "has it started")
     const t=Date.UTC(y,mo-1,d,h+off,mi,0);
-    return Date.now()>=t;
+    return Number.isFinite(t) ? t : null;
   }catch(e){ return null; }
+}
+// How much of a team's game is still to be played: {left, live}, left running from 1 (not
+// kicked off) to 0 (over). A projection is for the whole game, so a man two minutes into the
+// first quarter has nearly all of his still ahead of him. Counting him as played from the
+// kickoff dropped his whole projection out of his side's total, and out of the win bar, for
+// the three hours his game was on. The scoreboard's quarter and clock say where the game is
+// (overtime counts as played out: the projection has nothing to say about it); until the
+// scoreboard is in, the time since kickoff over a game's usual length stands in for it.
+const LA_GAME_MS = 3.2*60*60*1000;
+function laGameLeft(team, wk){
+  const code=String(team||'').toUpperCase();
+  let g=null;
+  try{
+    if(code && typeof tcBoardWeek==='function' && typeof tcWeekBoard==='function' && Number(wk)===tcBoardWeek()){ const b=tcWeekBoard(); g=(b&&b[code])||null; }
+  }catch(e){}
+  if(g){
+    if(g.state==='post') return {left:0, live:false};
+    if(g.state==='pre') return {left:1, live:false};
+    if(g.state==='in' && g.period && typeof laSwingGameFrac==='function') return {left:1-laSwingGameFrac(g.period, g.clock), live:true};
+  }
+  const at=laKickoffAt(team, wk);
+  if(at==null) return null;
+  const el=Date.now()-at;
+  if(el<0) return {left:1, live:false};
+  if(el>=LA_GAME_MS) return {left:0, live:false};
+  return {left:1-el/LA_GAME_MS, live:true};
+}
+// One starter's share of his projection still to come. `cur` is the league's current week (an
+// earlier week is over); with no schedule to go by, points on the board mean he has played.
+function laStarterLeft(team, wk, cur, pts){
+  if(wk<cur) return {left:0, live:false};
+  return laGameLeft(team, wk) || ((pts||0)>0 ? {left:0, live:false} : {left:1, live:false});
+}
+// What is left for a side, in words: "3 playing · 6 to play · 151.2 left".
+function laLeftText(S, doneText){
+  if(!S.ytp) return doneText;
+  const wait=S.ytp-(S.live||0);
+  return [S.live?`${S.live} playing`:'', wait?`${wait} to play`:'', `${S.rem.toFixed(1)} left`].filter(Boolean).join(' · ');
+}
+// The games in progress, by how far along each is (a twentieth of a game at a time): the score
+// poll redraws the card when this moves, so a projection drains with the clock between scores.
+function laLiveClockSig(wk){
+  try{
+    if(typeof tcBoardWeek!=='function' || typeof tcWeekBoard!=='function' || Number(wk)!==tcBoardWeek()) return '';
+    const b=tcWeekBoard()||{};
+    return Object.keys(b).filter(c=>b[c].state==='in').sort().map(c=>`${c}${Math.round(20*laGameLeft(c, wk).left)}`).join('');
+  }catch(e){ return ''; }
 }
 function laGameLineHTML(p, wk, dvp){
   const g=laGameInfo(p.team, wk);
@@ -508,16 +560,18 @@ function laMatchupView(s){
   const summarize=(row)=>{
     const t=teamBy[row.roster_id]||{};
     const starters=row.starters||[], pts=row.starters_points||[];
-    let proj=0, rem=0, ytp=0;
+    // ytp: starters not finished; live: those of them whose game is on now
+    let proj=0, rem=0, ytp=0, live=0;
     starters.forEach((pid,i)=>{
       if(!pid||pid==='0') return;
       const p=_laPidMeta(meta,pid); const pr=projOf(pid); proj+=pr;
-      const started=laGameStarted(p.team, wk);
-      const played = started===true || (started===null && (pts[i]||0)>0) || wk<cur;
-      if(!played){ rem+=pr; ytp++; }
+      const g=laStarterLeft(p.team, wk, cur, pts[i]);
+      rem+=pr*g.left;
+      if(g.live) live++;
+      if(g.live || g.left>0) ytp++;
     });
     return {t, row, name:t.teamName||`Roster ${row.roster_id}`, rec:`${t.wins!=null?t.wins:'–'}-${t.losses!=null?t.losses:'–'}`,
-      pts:Number(row.points||0), proj, rem, ytp, n:starters.filter(x=>x&&x!=='0').length};
+      pts:Number(row.points||0), proj, rem, ytp, live, n:starters.filter(x=>x&&x!=='0').length};
   };
   // One hero for every league format: avatars, names, records, the big number with its
   // projection under it, then ONE win-probability track across both sides (the BAFL app's
@@ -539,8 +593,11 @@ function laMatchupView(s){
     const a=laAdjWeekProj(p,wk,pm,dvp);
     // an earlier season: the club he was on that week (blank until the week's feed is in)
     const tmTxt = a.past ? (a.team || (a.loaded ? (p.pos==='DEF' ? (p.team||'') : '—') : '…')) : (p.team||'FA');
-    const started=laGameStarted(p.team, wk);
-    const played = started===true || (started===null && (pts||0)>0) || wk<cur;
+    // his game: not kicked off (a dash and his projection), on now (his points, and what he
+    // is on course for: those points plus the unplayed share of his projection), or over
+    const g=laStarterLeft(p.team, wk, cur, pts);
+    const played = g.live || g.left<=0;
+    const projTxt = a.bye ? 'BYE' : (a.past && a.slp==null) ? '–' : (g.live ? (Number(pts||0)+a.adj*g.left).toFixed(2) : a.adj.toFixed(2));
     return `<div class="la-mu-p la-mu-p-${side}">
       <span class="clickable-player la-mu-hs" onclick="${pcardOnclick(p.id||p.name,p.pos,p.team||'')}">${laPlayerImg(p,'la-mu-hsimg')}</span>
       <div class="la-mu-pinfo">${laNameHTML(p)}
@@ -548,7 +605,7 @@ function laMatchupView(s){
         <div class="la-mu-pgame${a.past?' la-mu-pgame-past':''}">${a.past ? laPastGameLineHTML(past, laPastWeekRow(past, wk, p), wk) : laGameLineHTML(p, wk, dvp)}</div></div>
       ${bafl
         ? `<div class="la-mu-ppts la-bafl-ppts">${laBaflLinesHTML(p, wk, a)}</div>`
-        : `<div class="la-mu-ppts ${played?'':'la-mu-ppts-pre'}"><b>${played?(pts!=null?pts:0).toFixed(2):'–'}</b><span class="la-mu-pproj">${a.bye?'BYE':(a.past && a.slp==null)?'–':a.adj.toFixed(2)}</span></div>`}
+        : `<div class="la-mu-ppts ${played?'':'la-mu-ppts-pre'}"><b>${played?(pts!=null?pts:0).toFixed(2):'–'}</b><span class="la-mu-pproj${g.live?' la-mu-pproj-live':''}"${g.live?` title="On course for ${projTxt}: his points so far plus the unplayed share of his ${a.adj.toFixed(2)} projection"`:''}>${projTxt}</span></div>`}
     </div>`;
   };
   const slotLabels=laSlotLabels(s.rosterPositions);
@@ -607,8 +664,8 @@ function laMatchupView(s){
       const wpA=laWinProb(A.pts,A.rem,B.pts,B.rem);
       const decided = A.ytp===0 && B.ytp===0;
       const p1 = decided ? (A.pts>B.pts?1:A.pts<B.pts?0:.5) : wpA;
-      Object.assign(A, {big:A.pts.toFixed(2), sub:past ? (A.proj>0?`was proj ${A.proj.toFixed(1)}`:'') : `proj ${(A.pts+A.rem).toFixed(1)}`, ytpText:A.ytp?`${A.ytp} to play · ${A.rem.toFixed(1)} left`:(past?'final':'all players done')});
-      Object.assign(B, {big:B.pts.toFixed(2), sub:past ? (B.proj>0?`was proj ${B.proj.toFixed(1)}`:'') : `proj ${(B.pts+B.rem).toFixed(1)}`, ytpText:B.ytp?`${B.ytp} to play · ${B.rem.toFixed(1)} left`:(past?'final':'all players done')});
+      Object.assign(A, {big:A.pts.toFixed(2), sub:past ? (A.proj>0?`was proj ${A.proj.toFixed(1)}`:'') : `proj ${(A.pts+A.rem).toFixed(1)}`, ytpText:laLeftText(A, past?'final':'all players done')});
+      Object.assign(B, {big:B.pts.toFixed(2), sub:past ? (B.proj>0?`was proj ${B.proj.toFixed(1)}`:'') : `proj ${(B.pts+B.rem).toFixed(1)}`, ytpText:laLeftText(B, past?'final':'all players done')});
       heroDecided=decided;
       fscore=heroHTML(A, B, p1, decided);
     }

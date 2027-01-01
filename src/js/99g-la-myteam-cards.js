@@ -288,9 +288,9 @@ function laThisWeekStripHTML(s, mineEng){
     let proj=0, rem=0, ytp=0;
     starters.forEach((pid,i)=>{ if(!pid||pid==='0') return;
       const p=_laPidMeta(meta,pid); const pr=laAdjWeekProj(p,wk,pm,dvp).adj||0; proj+=pr;
-      const started=(typeof laGameStarted==='function')?laGameStarted(p.team, wk):null;
-      const played = started===true || (started===null && (pts[i]||0)>0) || wk<cur;
-      if(!played){ rem+=pr; ytp++; } });
+      const g=laStarterLeft(p.team, wk, cur, pts[i]);
+      rem+=pr*g.left;
+      if(g.live || g.left>0) ytp++; });
     return {t, pts:Number(row.points||0), proj, rem, ytp, rec:`${t.wins!=null?t.wins:'–'}-${t.losses!=null?t.losses:'–'}`};
   };
   const A=side(myRow), B=oppRow?side(oppRow):null;

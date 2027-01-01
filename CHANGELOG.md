@@ -8,6 +8,7 @@ Open work lives in [TODO.md](TODO.md).
 
 ## 2026-12-31
 
+- fix(leagues): a game in progress is not a game played — the matchup cards counted a starter as done the moment his game kicked off, so his whole projection fell out of his side's total and out of the win bar for the three hours the game was on (the bar read 47% while the chart under it read 69%). What is left is now each starter's projection times the share of his game still to play, off the scoreboard's quarter and clock; the card says who is playing, and a man on the field shows what he is on course for.
 - fix(leagues): the season picker keeps the way forward — after a reload on an earlier season the re-sync rebuilt the list of seasons backward from that year and the later ones were gone. The list now outlives the re-sync and is saved with the session, and a picker that had already lost its later seasons finds them again through the account's own leagues.
 - feat(leagues): a playoff matchup wears its round — a bronze banner for the early rounds, silver for the semi-finals, gold for the championship, with a trophy at each end (a cup, and for the title game a football on its stand). Sleeper's bracket decides which games are on the title path, so the 3rd-place game played the same week stays plain.
 

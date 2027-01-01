@@ -25,9 +25,9 @@ function laChopSummarize(s, row, wk, ctx){
   (row.starters||[]).forEach((pid,i)=>{
     if(!pid||pid==='0') return;
     const p=_laPidMeta(ctx.meta,pid); const a=laAdjWeekProj(p,wk,ctx.pm,ctx.dvp);
-    const started=laGameStarted(p.team, wk);
-    const played = started===true || (started===null && (pts[i]||0)>0) || wk<ctx.cur;
-    if(!played){ rem+=a.adj; ytp++; }
+    const g=laStarterLeft(p.team, wk, ctx.cur, pts[i]);
+    rem+=a.adj*g.left;
+    if(g.live || g.left>0) ytp++;
   });
   return { rosterId:row.roster_id, t, name:t.teamName||`Roster ${row.roster_id}`, pts:Number(row.points||0), rem, ytp, n:starters.length, proj:Number(row.points||0)+rem };
 }
