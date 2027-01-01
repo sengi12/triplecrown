@@ -39,13 +39,13 @@
       "last": 1798661681
     },
     "inseason": {
-      "at": "2027-01-01T10:12:07Z",
-      "last": 1798798133
+      "at": "2027-01-01T12:11:51Z",
+      "last": 1798805322
     },
     "ktc": {
       "at": "2026-08-22T18:54:17Z",
-      "attempt": 1798798133,
-      "attempt_at": "2027-01-01T10:12:07Z",
+      "attempt": 1798805322,
+      "attempt_at": "2027-01-01T12:11:51Z",
       "last": 1787424203
     },
     "nflverse": {
@@ -69,13 +69,13 @@
       "last": 1798522656
     }
   },
-  "updated_at": "2027-01-01T10:12:07Z",
+  "updated_at": "2027-01-01T12:11:51Z",
   "upstream_inseason": {
     "ftn_charting": "2026-12-30 09:01:04 EST",
     "nextgen_stats": "2027-01-01 02:01:04 EST",
     "pbp": "2027-01-01 05:02:33 EST",
-    "pfr_advstats": "2027-01-01 01:01:39 EST",
-    "snap_counts": "2026-12-29 07:01:13 EST"
+    "pfr_advstats": "2027-01-01 07:01:45 EST",
+    "snap_counts": "2027-01-01 07:01:01 EST"
   },
   "upstream_roster_moves": {
     "draft_picks": "2026-12-30 00:03:12 EST",
