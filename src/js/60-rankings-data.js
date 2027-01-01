@@ -534,6 +534,22 @@ function _foldPlayerStints(list){
   list.length=0; kept.forEach(p=>list.push(p));
   return list;
 }
+// The same list WITHOUT the copy, for callers that only read it. buildPlayerList() hands every
+// caller its own copy of all ~600 rows so a caller may sort and annotate freely, and that copy
+// is the whole cost of a cache hit. A league-rank chip asks for the list just to learn whether
+// it has changed; a Receiving page draws dozens of chips, and was copying the league dozens of
+// times per render (70% of the page's build). Treat what this returns as frozen: never sort,
+// push to or write on it.
+function buildPlayerListShared(){
+  const hit = (_buildPlayerCache.list
+    && _buildPlayerCache.userProjRef===userProj
+    && _buildPlayerCache.activeSeason===activeSeason
+    && _buildPlayerCache.rankFormat===rankFormat
+    && _buildPlayerCache.scoringSig===buildPlayerScoringSig()
+    && _buildPlayerCache.shapeSig===buildPlayerShapeSig());
+  if(!hit) buildPlayerList();
+  return _buildPlayerCache.list || [];
+}
 function buildPlayerList(){
   const scoringSig = buildPlayerScoringSig();
   const shapeSig = buildPlayerShapeSig();

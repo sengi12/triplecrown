@@ -90,7 +90,9 @@ function _lgPool(){
     if(typeof fetchWeekStats==='function' && typeof sleeperFetch==='function') ensureLeagueWindowPool(win.season, win.weeks);
     return [];   // blank chips until the window's pool lands
   }
-  return (typeof buildPlayerList==='function')?buildPlayerList():[];
+  // read-only from here down (the distributions are built off it, never written to), so the
+  // shared list serves: no copy of the league per chip
+  return (typeof buildPlayerListShared==='function') ? buildPlayerListShared() : ((typeof buildPlayerList==='function')?buildPlayerList():[]);
 }
 function _lgPosMatch(p, posSel){ return !posSel ? true : (Array.isArray(posSel) ? posSel.indexOf(p.pos)>=0 : p.pos===posSel); }
 function _lgPosKey(posSel){ return Array.isArray(posSel)?posSel.join('+'):(posSel||'*'); }
