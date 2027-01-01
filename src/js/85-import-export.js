@@ -648,6 +648,9 @@ function syncAppChrome(){
   // On a phone the bottom bar is the nav, so the whole top header is dead weight in the
   // League Analyzer and the Game Center — drop it there (CSS hides it only on phones).
   setCls(document.body, 'tc-noheader', inLeague || inGames);
+  // Rankings is a wide table: at tablet and small-laptop widths its layout trades the side
+  // rails for columns (CSS, keyed on this class).
+  setCls(document.body, 'tc-rank-view', inRankings);
   // The Game Center is a view now; its legacy slide-up sheet must stay closed everywhere else,
   // or it pops over the projections page / duplicates the leaders panel.
   if(!inGames && typeof _gcm!=='undefined' && _gcm && _gcm.open!=='closed'){
