@@ -299,6 +299,7 @@ run_js_test test_pace_baseline  "Kickoff snapshot: freeze-once, wrong-year/refer
 run_js_test test_pace_view      "Pace view: stint summing, badge thresholds, index vs frozen baseline, cache key varies by mode+epoch"
 run_js_test test_la_inseason    "LA in-season tabs: season gating, matchup pairing + featured card, ESPN empty state, poll gating"
 run_js_test test_player_list_shared "League-rank chips read the cached player list uncopied: no copy of the league per chip or per page, same data, same refresh signals"
+run_js_test test_rank_fit "Rankings board fits the screen (no page scroll, no dead strip), one-row header, FPTS shown when sorted by it, phones reveal a screenful first"
 run_js_test test_la_live_left   "LA matchup cards: a game in progress keeps the unplayed share of its projections (quarter + clock off the scoreboard, kickoff time without it)"
 run_js_test test_la_swing       "LA matchup swing chart: plays replayed into a win-chance line (game fraction, projections shrinking as games run, finals snapping to Sleeper totals, the swings pinned by player), the windows of the weekend, the SVG + recap, loading states"
 run_js_test test_la_dvp_lineup  "DvP fppg under league scoring + rank direction; lineup adjustment clamps and degradation"

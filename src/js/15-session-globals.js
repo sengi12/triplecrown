@@ -311,14 +311,22 @@ function rankColOrder(){
   if(ei>0){ out.splice(ei,1); out.unshift('ecr'); }
   return out;
 }
+// One exception to the defaults: once the season is under way the board is ORDERED by FPTS
+// (rankDefaultSortKey), and a board sorted by a column it does not show reads as random —
+// every quarterback on top, no number saying why. So FPTS stays visible then, until the
+// user makes an explicit choice of their own (any saved `hidden` array is still exact).
+function rankColDefaultHidden(){
+  const fptsBoard = (typeof rankDefaultSortKey==='function') && rankDefaultSortKey()==='fpts';
+  return fptsBoard ? RANK_COL_DEFAULT_HIDDEN.filter(k=>k!=='fpts') : RANK_COL_DEFAULT_HIDDEN;
+}
 function rankColHidden(){
-  const h=(rankColPrefs && Array.isArray(rankColPrefs.hidden)) ? rankColPrefs.hidden : RANK_COL_DEFAULT_HIDDEN;
+  const h=(rankColPrefs && Array.isArray(rankColPrefs.hidden)) ? rankColPrefs.hidden : rankColDefaultHidden();
   return new Set(h.filter(k=>!RANK_COL_LOCKED[k]));
 }
 function rankColPrefsCustomized(){
   if(!rankColPrefs) return false;
   if(Array.isArray(rankColPrefs.hidden)
-     && rankColPrefs.hidden.slice().sort().join()!==RANK_COL_DEFAULT_HIDDEN.slice().sort().join()) return true;
+     && rankColPrefs.hidden.slice().sort().join()!==rankColDefaultHidden().slice().sort().join()) return true;
   if(Array.isArray(rankColPrefs.advOrder) && rankColPrefs.advOrder.length) return true;
   return !!rankColPrefs.order && rankColOrder().join()!==RANK_COL_CANON.join();
 }

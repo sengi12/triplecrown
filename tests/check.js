@@ -2170,14 +2170,22 @@ function rankColOrder(){
   if(ei>0){ out.splice(ei,1); out.unshift('ecr'); }
   return out;
 }
+// One exception to the defaults: once the season is under way the board is ORDERED by FPTS
+// (rankDefaultSortKey), and a board sorted by a column it does not show reads as random —
+// every quarterback on top, no number saying why. So FPTS stays visible then, until the
+// user makes an explicit choice of their own (any saved `hidden` array is still exact).
+function rankColDefaultHidden(){
+  const fptsBoard = (typeof rankDefaultSortKey==='function') && rankDefaultSortKey()==='fpts';
+  return fptsBoard ? RANK_COL_DEFAULT_HIDDEN.filter(k=>k!=='fpts') : RANK_COL_DEFAULT_HIDDEN;
+}
 function rankColHidden(){
-  const h=(rankColPrefs && Array.isArray(rankColPrefs.hidden)) ? rankColPrefs.hidden : RANK_COL_DEFAULT_HIDDEN;
+  const h=(rankColPrefs && Array.isArray(rankColPrefs.hidden)) ? rankColPrefs.hidden : rankColDefaultHidden();
   return new Set(h.filter(k=>!RANK_COL_LOCKED[k]));
 }
 function rankColPrefsCustomized(){
   if(!rankColPrefs) return false;
   if(Array.isArray(rankColPrefs.hidden)
-     && rankColPrefs.hidden.slice().sort().join()!==RANK_COL_DEFAULT_HIDDEN.slice().sort().join()) return true;
+     && rankColPrefs.hidden.slice().sort().join()!==rankColDefaultHidden().slice().sort().join()) return true;
   if(Array.isArray(rankColPrefs.advOrder) && rankColPrefs.advOrder.length) return true;
   return !!rankColPrefs.order && rankColOrder().join()!==RANK_COL_CANON.join();
 }
@@ -26386,8 +26394,13 @@ let _rankingsPrewarmQueued = false;
 // the first slice synchronously, then append the remaining rows into the live <tbody> over
 // successive frames. They land below the fold, so nothing visibly "loads" — the page is
 // just interactive immediately, and there is exactly one chrome parse per render.
-const RANKINGS_STREAM_FIRST = 180;   // rows in the synchronous first paint
-const RANKINGS_STREAM_SLICE = 250;   // rows appended per subsequent frame
+// Sizes: a phone shows about 15 rows, so the first paint only has to cover a screen and a
+// fling. It used to be 180 rows + 250 a frame, and on a 4x-throttled phone the browser then
+// spent ~0.75s laying out and painting rows nobody could see before the tap showed anything
+// (the two pinned columns make every row two extra paint layers). 60 + 80 a frame puts the
+// sorted board on screen in ~0.4s instead of ~1.0s, and no single frame blocks for long.
+const RANKINGS_STREAM_FIRST = 60;    // rows in the synchronous first paint
+const RANKINGS_STREAM_SLICE = 80;    // rows appended per subsequent frame
 let _rankingsStreamToken = 0;        // bumped by every render; abandons stale streams
 let _rankingsStreamPending = false;  // a stream is currently appending rows
 let _rankingsScrollTargetY = null;   // deep WINDOW scroll restore that needs more rows to exist
@@ -26396,6 +26409,89 @@ let _rankingsScrollTargetWrapY = null; // same, for the .rank-table-wrap scrolle
 function _rankingsRaf(fn){
   if(typeof window!=='undefined' && window.requestAnimationFrame) window.requestAnimationFrame(fn);
   else setTimeout(fn, 16);
+}
+
+// ── Fit the board to the screen ─────────────────────────────────────────────
+// The board scrolls inside .rank-table-wrap (it has to: the header row and the two pinned
+// columns are sticky against it). Its height used to be `100dvh - 320px`, a guess at how
+// much chrome sits around it. The guess was wrong everywhere: on a phone the page itself
+// still scrolled ~130px before the board did (two scrollers fighting) and then showed a
+// dead strip above the tab bar; on a desktop it left ~90px of nothing under the card.
+// Measure instead: the wrap gets exactly the room between its own top and the bottom of
+// the screen, minus whatever the page still draws below it. One scroller, no dead space.
+const RANK_FIT_MIN = 220;            // never squeeze the board below ~5 rows (landscape phones)
+let _rankFitLast = 0;                // last fitted height, px (the swipe preview borrows it)
+let _rankFitRO = null;
+let _rankFitQueued = false;
+let _rankFitBound = false;
+// Pure: room for the wrap given where it starts and what has to fit underneath it.
+function rankFitHeight(viewH, wrapTop, below){
+  const room = Math.floor((+viewH||0) - (+wrapTop||0) - (+below||0));
+  return Math.max(RANK_FIT_MIN, room);
+}
+function rankFitTable(){
+  if(typeof document==='undefined' || typeof window==='undefined') return;
+  try{
+    const content = document.getElementById('content');
+    const wrap = document.querySelector('#content .rank-main-card .rank-table-wrap');
+    if(!content || !wrap || typeof wrap.getBoundingClientRect!=='function' || typeof window.getComputedStyle!=='function') return;
+    const px = (el, prop)=>{ const v = parseFloat(window.getComputedStyle(el)[prop]); return Number.isFinite(v) ? v : 0; };
+    const wr = wrap.getBoundingClientRect();
+    if(!(wr.width>0)) return;          // not laid out (hidden view)
+    const last = content.lastElementChild || wrap;
+    // What the page still draws under the board: the card's bottom edge, any later block,
+    // and the page gutter (on phones that gutter is the room reserved for the tab bar).
+    let below = Math.max(0, last.getBoundingClientRect().bottom - wr.bottom) + px(last,'marginBottom') + px(content,'paddingBottom');
+    let h;
+    if(_rankingsMobileNarrow()){
+      // Phones: the document scrolls. Size the board so the document is exactly one screen.
+      below += px(document.body,'paddingBottom');
+      h = rankFitHeight(window.innerHeight, wr.top + (window.scrollY||0), below);
+    } else {
+      // Desktop shell: .content is the scroller and is already sized to the window.
+      const cr = content.getBoundingClientRect();
+      h = rankFitHeight(content.clientHeight, wr.top - cr.top + (content.scrollTop||0), below);
+    }
+    _rankFitLast = h;
+    const v = h+'px';
+    // Inline on the wrap, NOT a custom property on an ancestor: that would restyle all
+    // ~9k cells underneath it every time the number changed.
+    if(wrap.style.maxHeight!==v) wrap.style.maxHeight = v;
+  }catch(e){}
+}
+function _rankFitSoon(){
+  if(_rankFitQueued) return;
+  _rankFitQueued = true;
+  _rankingsRaf(()=>{ _rankFitQueued = false; rankFitTable(); });
+}
+// Called at the end of every render: fit now (before the first paint, so the board never
+// flashes at the wrong height), then keep it fitted while anything above it changes size —
+// the scoring panel or the filter row opening, the team picker unfolding on a phone, a
+// rotation, the draft bar appearing.
+function rankFitWatch(){
+  if(typeof document==='undefined' || typeof window==='undefined') return;
+  rankFitTable();
+  try{
+    if(!_rankFitBound && typeof window.addEventListener==='function'){
+      _rankFitBound = true;
+      window.addEventListener('resize', _rankFitSoon);
+      window.addEventListener('orientationchange', _rankFitSoon);
+    }
+    if(typeof ResizeObserver!=='function') return;
+    const content = document.getElementById('content');
+    if(!content || !content.children) return;
+    if(!_rankFitRO) _rankFitRO = new ResizeObserver(_rankFitSoon);
+    _rankFitRO.disconnect();
+    const watch = [content];
+    Array.from(content.children).forEach(el=>{
+      if(el.classList && el.classList.contains('rank-main-card')){
+        Array.from(el.children).forEach(c=>{ if(!(c.classList && c.classList.contains('rank-table-wrap'))) watch.push(c); });
+      } else watch.push(el);
+    });
+    ['sidebar','seasonBar'].forEach(id=>{ const el=document.getElementById(id); if(el) watch.push(el); });
+    const hd = document.querySelector('.header'); if(hd) watch.push(hd);
+    watch.forEach(el=>{ try{ _rankFitRO.observe(el); }catch(e){} });
+  }catch(e){}
 }
 
 function _rankingsStreamRows(token, chunks, onDone){
@@ -26638,6 +26734,7 @@ function renderRankings(){
     }
     // Cached HTML is always pristine — re-augment it if the column editor is open.
     if(typeof rankColEditAugment==='function' && typeof rankColEditActive!=='undefined' && rankColEditActive) rankColEditAugment();
+    rankFitWatch();
     if(_rkDebug){
       const dt = (_rkNow()-_rkT0).toFixed(1);
       try{ console.info(`[rankings-latency] cache-hit total=${dt}ms stream=${split?1:0}`); }catch(_e){}
@@ -27139,9 +27236,13 @@ function renderRankings(){
     ${teamScoped ? `${teamHeader}<div class="phase-tabs la-icon-tabs">${tabBar()}</div>` : ''}
     <div class="rankings-scope-bar">
       ${teamScoped
-        ? `<span class="scope-title">${currentTeam} Rankings</span><span class="scope-sub">this team only</span>
-           <button class="btn btn-ghost btn-sm" style="margin-left:auto" onclick="showFullRankings()">View full league →</button>`
-        : `<span class="scope-title">Full League Rankings</span><span class="scope-sub">all ${all.length} players</span>`}
+        ? `<span class="scope-title">${currentTeam} Rankings</span><span class="scope-sub">this team only</span>`
+        : `<span class="scope-title">Full League Rankings</span>`}
+      <span id="rankPlayerCount" data-default-label="${escAttr(`${view.length} players`)}" class="rank-count">${view.length} players</span>
+      <button class="scope-scoring ${scoringPanelOpen?'active':''}" onclick="toggleScoringPanel()" title="Show / hide scoring settings" aria-label="Scoring settings">
+        <span class="scope-scoring-lbl">Scoring</span><span class="scope-scoring-sum">${scoringSummary()}</span><span class="scoring-caret">\u25b8</span>
+      </button>
+      ${teamScoped ? `<button class="btn btn-ghost btn-sm scope-full" onclick="showFullRankings()" title="View the full league board">Full league →</button>` : ''}
     </div>
     <div class="card card-flush scoring-card ${scoringPanelOpen?'open':''}" style="margin-bottom:12px">
       <div class="scoring-head" onclick="toggleScoringPanel()" title="Show / hide scoring settings">
@@ -27206,7 +27307,6 @@ function renderRankings(){
           </div>
           ${liveDeltaToggle}
           <button class="btn btn-ghost btn-sm rank-filters-toggle ${rankFiltersOpen?'active':''}" onclick="toggleRankFilters()" title="League, scoring, stat views &amp; filters" aria-label="Menu">${TC_ICON("menu")}</button>
-          <span id="rankPlayerCount" data-default-label="${escAttr(`${view.length} players`)}" class="rank-count">${view.length} players</span>
           ${vonaAvail?`<span class="rank-fade-key" title="From the availability model: under a 25% chance they last until your next pick">dimmed = likely gone before your pick</span>`:''}
         </div>
         <div class="rank-toolbar-row rank-filters ${rankFiltersOpen?'open':''}">
@@ -27271,6 +27371,7 @@ function renderRankings(){
   rankingsUpdateReplacementLine();
   // A hide/reorder re-render happens WITH the editor still open — put its ✕ badges back.
   if(typeof rankColEditAugment==='function' && typeof rankColEditActive!=='undefined' && rankColEditActive) rankColEditAugment();
+  rankFitWatch();
   const tDomDone = _rkNow();
   // A team-scoped board renders "Loading head coach…" / no record until those async fetches
   // land — and their completion re-renders into the SAME cache key. Never cache the pending
@@ -27533,7 +27634,7 @@ function rankingsUpdateReplacementLine(){
   const rows=[];
   tbody.querySelectorAll('tr').forEach(r=>{
     if(r.classList.contains('rank-pickline') || r.classList.contains('rank-replacement-line')) return;
-    if(r.style && r.style.display==='none') return;
+    if(r.style && r.style.display==='none' && !r._rankPend) return;   // queued reveals count as shown
     rows.push(r);
   });
   const flags=rows.map(r=>r.getAttribute('data-rank-vor')==='1');
@@ -27545,6 +27646,32 @@ function rankingsUpdateReplacementLine(){
   const cols=(rows[0] && rows[0].children) ? rows[0].children.length : 12;
   el.innerHTML=`<td colspan="${cols}"><span class="rank-repl-lbl">▼ replacement level · ${posF}${startable+1} (${(VOR_BASELINE[posF]||0).toFixed(0)} pts) — players below are roughly free on waivers</span></td>`;
   try{ tbody.insertBefore(el, rows[at]); }catch(e){ kill(el); }
+}
+
+const RANK_REVEAL_FIRST = 60;        // matching rows shown in the tap's own frame
+const RANK_REVEAL_SLICE = 90;        // rows revealed per frame after that
+let _rankRevealToken = 0;
+function _rankRevealChunked(){
+  return _rankingsMobileNarrow() && typeof window!=='undefined' && typeof window.requestAnimationFrame==='function';
+}
+// Rows the first frame has to contain: a screenful, or — when the board is scrolled deep —
+// enough to keep the scroll position meaningful instead of snapping back to the top.
+function _rankRevealFirstCount(){
+  let n = RANK_REVEAL_FIRST;
+  try{
+    const wrap = document.querySelector('#content .rank-table-wrap');
+    const deep = wrap ? (+wrap.scrollTop||0) + (+wrap.clientHeight||0) : 0;
+    if(deep>0) n = Math.max(n, Math.ceil(deep/28) + 10);   // 28px: shorter than any row
+  }catch(e){}
+  return n;
+}
+function _rankRevealRows(token, rows){
+  const step = ()=>{
+    if(token!==_rankRevealToken) return;        // a newer filter pass owns the rows now
+    rows.splice(0, RANK_REVEAL_SLICE).forEach(r=>{ r._rankPend = 0; if(r.style) r.style.display = ''; });
+    if(rows.length) window.requestAnimationFrame(step);
+  };
+  window.requestAnimationFrame(step);
 }
 
 function applyRankingsFiltersInPlace(){
@@ -27562,6 +27689,17 @@ function applyRankingsFiltersInPlace(){
   // ROOKIES overlays the position filter — both can be active at once.
   const rkF = !!(_onAllBoard && rankRookiesOnly);
   let shown = 0;
+  // Un-hiding is the expensive direction: going from WR back to ALL (or clearing a search)
+  // makes the browser lay out and paint ~400 rows in one go, ~0.7s on a 4x-throttled phone
+  // before the tap shows anything. On phones, when a pass would un-hide a lot of rows, show
+  // only the top of the new board now and bring the rest in over the next frames, in order —
+  // exactly like the row stream after a render. (Un-hiding rows BETWEEN ones already on
+  // screen shifts every row below them, which costs as much as drawing them, so the first
+  // frame is the top screenful and nothing else.) Narrowing the board is never deferred.
+  const token = ++_rankRevealToken;             // abandons a reveal still in flight
+  const later = [];
+  const verdicts = [];
+  let hiddenMatches = 0;
   const rows = tbody.querySelectorAll('tr');
   rows.forEach((row)=>{
     if(row.classList.contains('rank-replacement-line')) return;   // repositioned below, not filtered
@@ -27587,9 +27725,17 @@ function applyRankingsFiltersInPlace(){
     }
     const matchRk = !rkF || row.getAttribute('data-rank-rk')==='1';
     const match = matchSearch && matchMin && matchPos && matchRk;
-    row.style.display = match ? '' : 'none';
-    if(match) shown++;
+    if(match){ shown++; if(row.style.display==='none') hiddenMatches++; }
+    verdicts.push(row, match);
   });
+  const chunked = hiddenMatches>RANK_REVEAL_SLICE && _rankRevealChunked();
+  const first = chunked ? _rankRevealFirstCount() : Infinity;
+  for(let i=0, n=0; i<verdicts.length; i+=2){
+    const row = verdicts[i], match = verdicts[i+1];
+    if(match && ++n>first){ row._rankPend = 1; row.style.display = 'none'; later.push(row); }
+    else { row._rankPend = 0; row.style.display = match ? '' : 'none'; }
+  }
+  if(later.length) _rankRevealRows(token, later);
   const countEl = document.getElementById('rankPlayerCount');
   if(countEl){
     const def = String(countEl.getAttribute('data-default-label')||'').trim();
@@ -27742,7 +27888,13 @@ function toggleScoringPanel(){
   // hide this panel. Both header variants live in the DOM and are swapped by CSS, so a class
   // flip (~0.1ms) is all that's needed. Bonus: in-progress edits survive a collapse/expand.
   const card = document.querySelector('.scoring-card');
-  if(card) card.classList.toggle('open', scoringPanelOpen);
+  if(card){
+    card.classList.toggle('open', scoringPanelOpen);
+    // The panel is hidden outright while closed; its chip in the title row carries the state.
+    const chip = document.querySelector('.scope-scoring');
+    if(chip && chip.classList) chip.classList.toggle('active', scoringPanelOpen);
+    if(typeof rankFitTable==='function') rankFitTable();   // the board gives up / takes back the room
+  }
   else renderRankings();      // not mounted (e.g. another phase) → fall back
   saveSession();              // already debounced
 }
@@ -29920,6 +30072,9 @@ function syncAppChrome(){
   // On a phone the bottom bar is the nav, so the whole top header is dead weight in the
   // League Analyzer and the Game Center — drop it there (CSS hides it only on phones).
   setCls(document.body, 'tc-noheader', inLeague || inGames);
+  // Rankings is a wide table: at tablet and small-laptop widths its layout trades the side
+  // rails for columns (CSS, keyed on this class).
+  setCls(document.body, 'tc-rank-view', inRankings);
   // The Game Center is a view now; its legacy slide-up sheet must stay closed everywhere else,
   // or it pops over the projections page / duplicates the leaders panel.
   if(!inGames && typeof _gcm!=='undefined' && _gcm && _gcm.open!=='closed'){
@@ -38167,6 +38322,8 @@ function renderRosterBar(){
     const _rtPublishH = ()=>{
       const h = (host.style.display==='none') ? 0 : host.offsetHeight;
       document.documentElement.style.setProperty('--rt-h', h+'px');
+      // The rankings board is sized to the room above this drawer — tell it the room changed.
+      if(typeof _rankFitSoon==='function') _rankFitSoon();
     };
     if(typeof ResizeObserver==='function'){
       new ResizeObserver(_rtPublishH).observe(host);

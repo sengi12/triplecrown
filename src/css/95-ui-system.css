@@ -348,6 +348,73 @@ input.sl::-moz-range-thumb{width:18px;height:18px;border:2.5px solid var(--surfa
   /* Was an inline style in the rankings template; here it can carry the dvh fallback so the
      bottom rows aren't hidden behind the iOS URL bar. */
   max-height:calc(100vh - 320px);max-height:calc(100dvh - 320px);}
+/* That calc is only the fallback now. rankFitTable() (80-rankings-render.js) measures the
+   room the board really has and sets max-height inline, so the board ends at the bottom of
+   the screen on every device instead of at a guess. */
+
+/* ── Rankings: one compact title row ──────────────────────────────────────────
+   The title, the player count and the scoring summary used to take three stacked blocks
+   (title bar, a full-width Scoring Settings card, a second toolbar row on phones) — about
+   330px before the first player on a desktop and 400px on a phone. They share one row now;
+   the scoring panel itself only takes space while it is open. */
+.rankings-scope-bar{flex-wrap:wrap;row-gap:6px;margin-bottom:8px;padding:2px 4px;}
+.rankings-scope-bar .rank-count{margin-left:0;}
+/* Grows from a small basis up to its own text, so on a phone it shares the title's row and
+   ellipsises the summary instead of wrapping onto a row of its own. */
+.scope-scoring{margin-left:auto;display:inline-flex;align-items:center;gap:7px;min-width:0;flex:1 1 96px;max-width:max-content;
+  font:inherit;font-size:11px;font-weight:800;color:var(--text);background:var(--surface2);
+  border:1px solid var(--border);border-radius:999px;padding:5px 11px;cursor:pointer;}
+.scope-scoring:hover,.scope-scoring.active{border-color:var(--accent);}
+.scope-scoring-lbl{flex:none;}
+.scope-scoring-sum{font-family:var(--mono);font-size:10px;font-weight:600;color:var(--muted);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+.scope-scoring.active .scoring-caret{transform:rotate(90deg);}
+.scope-full{flex:none;}
+.scoring-card:not(.open){display:none;}
+@media (max-width:760px){
+  .rankings-scope-bar{margin-bottom:6px;}
+  .rankings-scope-bar{gap:8px;}
+  .rankings-scope-bar .scope-sub{display:none;}   /* the title already names the team */
+  /* The open scoring panel was one field per row: 19 rows, 960px, the board pushed off the
+     screen. Three to a row keeps it to a third of that. */
+  .scoring-card .scoring-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:8px;}
+  .scoring-card .scoring-field label{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;}
+  .scoring-card .scoring-field input{width:100%;min-width:0;}
+  .scope-scoring{padding:5px 9px;}
+  /* The page gutter under the board only has to clear the tab bar (49px + the home-indicator
+     inset); 64px plus the body's own 10px left a dead strip above it. */
+  body.tc-rank-view .content{padding-bottom:calc(46px + env(safe-area-inset-bottom, 0px));}
+  /* Position chips, search and menu on ONE row: the chip strip takes what is left and
+     scrolls, instead of pushing the two buttons onto a row of their own. */
+  .rank-toolbar-row{padding:7px 10px;gap:8px;}
+  .rank-toolbar-row > .pos-filter{flex:1 1 0;min-width:55%;}
+}
+/* Desktop shell: the page gutter under the board was 64px of nothing. */
+@media (min-width:761px){
+  body.tc-rank-view .content{padding-bottom:14px;}
+}
+/* Tablets and small laptops: two 200px rails left a 19-column table 330px on an iPad.
+   On the rankings page the team rail shrinks to its logos and the Leaders rail steps
+   aside, so the columns get the width. Every other page keeps both rails. */
+@media (min-width:761px) and (max-width:1100px){
+  body.tc-rank-view .sidebar.leaders{display:none;}
+  body.tc-rank-view #sidebar{width:52px;min-width:52px;}
+  body.tc-rank-view #sidebar .team-item{justify-content:center;padding:5px 0;gap:0;}
+  body.tc-rank-view #sidebar .team-item .team-name,
+  body.tc-rank-view #sidebar .team-item .team-rec,
+  body.tc-rank-view #sidebar .team-item .team-dot{display:none;}
+  body.tc-rank-view #sidebar .sidebar-section{font-size:0;line-height:0;padding:0;margin:5px 9px;
+    border-top:1px solid var(--border);}
+  body.tc-rank-view .content{padding:12px 12px 12px;}
+}
+/* Laptops (1366 is the common one): the 19 columns need 960px and had 888, so the last
+   passing columns sat behind a horizontal scroll. Slimmer gutters, the table run to the
+   card's edges (as on phones) and a slightly narrower team rail find the 60px. */
+@media (min-width:1101px) and (max-width:1440px){
+  body.tc-rank-view .content{padding:12px 8px 12px;}
+  body.tc-rank-view #sidebar{width:184px;min-width:184px;}
+  body.tc-rank-view .rank-main-card .rank-table-wrap{margin-left:-16px;margin-right:-16px;}
+}
 .ts-rankings-preview-wrap{max-height:calc(100vh - 380px);max-height:calc(100dvh - 380px);}
 
 /* College prospect: the fantasy-relevance headline row + combine section */

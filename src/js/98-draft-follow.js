@@ -762,6 +762,8 @@ function renderRosterBar(){
     const _rtPublishH = ()=>{
       const h = (host.style.display==='none') ? 0 : host.offsetHeight;
       document.documentElement.style.setProperty('--rt-h', h+'px');
+      // The rankings board is sized to the room above this drawer — tell it the room changed.
+      if(typeof _rankFitSoon==='function') _rankFitSoon();
     };
     if(typeof ResizeObserver==='function'){
       new ResizeObserver(_rtPublishH).observe(host);
