@@ -75,7 +75,7 @@ function tcParseBoard(board){
       const o=sides.find(x=>x!==s)||{};
       const odds = tcSideOdds(vegas, s.code, o.code);
       // eid: ESPN's event id — the key to the game summary (plays, box score)
-      out[s.code]={ state, rec:s.rec, opp:o.code||'', home:s.home, score:s.score, oppScore:o.score!=null?o.score:null, detail, date:String(ev.date||comp.date||''), eid:String(ev.id||''), ls:s.ls, sit:situation, odds, tv:tvTxt };
+      out[s.code]={ state, period:Number(st.period||0), clock:String(st.displayClock||''), rec:s.rec, opp:o.code||'', home:s.home, score:s.score, oppScore:o.score!=null?o.score:null, detail, date:String(ev.date||comp.date||''), eid:String(ev.id||''), ls:s.ls, sit:situation, odds, tv:tvTxt };
     });
   });
   return out;

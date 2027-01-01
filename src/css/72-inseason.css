@@ -87,6 +87,8 @@
 .la-mu-ppts b{font-size:15px;font-weight:900;}
 .la-mu-ppts-pre b{color:var(--muted);}
 .la-mu-pproj{font-size:10.5px;color:var(--muted);}
+/* his game is on: the small number is what he is on course for, not the pre-game projection */
+.la-mu-pproj-live{color:var(--accent);font-weight:700;}
 .la-mu-bn{font-size:12px;} .la-mu-bnpts{margin-left:auto;font-size:12px;}
 .la-mu-p-away.la-mu-bn .la-mu-bnpts{margin-left:0;margin-right:auto;}
 .la-mu-bnbtn{margin:8px auto 0;display:block;}
