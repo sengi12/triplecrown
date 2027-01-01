@@ -389,6 +389,13 @@ input.sl::-moz-range-thumb{width:18px;height:18px;border:2.5px solid var(--surfa
   .rank-toolbar-row{padding:7px 10px;gap:8px;}
   .rank-toolbar-row > .pos-filter{flex:1 1 0;min-width:55%;}
 }
+/* The narrowest phones: title + count + chip do not fit 360px, and the chip wrapping onto a
+   row of its own gives back what this layout saved. Drop its summary; the label still opens it. */
+@media (max-width:400px){
+  .scope-title{font-size:14px;}
+  .scope-scoring{flex-basis:70px;}
+  .scope-scoring-sum{display:none;}
+}
 /* Desktop shell: the page gutter under the board was 64px of nothing. */
 @media (min-width:761px){
   body.tc-rank-view .content{padding-bottom:14px;}
