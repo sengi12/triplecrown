@@ -6,6 +6,10 @@ this file is the merge history, newest first, one line per PR. Add a line when a
 
 Open work lives in [TODO.md](TODO.md).
 
+## 2027-01-01
+
+- perf(projections): a league-rank chip no longer copies the league — every chip on the Passing, Receiving and Rushing tabs asked for the player list just to learn whether it had changed, and each ask copied all ~600 players; a Receiving page did that dozens of times (70% of its build), twice per swipe. The chips read the cached list uncopied now: Receiving builds in 2 ms where it took 70, and a swipe between tabs no longer freezes.
+
 ## 2026-12-31
 
 - fix(leagues): a game in progress is not a game played — the matchup cards counted a starter as done the moment his game kicked off, so his whole projection fell out of his side's total and out of the win bar for the three hours the game was on (the bar read 47% while the chart under it read 69%). What is left is now each starter's projection times the share of his game still to play, off the scoreboard's quarter and clock; the card says who is playing, and a man on the field shows what he is on course for.
