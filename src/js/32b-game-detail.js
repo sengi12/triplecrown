@@ -294,26 +294,54 @@ function gcLiveRows(rows, game){
   });
   return out;
 }
-// "J.Burrow" / "A.St. Brown" → the box-score athlete on that team (null when unknown). ESPN
-// widens a shared initial to two letters when a club has namesakes — "Bi.Robinson" (Bijan)
-// against "Br.Robinson" (Brian) — so a two-letter lead picks the man whose first name it fits.
-function gcFindAth(ath, team, token){
-  if(!token) return null;
-  const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(token); if(!m) return null;
+// "J.Burrow" / "A.St. Brown" → the man in THIS game's box score (null when unknown).
+//
+// The rules, in order — the first that names someone wins:
+//   1. the expected team, first initial matching. ESPN widens a shared initial to two letters
+//      when a club has namesakes — "Bi.Robinson" (Bijan) against "Br.Robinson" (Brian) — so a
+//      two-letter lead picks the man whose first name it fits.
+//   2. the OTHER team, first initial matching. A play's text names both sides, and the team a
+//      caller expects is only its best guess.
+//   3. a surname exactly one man carries — on the expected team, else in the whole game —
+//      whatever the initial. Box scores use nicknames the play text does not: the text says
+//      "A.Gardner", the box score lists Sauce Gardner.
+// A namesake with a DIFFERENT initial is never taken while rule 1 or 2 has an answer, and is
+// never guessed between two. That was the bug this replaced: the surname on the expected team
+// won outright, so "INTERCEPTED by T.Hunter" in a Texans drive became Danielle Hunter (a
+// Texan, who cannot intercept his own quarterback) instead of Travis Hunter across the field.
+// Returning null is the honest answer then: the caller prints the name as the play wrote it.
+// `role` (primary / receiver / picker) breaks a tie between same-initial namesakes by who
+// handles the ball; without one the skill man wins over the lineman.
+function gcFindAth(ath, team, token, role){
+  if(!token || !ath) return null;
+  const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(String(token)); if(!m) return null;
   const prefix=m[1].toLowerCase(), init=prefix[0], sur=gcNameNorm(m[2]);
+  if(!sur) return null;
   const line=new Set(['C','G','T','OL','OT','OG','LS']);
-  const pick=(list)=>{
-    if(!list || !list.length) return null;
-    let pool=list;
-    if(prefix.length>1){ const nn=list.filter(c=>String(c.first||'').startsWith(prefix)); if(nn.length) pool=nn; }   // "Bi" → Bijan, not Brian
-    const byInit=pool.filter(c=>String(c.first||'')[0]===init); if(byInit.length) pool=byInit;
+  const bs=ath.bySur||{};
+  const tm=String(team||'').toLowerCase();
+  const own=bs[`${tm}|${sur}`]||[];
+  const rest=[]; for(const k in bs){ if(k!==`${tm}|${sur}` && k.slice(k.indexOf('|')+1)===sur) rest.push.apply(rest, bs[k]); }
+  // same initial, narrowed by a two-letter lead when the text has one
+  const named=(list)=>{
+    let pool=list.filter(c=>String(c.first||'')[0]===init);
+    if(prefix.length>1){ const nn=pool.filter(c=>String(c.first||'').startsWith(prefix)); if(nn.length) pool=nn; }   // "Bi" → Bijan, not Brian
+    if(pool.length<2) return pool[0]||null;
+    if(role && typeof lfPickByRole==='function'){
+      const id=lfPickByRole(pool.map(c=>({pid:c.id, pos:c.pos})), role);
+      const hit=pool.find(c=>c.id===id); if(hit) return hit;
+    }
     return pool.find(c=>!line.has(String(c.pos||''))) || pool[0];   // the skill man among namesakes, not the tackle
   };
-  const bs=ath.bySur||{};
-  const hit=pick(bs[`${team}|${sur}`.toLowerCase()]); if(hit) return hit;
-  // the other team (a defender in an offensive play's text), then any team by last name
-  for(const k in bs){ if(k.endsWith(`|${sur}`.toLowerCase())){ const h=pick(bs[k]); if(h) return h; } }
-  return null;
+  return named(own) || named(rest)
+    || (own.length===1 ? own[0] : null)
+    || (!own.length && rest.length===1 ? rest[0] : null);
+}
+// The club a play's defenders belong to: the other one in the box score.
+function gcOtherTeam(ath, team){
+  const tm=String(team||'').toUpperCase(); if(!tm || !ath || !ath.teams) return '';
+  const all=Object.keys(ath.teams).map(k=>String(ath.teams[k]||'').toUpperCase()).filter(Boolean);
+  return all.find(t=>t!==tm) || '';
 }
 const GC_TOKEN = '([A-Z][a-z]?)\\.((?:St\\. )?[A-Z][A-Za-z\'\\-]+(?:-[A-Z][a-z]+)?)';
 function gcTok(re, text){ const m=new RegExp(re).exec(text||''); return m ? `${m[1]}.${m[2]}` : ''; }
@@ -345,6 +373,8 @@ function gcPlayNames(text){
     intended: gcTok('intended for '+GC_TOKEN, t),
     picker: gcTok('INTERCEPTED by '+GC_TOKEN, t),
     recoverer: gcTok('RECOVERED by [A-Z]{2,3}-'+GC_TOKEN, t),
+    // "RECOVERED by JAX-T.Hunter": the text says which club came up with it — no guessing
+    recovererTeam: (()=>{ const m=/RECOVERED by ([A-Z]{2,3})-/.exec(t); return m ? gcAbbr(m[1]) : ''; })(),
   };
 }
 // The tackler(s) from a play's trailing parenthesis — "… for 4 yards (B.Boettcher)." or
@@ -424,8 +454,10 @@ function gcFeedBuild(sum){
   let pa=0, ph=0;
   plays.forEach(p=>{
     const n=gcPlayNames(p.text);
-    const A=(tok, team)=>gcFindAth(ath, team||p.team, tok);
-    const prim=A(n.primary), recv=A(n.receiver), picker=A(n.picker), y=p.yds;
+    const A=(tok, team, role)=>gcFindAth(ath, team||p.team, tok, role);
+    // the interceptor plays for the OTHER club — looking him up among the offense is how a
+    // teammate of the quarterback once got the pick
+    const prim=A(n.primary,'','primary'), recv=A(n.receiver,'','receiver'), picker=A(n.picker, gcOtherTeam(ath, p.team), 'picker'), y=p.yds;
     const who=[];
     const line=(a, kind, delta)=>{ const t=T(a); let s='';
       if(kind==='rush') s=`${t.car} CAR, ${t.ryds} YD${t.rtd?`, ${t.rtd} TD`:''}`;
@@ -481,7 +513,7 @@ function gcFeedBuild(sum){
         if(prim){ const t=T(prim); t.sacked++; line(prim,'sacked'); }
         title = p.type==='Sack' ? `${nm(prim,n.primary)} sacked, ${y} yds` : `Fumble! ${nm(prim,n.primary)} sacked and stripped`; break; }
       case 'Fumble Recovery (Opponent)': case 'Fumble Return Touchdown': {
-        title=`Fumble! ${nm(prim,n.primary)} loses it${n.recoverer?`, ${nm(A(n.recoverer,''),n.recoverer)} recovers`:''}${/Touchdown/.test(p.type)?' — TD 🎉':''}`; break; }
+        title=`Fumble! ${nm(prim,n.primary)} loses it${n.recoverer?`, ${nm(A(n.recoverer,n.recovererTeam),n.recoverer)} recovers`:''}${/Touchdown/.test(p.type)?' — TD 🎉':''}`; break; }
       case 'Punt': case 'Blocked Punt': case 'Blocked Punt Touchdown': {
         // A punt whose words do not carry a distance used to read "A. Cole punts  yds" — an
         // empty number and a double space — because the template filled the gap with ''. The
@@ -586,11 +618,15 @@ function gcFeedHTML(game, sum){
   // each defender's position and his tackles in THIS game (a man on the other team).
   const _ath=(typeof gcAthletes==='function')?gcAthletes(sum):{bySur:{}};
   const _boxByPid={}; if(typeof gcBoxRows==='function'){ try{ gcBoxRows(sum).forEach(b=>{ _boxByPid[String(b.player_id)]=b; }); }catch(e){} }
-  const tacklerHTML=(raw, offTeam)=>{
+  const tacklerHTML=(raw, offTeam, type)=>{
+    // the tackler is on the defense — except on the return of a turnover, when the club
+    // that gave the ball away makes the stop
+    const back=/Interception|Fumble Recovery \(Opponent\)|Fumble Return|Opp Fumble/.test(String(type||''));
+    const tklTeam = back ? offTeam : ((typeof gcOtherTeam==='function' && gcOtherTeam(_ath, offTeam)) || offTeam);
     const toks=String(raw||'').split(/\s*;\s*/).map(s=>s.trim()).filter(Boolean);
     if(!toks.length) return '';
     const items=toks.map(tok=>{
-      const rec=(typeof gcFindAth==='function')?gcFindAth(_ath, offTeam, tok):null;
+      const rec=(typeof gcFindAth==='function')?gcFindAth(_ath, tklTeam, tok):null;
       const pid=rec&&rec.pid; const pos=(rec&&rec.pos&&rec.pos!=='DEF')?rec.pos:'';
       const b=pid?_boxByPid[String(pid)]:null; const tkl=(b&&b.stats&&b.stats.idp_tkl!=null)?b.stats.idp_tkl:null;
       const cls=(pid&&typeof gcSideClass==='function')?gcSideClass(pid):'';
@@ -630,7 +666,7 @@ function gcFeedHTML(game, sum){
         <div class="gcf-title">${(()=>{ let t=escHtml(p.title); (p.who||[]).forEach(w=>{ const pid=w.ath&&w.ath.pid; if(!pid||typeof gcSideClass!=='function') return; const c=gcSideClass(pid).trim(); if(!c) return; const esc=escHtml(gcShort(w.ath.name)); if(t.indexOf(esc)>=0) t=t.replace(esc, `<span class="${c}">${esc}</span>`); }); return t; })()}</div>
         ${p.who.map(w=>gcFeedPlayerHTML(w, game)).join('')}
         ${notes.length?`<div class="gcf-notes">${notes.join('')}</div>`:''}
-        ${p.tackler?tacklerHTML(p.tackler, p.team||game.home):''}
+        ${p.tackler?tacklerHTML(p.tackler, p.team||game.home, p.type):''}
       </div>
       <div class="gcf-right"><div class="gcf-clock">${p.q?`Q${p.q}`:''} ${escHtml(p.clock)}</div><div class="gcf-score">${score}</div>${badge(p)?`<span class="gcf-badge gcf-b-${p.kind}">${badge(p)}</span>`:''}</div>
     </div>`;
