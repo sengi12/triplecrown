@@ -83,8 +83,9 @@ function decodeDefWeekly(c){
     for(const y in c.years){
       const node=c.years[y], pl={};
       for(const pname in node){
-        const [name,team,pos,group,totalsC,weeksC]=node[pname];
+        const [name,team,pos,group,totalsC,weeksC,gsis]=node[pname];
         const p={name,team,pos,group};
+        if(gsis) p.gsis=gsis;                 // who the record is (defWeeklyRec checks it)
         if(totalsC!=null) p.totals=decRow(totalsC);
         p.weeks=weeksC.map(decRow);
         pl[pname]=p;

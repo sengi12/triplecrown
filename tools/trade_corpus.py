@@ -105,9 +105,11 @@ def is_dynasty(league, keepers=False):
 
 def _norm_name(s):
     s = (s or "").lower()
-    s = re.sub(r"[.'\-]", "", s)
-    s = re.sub(r"\s+(jr|sr|ii|iii|iv|v)$", "", s)
-    return re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"[.'’\-]", "", s)
+    # whitespace first, THEN the suffix: a trailing space used to keep "jr" on the key.
+    # Must stay identical to the app's normName / ecrNormName.
+    s = re.sub(r"\s+", " ", s).strip()
+    return re.sub(r"\s(jr|sr|ii|iii|iv|v)$", "", s)
 
 
 # ── crawl ────────────────────────────────────────────────────────────────────

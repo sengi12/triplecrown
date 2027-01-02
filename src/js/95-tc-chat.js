@@ -103,7 +103,10 @@ function tcChatGroundPlayers(text){
   const hits=[], seen=new Set();
   const byLast={};
   for(const p of list){
-    const parts=_chatNorm(p.name).trim().split(' ');
+    // the SURNAME, not the last word: "James Cook III" ends in "iii", which was too short to
+    // index, so "cook" looked like a name only Brady Cook had and every question about Cook
+    // was answered about him
+    const parts=_chatNorm((typeof tcLastName==='function') ? tcLastName(p.name) : p.name).trim().split(' ');
     const ln=parts[parts.length-1];
     if(ln && ln.length>3) (byLast[ln]=byLast[ln]||[]).push(p);
   }

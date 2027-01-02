@@ -455,7 +455,7 @@ function tcAiPlayerContext(p){
   if(p.tcPts!=null) bits.push(`TC model ${Math.round(p.tcPts)} pts`);
   if(bits.length) L.push('  board: '+bits.join(' · '));
   try{
-    const c=(typeof CONTRACTS!=='undefined' && CONTRACTS && CONTRACTS[ecrNormName(p.name)])||null;
+    const c=(typeof contractFor==='function') ? contractFor(p.name, p.pos) : null;   // never a namesake's deal
     if(c && c.apy) L.push(`  contract: $${Math.round(c.apy/1e6)}M/yr through ${c.fa?c.fa-1:'?'} (FA ${c.fa||'?'})`);
   }catch(e){}
   try{
@@ -495,7 +495,9 @@ function tcAiPlayerContext(p){
     if(IDP.has(String(p.pos||'').toUpperCase()) && typeof NFLVERSE!=='undefined' && NFLVERSE && typeof normName==='function'){
       const seasons=Object.keys(NFLVERSE).sort((a,b)=>b-a);
       for(const s of seasons){
-        const dw=NFLVERSE[s] && NFLVERSE[s].def_weekly && NFLVERSE[s].def_weekly[normName(p.name)];
+        // through the namesake-aware reader, with his gsis id when Sleeper has him
+        const sp=(typeof sleeperPlayers!=='undefined' && sleeperPlayers && p.player_id!=null && sleeperPlayers[p.player_id]) || null;
+        const dw=(typeof defWeeklyRec==='function') ? defWeeklyRec(s, {name:p.name, team:p.team, pos:p.pos, gsis_id:sp&&sp.gsis_id}) : null;
         const tot=dw && dw.totals;
         if(tot && typeof tot==='object'){
           const bits=Object.keys(tot).filter(k=>typeof tot[k]==='number' && tot[k]>0).slice(0,10).map(k=>`${tot[k]} ${k.replace(/_/g,' ')}`);

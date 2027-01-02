@@ -1206,56 +1206,50 @@ function _schemeResolveRosterPlayerCalc(team, pos, shortName, slot, season, slot
   const players = _schemePosPlayers(team, pos, season);
   const basePlayers = _schemeBasePosPlayers(team, pos);
   const slotRefKey = String(slotRef || '').trim();
-  if(!players.length){
-    if(basePlayers.length){
-      const slotIdx = Math.max(1, parseInt(String(slot||'').replace(/\D+/g,''), 10) || 1);
-      const pick = basePlayers[Math.min(slotIdx-1, basePlayers.length-1)] || basePlayers[0];
-      if(pick) return pick;
-    }
-    return { name: String(shortName||slot||'Unknown'), player_id:'', pos, team };
-  }
+  // the season's own roster when the seed has one; today's projections only stand in for it
+  const pool = players.length ? players : basePlayers;
   const tok = _schemeNormNameToken(shortName);
   const weakTok = /^(jr|sr|ii|iii|iv|v)$/.test(tok);
   const slotIdx = Math.max(1, parseInt(String(slot||'').replace(/\D+/g,''), 10) || 1);
+  const unknown = { name: String((!weakTok && shortName) || slot || 'Unknown'), player_id:'', pos, team };
 
+  // 1. The slot says WHO it is: a gsis id. The roster rows carry Sleeper ids, so the two
+  //    were being compared directly and never matched — every slot fell through to a guess
+  //    by surname. Go through the Sleeper table, which has both.
   if(slotRefKey){
     const byId = players.find(p=>String(p.player_id||'')===slotRefKey);
     if(byId) return byId;
-  }
-
-  if(weakTok && basePlayers.length){
-    const pick = basePlayers[Math.min(slotIdx-1, basePlayers.length-1)] || basePlayers[0];
-    if(pick){
-      if(tok==='jr' && pick.name && !/\bjr\.?$/i.test(pick.name)){
-        return Object.assign({}, pick, { name: `${pick.name} Jr.` });
-      }
-      return pick;
+    const sid = (typeof laPidFromGsis==='function') ? laPidFromGsis(slotRefKey) : null;
+    if(sid){
+      const bySid = players.find(p=>String(p.player_id||'')===String(sid)) || basePlayers.find(p=>String(p.player_id||'')===String(sid));
+      if(bySid) return bySid;
+      const sp = (typeof sleeperPlayers!=='undefined' && sleeperPlayers && sleeperPlayers[sid]) || null;
+      if(sp && sp.name) return { name:String(sp.name), player_id:String(sid), pos, team };
     }
   }
 
+  // 2. No id to go on: the surname the builder shipped. A suffix is not a name ("III" was
+  //    Kenneth Walker III, and slot order handed it to Zach Charbonnet) — say the slot rather
+  //    than guess. A real surname has to MATCH a word of the player's name: "hunt" is not
+  //    "hunter", and a man who matches nothing is not picked for playing the most snaps.
+  if(weakTok || !tok) return unknown;
+  const tokWords = tok.split(' ');
   let best = null;
-  let bestScore = -1;
-  players.forEach((p, i)=>{
+  let bestScore = 0;
+  pool.forEach((p, i)=>{
+    const words = p.norm.split(' ');
     let s = 0;
-    if(tok && !weakTok){
-      if(p.last === tok) s += 8;
-      if(p.first === tok) s += 5;
-      if(p.suffix === tok) s += 6;
-      if(p.norm.includes(tok)) s += 3;
-      if(tok.includes(p.last) || p.last.includes(tok)) s += 2;
-    }
+    if(p.last === tok) s += 8;
+    if(p.first === tok) s += 5;
+    if(p.suffix === tok) s += 6;
+    if(words.indexOf(tok) >= 0) s += 3;
+    if(tokWords.indexOf(p.last) >= 0) s += 2;          // "smith njigba" names Njigba
+    if(!s) return;
     if(i === (slotIdx-1)) s += 0.6;
     s += Math.min(2, _schemeNumber(p.vol, 0) / 120);
     if(s > bestScore){ bestScore = s; best = p; }
   });
-  if(!best){
-    best = players[Math.min(slotIdx-1, players.length-1)] || players[0];
-    if(weakTok && best && basePlayers.length){
-      const pick = basePlayers[Math.min(slotIdx-1, basePlayers.length-1)] || basePlayers[0];
-      if(pick) return pick;
-    }
-  }
-  return best || { name: String(shortName||slot||'Unknown'), player_id:'', pos, team };
+  return best || unknown;
 }
 
 function _schemePlayerOnclick(p){

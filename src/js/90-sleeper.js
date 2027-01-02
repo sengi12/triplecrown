@@ -135,22 +135,62 @@ async function loadSleeperPlayers(silent, force){
 // name(+pos) → player_id, so imported players (or any without an id) can be matched to a
 // Sleeper player_id and therefore get a Sleeper headshot.
 let sleeperNameIdx=null;
-function normName(s){ return (s||'').toLowerCase().replace(/[.'\-]/g,'').replace(/\s+(jr|sr|ii|iii|iv|v)$/,'').replace(/\s+/g,' ').trim(); }
+// Whitespace is collapsed BEFORE the suffix is stripped (a trailing space used to keep "Jr" on
+// the key) and a curly apostrophe is dropped like a straight one. The builders' _norm /
+// _norm_name do exactly the same — the keys have to agree.
+function normName(s){ return (s||'').toLowerCase().replace(/[.'’\-]/g,'').replace(/\s+/g,' ').trim().replace(/\s(jr|sr|ii|iii|iv|v)$/,''); }
+// name → pid, and name|POS → pid. The table holds every player Sleeper has ever listed, so a
+// name is often two people (Lamar Jackson the quarterback and a defensive back; an active
+// receiver and a retired one). Last-one-wins handed the name to whichever id was larger.
+// Now the man a fantasy app most likely means keeps it: on a roster today beats not, a
+// fantasy position beats a non-fantasy one; only a true tie still goes to the later id.
+let sleeperNamePos=null;     // name → the positions listed under it (for resolvePlayerId)
+function _sleeperNameRank(p){
+  const rostered = p && p.active!==false && !!p.team;
+  const fantasy = p && /^(QB|RB|WR|TE|K)$/.test(String(p.pos||''));
+  return (rostered?2:0) + (fantasy?1:0);
+}
 function buildSleeperNameIndex(){
-  sleeperNameIdx={};
+  sleeperNameIdx={}; sleeperNamePos={};
   if(!sleeperPlayers) return;
+  const put=(key, pid, p)=>{
+    const old=sleeperNameIdx[key];
+    if(old==null || _sleeperNameRank(p) >= _sleeperNameRank(sleeperPlayers[old])) sleeperNameIdx[key]=pid;
+  };
   for(const pid in sleeperPlayers){
-    const p=sleeperPlayers[pid];
-    sleeperNameIdx[normName(p.name)]=pid;
-    if(p.pos) sleeperNameIdx[normName(p.name)+'|'+p.pos]=pid;
+    const p=sleeperPlayers[pid], n=normName(p.name);
+    put(n, pid, p);
+    if(p.pos){
+      put(n+'|'+p.pos, pid, p);
+      const list=(sleeperNamePos[n]=sleeperNamePos[n]||[]);
+      if(list.indexOf(p.pos)<0) list.push(p.pos);
+    }
   }
 }
 // Resolve a player_id from a name (and optional position). Returns null if no match.
+// With a position: that exact label first; then another label of the same position FAMILY
+// (a caller's "RT" is Sleeper's "OT", "DB" is "CB"); and the bare name only when the man it
+// reaches is not plainly someone else — "Jonah Williams, RT" must not open the defensive
+// lineman Jonah Williams.
 function resolvePlayerId(name,pos){
   if(!sleeperNameIdx) buildSleeperNameIndex();
   if(!sleeperNameIdx) return null;
   const n=normName(name);
-  return (pos&&sleeperNameIdx[n+'|'+pos]) || sleeperNameIdx[n] || null;
+  if(!pos) return sleeperNameIdx[n] || null;
+  if(sleeperNameIdx[n+'|'+pos]) return sleeperNameIdx[n+'|'+pos];
+  if(!sleeperNamePos || !sleeperNamePos[n]) return sleeperNameIdx[n] || null;   // nobody of that name has a position to compare
+  const fam=(typeof NAME_POS_FAMILY!=='undefined') ? NAME_POS_FAMILY : {};
+  const want=fam[String(pos).toUpperCase()];
+  if(want && sleeperNamePos && sleeperNamePos[n]){
+    const q=sleeperNamePos[n].find(x=>fam[String(x).toUpperCase()]===want);
+    if(q) return sleeperNameIdx[n+'|'+q];
+  }
+  const bare=sleeperNameIdx[n] || null;
+  if(bare && want){
+    const got=fam[String((sleeperPlayers[bare]||{}).pos||'').toUpperCase()];
+    if(got && got!==want) return null;
+  }
+  return bare;
 }
 
 // Pull season team + identity off the stat/projection row itself, since a player's

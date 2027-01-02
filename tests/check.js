@@ -2699,8 +2699,9 @@ function decodeDefWeekly(c){
     for(const y in c.years){
       const node=c.years[y], pl={};
       for(const pname in node){
-        const [name,team,pos,group,totalsC,weeksC]=node[pname];
+        const [name,team,pos,group,totalsC,weeksC,gsis]=node[pname];
         const p={name,team,pos,group};
+        if(gsis) p.gsis=gsis;                 // who the record is (defWeeklyRec checks it)
         if(totalsC!=null) p.totals=decRow(totalsC);
         p.weeks=weeksC.map(decRow);
         pl[pname]=p;
@@ -6857,26 +6858,54 @@ function gcLiveRows(rows, game){
   });
   return out;
 }
-// "J.Burrow" / "A.St. Brown" → the box-score athlete on that team (null when unknown). ESPN
-// widens a shared initial to two letters when a club has namesakes — "Bi.Robinson" (Bijan)
-// against "Br.Robinson" (Brian) — so a two-letter lead picks the man whose first name it fits.
-function gcFindAth(ath, team, token){
-  if(!token) return null;
-  const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(token); if(!m) return null;
+// "J.Burrow" / "A.St. Brown" → the man in THIS game's box score (null when unknown).
+//
+// The rules, in order — the first that names someone wins:
+//   1. the expected team, first initial matching. ESPN widens a shared initial to two letters
+//      when a club has namesakes — "Bi.Robinson" (Bijan) against "Br.Robinson" (Brian) — so a
+//      two-letter lead picks the man whose first name it fits.
+//   2. the OTHER team, first initial matching. A play's text names both sides, and the team a
+//      caller expects is only its best guess.
+//   3. a surname exactly one man carries — on the expected team, else in the whole game —
+//      whatever the initial. Box scores use nicknames the play text does not: the text says
+//      "A.Gardner", the box score lists Sauce Gardner.
+// A namesake with a DIFFERENT initial is never taken while rule 1 or 2 has an answer, and is
+// never guessed between two. That was the bug this replaced: the surname on the expected team
+// won outright, so "INTERCEPTED by T.Hunter" in a Texans drive became Danielle Hunter (a
+// Texan, who cannot intercept his own quarterback) instead of Travis Hunter across the field.
+// Returning null is the honest answer then: the caller prints the name as the play wrote it.
+// `role` (primary / receiver / picker) breaks a tie between same-initial namesakes by who
+// handles the ball; without one the skill man wins over the lineman.
+function gcFindAth(ath, team, token, role){
+  if(!token || !ath) return null;
+  const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(String(token)); if(!m) return null;
   const prefix=m[1].toLowerCase(), init=prefix[0], sur=gcNameNorm(m[2]);
+  if(!sur) return null;
   const line=new Set(['C','G','T','OL','OT','OG','LS']);
-  const pick=(list)=>{
-    if(!list || !list.length) return null;
-    let pool=list;
-    if(prefix.length>1){ const nn=list.filter(c=>String(c.first||'').startsWith(prefix)); if(nn.length) pool=nn; }   // "Bi" → Bijan, not Brian
-    const byInit=pool.filter(c=>String(c.first||'')[0]===init); if(byInit.length) pool=byInit;
+  const bs=ath.bySur||{};
+  const tm=String(team||'').toLowerCase();
+  const own=bs[`${tm}|${sur}`]||[];
+  const rest=[]; for(const k in bs){ if(k!==`${tm}|${sur}` && k.slice(k.indexOf('|')+1)===sur) rest.push.apply(rest, bs[k]); }
+  // same initial, narrowed by a two-letter lead when the text has one
+  const named=(list)=>{
+    let pool=list.filter(c=>String(c.first||'')[0]===init);
+    if(prefix.length>1){ const nn=pool.filter(c=>String(c.first||'').startsWith(prefix)); if(nn.length) pool=nn; }   // "Bi" → Bijan, not Brian
+    if(pool.length<2) return pool[0]||null;
+    if(role && typeof lfPickByRole==='function'){
+      const id=lfPickByRole(pool.map(c=>({pid:c.id, pos:c.pos})), role);
+      const hit=pool.find(c=>c.id===id); if(hit) return hit;
+    }
     return pool.find(c=>!line.has(String(c.pos||''))) || pool[0];   // the skill man among namesakes, not the tackle
   };
-  const bs=ath.bySur||{};
-  const hit=pick(bs[`${team}|${sur}`.toLowerCase()]); if(hit) return hit;
-  // the other team (a defender in an offensive play's text), then any team by last name
-  for(const k in bs){ if(k.endsWith(`|${sur}`.toLowerCase())){ const h=pick(bs[k]); if(h) return h; } }
-  return null;
+  return named(own) || named(rest)
+    || (own.length===1 ? own[0] : null)
+    || (!own.length && rest.length===1 ? rest[0] : null);
+}
+// The club a play's defenders belong to: the other one in the box score.
+function gcOtherTeam(ath, team){
+  const tm=String(team||'').toUpperCase(); if(!tm || !ath || !ath.teams) return '';
+  const all=Object.keys(ath.teams).map(k=>String(ath.teams[k]||'').toUpperCase()).filter(Boolean);
+  return all.find(t=>t!==tm) || '';
 }
 const GC_TOKEN = '([A-Z][a-z]?)\\.((?:St\\. )?[A-Z][A-Za-z\'\\-]+(?:-[A-Z][a-z]+)?)';
 function gcTok(re, text){ const m=new RegExp(re).exec(text||''); return m ? `${m[1]}.${m[2]}` : ''; }
@@ -6908,6 +6937,8 @@ function gcPlayNames(text){
     intended: gcTok('intended for '+GC_TOKEN, t),
     picker: gcTok('INTERCEPTED by '+GC_TOKEN, t),
     recoverer: gcTok('RECOVERED by [A-Z]{2,3}-'+GC_TOKEN, t),
+    // "RECOVERED by JAX-T.Hunter": the text says which club came up with it — no guessing
+    recovererTeam: (()=>{ const m=/RECOVERED by ([A-Z]{2,3})-/.exec(t); return m ? gcAbbr(m[1]) : ''; })(),
   };
 }
 // The tackler(s) from a play's trailing parenthesis — "… for 4 yards (B.Boettcher)." or
@@ -6987,8 +7018,10 @@ function gcFeedBuild(sum){
   let pa=0, ph=0;
   plays.forEach(p=>{
     const n=gcPlayNames(p.text);
-    const A=(tok, team)=>gcFindAth(ath, team||p.team, tok);
-    const prim=A(n.primary), recv=A(n.receiver), picker=A(n.picker), y=p.yds;
+    const A=(tok, team, role)=>gcFindAth(ath, team||p.team, tok, role);
+    // the interceptor plays for the OTHER club — looking him up among the offense is how a
+    // teammate of the quarterback once got the pick
+    const prim=A(n.primary,'','primary'), recv=A(n.receiver,'','receiver'), picker=A(n.picker, gcOtherTeam(ath, p.team), 'picker'), y=p.yds;
     const who=[];
     const line=(a, kind, delta)=>{ const t=T(a); let s='';
       if(kind==='rush') s=`${t.car} CAR, ${t.ryds} YD${t.rtd?`, ${t.rtd} TD`:''}`;
@@ -7044,7 +7077,7 @@ function gcFeedBuild(sum){
         if(prim){ const t=T(prim); t.sacked++; line(prim,'sacked'); }
         title = p.type==='Sack' ? `${nm(prim,n.primary)} sacked, ${y} yds` : `Fumble! ${nm(prim,n.primary)} sacked and stripped`; break; }
       case 'Fumble Recovery (Opponent)': case 'Fumble Return Touchdown': {
-        title=`Fumble! ${nm(prim,n.primary)} loses it${n.recoverer?`, ${nm(A(n.recoverer,''),n.recoverer)} recovers`:''}${/Touchdown/.test(p.type)?' — TD 🎉':''}`; break; }
+        title=`Fumble! ${nm(prim,n.primary)} loses it${n.recoverer?`, ${nm(A(n.recoverer,n.recovererTeam),n.recoverer)} recovers`:''}${/Touchdown/.test(p.type)?' — TD 🎉':''}`; break; }
       case 'Punt': case 'Blocked Punt': case 'Blocked Punt Touchdown': {
         // A punt whose words do not carry a distance used to read "A. Cole punts  yds" — an
         // empty number and a double space — because the template filled the gap with ''. The
@@ -7149,11 +7182,15 @@ function gcFeedHTML(game, sum){
   // each defender's position and his tackles in THIS game (a man on the other team).
   const _ath=(typeof gcAthletes==='function')?gcAthletes(sum):{bySur:{}};
   const _boxByPid={}; if(typeof gcBoxRows==='function'){ try{ gcBoxRows(sum).forEach(b=>{ _boxByPid[String(b.player_id)]=b; }); }catch(e){} }
-  const tacklerHTML=(raw, offTeam)=>{
+  const tacklerHTML=(raw, offTeam, type)=>{
+    // the tackler is on the defense — except on the return of a turnover, when the club
+    // that gave the ball away makes the stop
+    const back=/Interception|Fumble Recovery \(Opponent\)|Fumble Return|Opp Fumble/.test(String(type||''));
+    const tklTeam = back ? offTeam : ((typeof gcOtherTeam==='function' && gcOtherTeam(_ath, offTeam)) || offTeam);
     const toks=String(raw||'').split(/\s*;\s*/).map(s=>s.trim()).filter(Boolean);
     if(!toks.length) return '';
     const items=toks.map(tok=>{
-      const rec=(typeof gcFindAth==='function')?gcFindAth(_ath, offTeam, tok):null;
+      const rec=(typeof gcFindAth==='function')?gcFindAth(_ath, tklTeam, tok):null;
       const pid=rec&&rec.pid; const pos=(rec&&rec.pos&&rec.pos!=='DEF')?rec.pos:'';
       const b=pid?_boxByPid[String(pid)]:null; const tkl=(b&&b.stats&&b.stats.idp_tkl!=null)?b.stats.idp_tkl:null;
       const cls=(pid&&typeof gcSideClass==='function')?gcSideClass(pid):'';
@@ -7193,7 +7230,7 @@ function gcFeedHTML(game, sum){
         <div class="gcf-title">${(()=>{ let t=escHtml(p.title); (p.who||[]).forEach(w=>{ const pid=w.ath&&w.ath.pid; if(!pid||typeof gcSideClass!=='function') return; const c=gcSideClass(pid).trim(); if(!c) return; const esc=escHtml(gcShort(w.ath.name)); if(t.indexOf(esc)>=0) t=t.replace(esc, `<span class="${c}">${esc}</span>`); }); return t; })()}</div>
         ${p.who.map(w=>gcFeedPlayerHTML(w, game)).join('')}
         ${notes.length?`<div class="gcf-notes">${notes.join('')}</div>`:''}
-        ${p.tackler?tacklerHTML(p.tackler, p.team||game.home):''}
+        ${p.tackler?tacklerHTML(p.tackler, p.team||game.home, p.type):''}
       </div>
       <div class="gcf-right"><div class="gcf-clock">${p.q?`Q${p.q}`:''} ${escHtml(p.clock)}</div><div class="gcf-score">${score}</div>${badge(p)?`<span class="gcf-badge gcf-b-${p.kind}">${badge(p)}</span>`:''}</div>
     </div>`;
@@ -8075,22 +8112,30 @@ function lfPickByRole(cands, role){
   const skill=cands.find(x=>!LF_LINE.has(x.pos)); if(skill) return skill.pid;
   return cands[0].pid;
 }
-// The ESPN athlete id when the board carries one; else the team's man with that initial
-// and surname (the skill player among namesakes); else, when the surname is unique on the
-// team, that man whatever his initial — "H.Brown" is Marquise (Hollywood) Brown.
-function lfPidFor(token, team, espnId, role){
+// A name in a play → a Sleeper id, from TODAY'S rosters. In order:
+//   1. the ESPN athlete id, when the board carries one
+//   2. the team's man with that initial and surname (two-letter lead, then role, among namesakes)
+//   3. the same on `otherTeam`, when the caller knows the opponent — a play names both sides
+//   4. a surname only ONE man on the team carries, whatever his initial: "H.Brown" is
+//      Marquise (Hollywood) Brown. Never for an interceptor who is not a defender: that
+//      fallback is how a same-surname player on the wrong side got another man's pick.
+const LF_OFFENSE_POS = new Set(['QB','RB','FB','WR','TE','K','P','C','G','T','OL','OT','OG','LS']);
+function lfPidFor(token, team, espnId, role, otherTeam){
   if(espnId && typeof gcEspnIndex==='function'){ const p=gcEspnIndex()[String(espnId)]; if(p){ _lf.stat.byId++; return p; } }
   if(!token) return null;
   const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(String(token)); if(!m) return null;
   const prefix=m[1].toLowerCase(), init=prefix[0];
   const norm=(typeof gcNameNorm==='function') ? gcNameNorm(m[2]) : String(m[2]).toLowerCase();
-  const idx=lfNameIndex(); const tm=String(team||'').toUpperCase();
-  let cands=idx[`${tm}|${init}.${norm}`];
-  if(cands && cands.length>1 && prefix.length>1){ const nn=cands.filter(c=>String(c.first||'').startsWith(prefix)); if(nn.length) cands=nn; }   // two-letter lead tells namesakes apart
-  const exact=lfPickByRole(cands, role);
+  const idx=lfNameIndex(); const tm=String(team||'').toUpperCase(), ot=String(otherTeam||'').toUpperCase();
+  const named=(t)=>{
+    let cands=t ? idx[`${t}|${init}.${norm}`] : null;
+    if(cands && cands.length>1 && prefix.length>1){ const nn=cands.filter(c=>String(c.first||'').startsWith(prefix)); if(nn.length) cands=nn; }   // two-letter lead tells namesakes apart
+    return lfPickByRole(cands, role);
+  };
+  const exact=named(tm) || (ot && ot!==tm ? named(ot) : null);
   if(exact){ _lf.stat.byName++; return exact; }
   const bySur=idx[`${tm}|*.${norm}`];
-  if(bySur && bySur.length===1){ _lf.stat.bySurname++; return bySur[0].pid; }
+  if(bySur && bySur.length===1 && !(role==='picker' && LF_OFFENSE_POS.has(bySur[0].pos))){ _lf.stat.bySurname++; return bySur[0].pid; }
   _lf.stat.unresolved++;
   return null;
 }
@@ -8102,23 +8147,12 @@ function lfPidFor(token, team, espnId, role){
 // Namesakes in one game are told apart by a two-letter lead when the text has one, then by
 // who handles the ball. Returns the box-score record ({id, name, team, pid, pos}) or null.
 function lfRosterHit(roster, tok, team, role){
-  if(!roster || !roster.bySur || !tok) return null;
-  const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(String(tok)); if(!m) return null;
-  const prefix=m[1].toLowerCase();
-  const sur=(typeof gcNameNorm==='function') ? gcNameNorm(m[2]) : String(m[2]).toLowerCase();
-  const pick=(list)=>{
-    let c=(list||[]).filter(r=>String(r.first||'').startsWith(prefix));
-    if(!c.length) c=(list||[]).filter(r=>String(r.first||'')[0]===prefix[0]);
-    if(c.length<2) return c[0]||null;
-    const pid=lfPickByRole(c.map(r=>({pid:r.id, pos:r.pos})), role);
-    return c.find(r=>r.id===pid) || c[0];
-  };
+  if(!roster || !roster.bySur || !tok || typeof gcFindAth!=='function') return null;
+  // one set of rules for every reading of a play's names: gcFindAth (32b-game-detail.js).
+  // An interceptor is looked for on the other club first.
   const tm=String(team||'').toUpperCase();
-  const own=pick(roster.bySur[`${tm}|${sur}`.toLowerCase()]);
-  if(own) return own;
-  // a defender, or a play filed under the other club: the same surname anywhere in the game
-  const all=[]; for(const k in roster.bySur){ if(k.slice(k.indexOf('|')+1)===sur) all.push.apply(all, roster.bySur[k]); }
-  return pick(all);
+  const side = role==='picker' ? ((typeof gcOtherTeam==='function' && gcOtherTeam(roster, tm)) || tm) : tm;
+  return gcFindAth(roster, side, tok, role);
 }
 
 // ── What a play did, in fantasy stats ────────────────────────────────────────
@@ -8162,14 +8196,22 @@ function lfReadPlay(lp){
   ['primary','receiver','picker'].forEach(r=>{
     const tok=roleTok[r]; if(!tok) return;
     const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(tok); const last=m?m[2]:'';
-    const hit=ath.find(a=>{
+    // the play's own athletes: the one with that surname AND that initial; a lone surname
+    // match only when nobody in the play fits both (the board lists nicknames)
+    const sameSur=ath.filter(a=>{
       const nm=String(a.name||''); const i=nm.indexOf(' '); const ln=i>0?nm.slice(i+1):nm;
       return (typeof gcNameNorm==='function') ? gcNameNorm(ln)===gcNameNorm(last) : ln.toLowerCase()===last.toLowerCase();
     });
+    const ini=m?m[1][0].toLowerCase():'';
+    const hit=sameSur.find(a=>String(a.name||'').trim()[0].toLowerCase()===ini) || (sameSur.length===1 ? sameSur[0] : null);
     // the game's box score first (a whole-game read hands it over as lp.roster)
     const rh=lp.roster ? lfRosterHit(lp.roster, tok, lp.team, r) : null;
     if(rh){ roles[r]=rh.pid || lfPidFor(`${String(rh.first||'').slice(0,2)}.${last}`, rh.team, rh.id, r) || null; return; }
-    roles[r]=lfPidFor(tok, (hit&&hit.team)||lp.team, hit&&hit.id, r);
+    // an interceptor is on the OTHER club. When the play does not say who that is, he is
+    // left unnamed rather than looked for among the quarterback's own teammates.
+    const opp=String(lp.opp || (lp.roster && typeof gcOtherTeam==='function' ? gcOtherTeam(lp.roster, lp.team) : '') || '').toUpperCase();
+    const side=(hit&&hit.team) || (r==='picker' ? opp : lp.team);
+    roles[r]=lfPidFor(tok, side, hit&&hit.id, r, r==='picker' ? '' : opp);
   });
   const nm=(role, tok)=>{
     const pid=roles[role];
@@ -8260,7 +8302,8 @@ function lfOnBoard(teams){
     if(prev && prev.text.trim()===String(lp.text||'').trim() && prev.scoreValue===Number(lp.scoreValue||0)) return;   // the same play again
     if(prev && prev.src==='sum') return;   // the summary already has this play, with its own clock — the board adds nothing
     _lf.seen[eid]=id;
-    const read=lfReadPlay(lp);
+    // the board knows both clubs: tell the reader who the defense is
+    const read=lfReadPlay(Object.assign({}, lp, { opp: lp.team ? (lp.team===g.home ? g.away : g.home) : '' }));
     if(read.kind==='other' && !lp.text) return;
     const row={
       key, eid, id, at:Number(lp.at)||Date.now(), src:'board',
@@ -10700,7 +10743,7 @@ function calcBaflCat(p){
 // ── FantasyPros ECR lookup (replaces ADP) ──
 // Normalize a name to match the ECR keys built by build_seed.py.
 function ecrNormName(s){
-  return (s||'').toLowerCase().replace(/[.'\-]/g,'').replace(/\s+(jr|sr|ii|iii|iv|v)$/,'').replace(/\s+/g,' ').trim();
+  return (s||'').toLowerCase().replace(/[.'’\-]/g,'').replace(/\s+/g,' ').trim().replace(/\s(jr|sr|ii|iii|iv|v)$/,'');   // = normName
 }
 // Which ECR table to read for the current format. Superflex uses the half-PPR superflex
 // page by default; dynasty/std/ppr/half each have their own.
@@ -10712,10 +10755,38 @@ function ecrTableFor(fmt){
   if(fmt==='ppr')       return ECR.ppr || {};
   return ECR.half_ppr || {};  // half_ppr default
 }
+// ── Namesakes ────────────────────────────────────────────────────────────────
+// The ECR, contract and KTC tables are keyed by a NAME, and two players can share one: the
+// receiver Antonio Williams (WAS) and a free-agent running back, the running back Michael
+// Carter and the cornerback Michael Carter II (the suffix is stripped from the key), the
+// tackle Byron Murphy II and the cornerback Byron Murphy. Each entry carries the position of
+// the man it was written for, so a lookup can tell when it has reached the other one.
+//
+// Positions are compared by FAMILY, not label: sources disagree on hybrids (a tight end
+// listed as a receiver, a fullback as a running back, an edge rusher as a linebacker), and
+// those are the same person. A different family is a different person.
+const NAME_POS_FAMILY = {
+  QB:'skill', RB:'skill', FB:'skill', HB:'skill', WR:'skill', TE:'skill',
+  LT:'line', RT:'line', T:'line', OT:'line', G:'line', LG:'line', RG:'line', OG:'line', C:'line', OL:'line', IOL:'line',
+  EDGE:'front', IDL:'front', DE:'front', DT:'front', NT:'front', DL:'front', LB:'front', OLB:'front', ILB:'front', MLB:'front',
+  CB:'back', S:'back', FS:'back', SS:'back', DB:'back',
+  K:'spec', P:'spec', LS:'spec',
+};
+// Could these two position labels be one player? Unknown or missing labels never rule it out.
+function nameSamePosFamily(a, b){
+  const fa=NAME_POS_FAMILY[String(a||'').toUpperCase()], fb=NAME_POS_FAMILY[String(b||'').toUpperCase()];
+  return !fa || !fb || fa===fb;
+}
 // Look up a player's ECR entry for the active format. Returns {rank_ecr, tier, age} or null.
+// The entry names its own position and team. A different position on a different team is a
+// namesake: the receiver must not wear the running back's rank. (A different position on
+// the SAME team is one man two sources label differently — Connor Heyward, RB here, TE there.)
 function ecrEntry(p){
   const tbl=ecrTableFor(rankFormat);
-  return tbl[ecrNormName(p.name)] || null;
+  const e=tbl[ecrNormName(p.name)] || null;
+  if(e && e.pos && p.pos && String(e.pos).toUpperCase()!==String(p.pos).toUpperCase()
+     && !(e.team && p.team && String(e.team).toUpperCase()===String(p.team).toUpperCase())) return null;
+  return e;
 }
 function ecrFor(p){
   const e=ecrEntry(p);
@@ -10946,7 +11017,14 @@ function _sumerVolColCompute(pos){
 
 // ── OverTheCap contract lookup (Dynasty tab only: Age / APY / Free-Agency year) ──
 // Reuses the same name-normalization as ECR so the keys line up with build_seed.py.
-function contractEntry(p){ return CONTRACTS[ecrNormName(p.name)] || null; }
+// The entry names the position it was signed at; a contract from another position family
+// belongs to a namesake (Michael Carter the running back is not on a cornerback's deal).
+function contractFor(name, pos){
+  const c = (typeof CONTRACTS!=='undefined' && CONTRACTS) ? CONTRACTS[ecrNormName(name)] : null;
+  if(!c) return null;
+  return nameSamePosFamily(pos, c.pos) ? c : null;
+}
+function contractEntry(p){ return contractFor(p.name, p.pos); }
 
 // Rankings age source should match player cards: Sleeper player metadata first.
 // Falls back to base-seed age, then contract age if neither is available.
@@ -11000,9 +11078,9 @@ function fmtAPY(v){
 // A compact contract band for the top of a player card, built from the baked OverTheCap data
 // (already loaded in CONTRACTS — no network). Shows APY, derived length, total value, guaranteed
 // and free-agency year. Returns '' when we have no contract for the player (rendered nowhere).
-function contractSummaryHTML(name){
+function contractSummaryHTML(name, pos){
   if(!hasContracts() || !name) return '';
-  const c = CONTRACTS[ecrNormName(name)];
+  const c = contractFor(name, pos);
   if(!c || (c.apy==null && c.total==null && c.fa==null)) return '';
   // Every part carries a long and a short form; a narrow phone shows the short ones
   // (5 yrs · $275M total → 5y · $275M, FA 2030 → FA '30) so the band stays one line.
@@ -12303,29 +12381,42 @@ function resolvePlayerIdLoose(name, pos, team){
   if(!raw) return null;
   const bits = raw.split(/\s+/).filter(Boolean);
   const first = normName(bits[0]||'');
-  const last = normName(bits[bits.length-1]||'');
+  // the SURNAME, not the last word: "Gardner Minshew II" ends in a suffix
+  const lastOf = (n)=> normName((typeof tcLastName==='function' ? tcLastName(n) : String(n||'').split(/\s+/).slice(-1)[0]) || '');
+  const last = lastOf(raw);
   if(!last) return null;
   const teamHint = String(team||'').toUpperCase() || String(currentTeam||'').toUpperCase();
-  let bestPid = null;
-  let bestScore = -1;
+  // Same rule as a play's names (gcFindAth): a man whose first initial fits always beats a
+  // namesake whose initial does not, whatever team the hint names. Without that, "T. Hunter"
+  // opened from a Texans page scored Danielle Hunter (team) over Travis Hunter (initial).
+  // A namesake with the wrong initial is taken only when nobody fits AND he is the only one
+  // the team hint leaves — a nickname ("Hollywood Brown" for Marquise).
+  let bestPid = null, bestScore = -1;      // initial agrees (or the name gave none)
+  let missPid = null, missN = 0;           // initial disagrees, on the hinted team
   for(const pid in sleeperPlayers){
     const p = sleeperPlayers[pid] || {};
-    const pLast = normName(p.last_name || ((p.name||'').split(/\s+/).slice(-1)[0]||''));
+    const pLast = p.last_name ? normName(p.last_name) : lastOf(p.name);
     if(!pLast || pLast!==last) continue;
     const pPos = p.pos || p.position || '';
     if(!pcardPosCompatible(pos, pPos)) continue;
-    const pFirst = normName(p.first_name || (p.name||''));
+    const pFirst = normName(p.first_name || String(p.name||'').split(/\s+/)[0] || '');
+    const onTeam = !!teamHint && String(p.team||'').toUpperCase()===teamHint;
+    if(first && pFirst && pFirst[0]!==first[0]){
+      if(onTeam){ missN++; missPid = pid; }
+      continue;
+    }
     let score = 0;
     if(first && pFirst===first) score += 4;
-    else if(first && pFirst && pFirst[0]===first[0]) score += 2;
-    if(teamHint && String(p.team||'').toUpperCase()===teamHint) score += 3;
+    else if(first && pFirst) score += 2;
+    if(onTeam) score += 3;
     if(p.active===true) score += 1;
     if(score > bestScore){
       bestScore = score;
       bestPid = pid;
     }
   }
-  return bestScore >= 3 ? bestPid : null;
+  if(bestScore >= 3) return bestPid;
+  return (bestPid===null && missN===1) ? missPid : null;
 }
 
 function openPlayerCard(nameOrId, pos, team){
@@ -12505,7 +12596,7 @@ function renderPlayerCardShell(pid, pos, team){
   const metaItem=(label,val)=> (val==null||val==='–'||val==='') ?
     `<div class="pcard-meta-item"><span class="pcard-meta-label">${label}</span><span class="pcard-meta-val pcard-meta-empty">–</span></div>` :
     `<div class="pcard-meta-item"><span class="pcard-meta-label">${label}</span><span class="pcard-meta-val">${val}</span></div>`;
-  const contractBand = pro ? '' : contractSummaryHTML(name);
+  const contractBand = pro ? '' : contractSummaryHTML(name, posc);   // by position family: never a namesake's deal
   const ktcBand = pro ? '' : ktcLinkHTML(name, posc);
   const noteCount = playerNoteCount(pid, posc, tm);
   // Sleeper-style hero: an injury BANNER across the top; the name stacked on two lines; the
@@ -14147,7 +14238,10 @@ function tcSeedNameFor(pid){
   if(sp<0) return norm;
   const first=norm.slice(0,sp), rest=norm.slice(sp+1);
   // 1) Same surname, first name under an alias.
-  const alias=_tcFirstAliases(first).map(a=>`${a} ${rest}`).find(_tcSeedHasName);
+  //    …unless that name is another player's own: Sleeper lists a "Mike Thomas" AND a
+  //    "Michael Thomas", and the first must not open the second's route tree.
+  const others=(a)=>{ const o=(typeof resolvePlayerId==='function') ? resolvePlayerId(a) : null; return !!o && String(o)!==String(pid); };
+  const alias=_tcFirstAliases(first).map(a=>`${a} ${rest}`).find(a=>_tcSeedHasName(a) && !others(a));
   if(alias){ _tcSeedNameMemo[ck]=alias; return alias; }
   // 2) One player on his team with that surname (and position) in the target trees.
   const team=String(p.team||'').toUpperCase(), pos=String(p.position||p.pos||'').toUpperCase();
@@ -15465,11 +15559,11 @@ function _rbTeamCode(team){
 }
 
 // A lineman's OL-card record from the newest season that graded him.
-function _rbOlCardRec(name){
-  if(typeof NFLVERSE==='undefined' || !NFLVERSE) return null;
-  const key=(typeof ecrNormName==='function') ? ecrNormName(name) : _rbNormName(name);
-  const seasons=Object.keys(NFLVERSE).filter(s=>NFLVERSE[s]&&NFLVERSE[s].ol_players&&NFLVERSE[s].ol_players[key]).sort((a,b)=>b-a);
-  return seasons.length ? NFLVERSE[seasons[0]].ol_players[key] : null;
+function _rbOlCardRec(name, teamCode){
+  if(typeof NFLVERSE==='undefined' || !NFLVERSE || typeof olPlayerRec!=='function') return null;
+  const who={name, team:teamCode||''};      // the team tells namesakes apart (olPlayerRec)
+  const seasons=Object.keys(NFLVERSE).filter(s=>!!olPlayerRec(s, who)).sort((a,b)=>b-a);
+  return seasons.length ? olPlayerRec(seasons[0], who) : null;
 }
 function pcardRbFanSeasons(normName){
   if(typeof NFLVERSE==='undefined' || !NFLVERSE) return [];
@@ -15666,7 +15760,7 @@ function _rbGradesSlotHints(){
       if(!(sl==='LT'||sl==='LG'||sl==='C'||sl==='RG'||sl==='RT')) continue;
       const tkey=`${tm}|${nm}`;
       if(!byTeam[tkey]) byTeam[tkey]=sl;
-      if(!global[nm]) global[nm]=sl;
+      if(!global[nm] && k.indexOf('|')<0) global[nm]=sl;   // a namesake has no league-wide answer
     }
   }
   _rbGradesSlotHintsCache = {byTeam, global};
@@ -15775,7 +15869,7 @@ function _rbRosterLine(season, teamCode, fallbackLine){
     const g=byName[_rbNormName(rr.name)]||{};
     // The season in progress has no graded line yet: read the lineman's own OL card
     // (newest graded season) so the fan and his card say the same letter.
-    const card=(!g.run_grade || !g.pass_grade) ? _rbOlCardRec(rr.name) : null;
+    const card=(!g.run_grade || !g.pass_grade) ? _rbOlCardRec(rr.name, teamCode) : null;
     out[sl]={
       name:rr.name,
       run_grade:g.run_grade||(card&&card.run_grade)||null,
@@ -16507,21 +16601,54 @@ function _pcardOlNorm(pid){
   const p=(typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
   return ecrNormName(p.name||'');
 }
+function _pcardOlWho(pid){
+  return (typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
+}
+// A lineman's record in one season's ol_players, or null. The table is keyed by normalized
+// name; two linemen who share one (the Jets centre Connor McGovern and the Cowboys/Bills
+// guard) are keyed "name|<gsis id>" — "name|TEAM" when the grades file had no id — with no
+// bare-name entry. Always read through here, never ol_players[name]. `who` is
+// {name, team, gsis_id}; among namesakes his gsis id decides, then his team, and a name that
+// is still two men returns null rather than one of them.
+function olPlayerRec(season, who){
+  const pl=(typeof NFLVERSE!=='undefined' && NFLVERSE && NFLVERSE[season] && NFLVERSE[season].ol_players) || null;
+  if(!pl || !who) return null;
+  const norm=ecrNormName(who.name||'');
+  if(!norm) return null;
+  const gsis=String(who.gsis_id||'').trim();
+  const pre=norm+'|';
+  const keyed=(t)=>{ const out=[]; for(const k in t){ if(k.length>pre.length && k.startsWith(pre)) out.push(k); } return out; };
+  if(pl[norm]){
+    // the only lineman of that name this season — unless the record says it is another man
+    // and the name is one two linemen are known to share (keyed "name|id" in some season)
+    const one=pl[norm];
+    const other = gsis && one.gsis && String(one.gsis)!==gsis;
+    if(other && Object.keys(NFLVERSE).some(s=>{ const t=NFLVERSE[s]&&NFLVERSE[s].ol_players; return !!t && keyed(t).length>0; })) return null;
+    return one;
+  }
+  const keys=keyed(pl);
+  if(!keys.length) return null;
+  if(gsis && pl[pre+gsis]) return pl[pre+gsis];
+  const tm=_olTeamCode(who.team||'');
+  const onTeam=tm ? keys.filter(k=>_olTeamCode((pl[k]||{}).team)===tm) : [];
+  if(onTeam.length===1) return pl[onTeam[0]];
+  return keys.length===1 ? pl[keys[0]] : null;
+}
 
 function _olTeamCode(team){
   const t=String(team||'').toUpperCase();
   return OL_TEAM_FIX[t] || t;
 }
 
-function pcardOlSeasons(normName){
+function pcardOlSeasons(who){
   if(typeof NFLVERSE==='undefined' || !NFLVERSE) return [];
   return Object.keys(NFLVERSE)
-    .filter(s=>{ const d=NFLVERSE[s]&&NFLVERSE[s].ol_players; return d && d[normName]; })
+    .filter(s=>!!olPlayerRec(s, who))
     .sort((a,b)=>b-a);
 }
 
 function pcardOlAvailable(pid){
-  return pcardOlSeasons(_pcardOlNorm(pid)).length>0 || !!(typeof pcardOlCollege==='function' && pcardOlCollege(pid));
+  return pcardOlSeasons(_pcardOlWho(pid)).length>0 || !!(typeof pcardOlCollege==='function' && pcardOlCollege(pid));
 }
 
 // A pre-snap (rookie prior) grade wears an asterisk everywhere it prints: it is draft
@@ -16737,7 +16864,7 @@ function _olGradesSlotHints(){
       if(!(sl==='LT'||sl==='LG'||sl==='C'||sl==='RG'||sl==='RT')) continue;
       const tkey=`${tm}|${nm}`;
       if(!byTeam[tkey]) byTeam[tkey]=sl;
-      if(!global[nm]) global[nm]=sl;
+      if(!global[nm] && k.indexOf('|')<0) global[nm]=sl;   // a namesake has no league-wide answer
     }
   }
   _olGradesSlotHintsCache = {byTeam, global};
@@ -17013,7 +17140,8 @@ function _olPlayerMetaLatest(){
   const seasons=Object.keys(NFLVERSE||{}).filter(s=>NFLVERSE[s]&&NFLVERSE[s].ol_players).sort((a,b)=>b-a);
   for(const s of seasons){
     const pl=NFLVERSE[s].ol_players||{};
-    for(const k in pl){ const nm=_olNormName((pl[k]||{}).name); if(nm && !out[nm]) out[nm]=pl[k]; }
+    // a "name|id" key is a namesake: a map by name alone cannot say which, so it says neither
+    for(const k in pl){ if(k.indexOf('|')>0) continue; const nm=_olNormName((pl[k]||{}).name); if(nm && !out[nm]) out[nm]=pl[k]; }
   }
   return out;
 }
@@ -17156,7 +17284,7 @@ function _olLatestPlayerPctileByName(){
     for(const k in pl){
       const r=pl[k]||{};
       const nm=_olNormName(r.name||k);
-      if(!nm || out[nm]) continue;
+      if(!nm || out[nm] || k.indexOf('|')>0) continue;   // namesakes are not served by name alone
       const passPct=(r.pass_pctile!=null && !Number.isNaN(Number(r.pass_pctile))) ? Number(r.pass_pctile) : _olGradeToPct(r.pass_grade);
       const runPct=(r.run_pctile!=null && !Number.isNaN(Number(r.run_pctile))) ? Number(r.run_pctile) : _olGradeToPct(r.run_grade);
       out[nm]={
@@ -17850,7 +17978,7 @@ function renderPcardOlGrades(pid){
 }
 function _renderPcardOlGradesNfl(pid){
   const norm=_pcardOlNorm(pid);
-  const seasons=pcardOlSeasons(norm);
+  const seasons=pcardOlSeasons(_pcardOlWho(pid));
   if(!seasons.length) return '<div class="pcard-loading">No OL grades available for this player.</div>';
   if(pcardOlSeason==null || !seasons.includes(String(pcardOlSeason))) pcardOlSeason=seasons[0];
   const season=String(pcardOlSeason);
@@ -17858,7 +17986,7 @@ function _renderPcardOlGradesNfl(pid){
   const noteCtx = _olIsProjSeason(season) ? `${season} projections · OL grades` : `${season} OL grades`;
 
   const pack=NFLVERSE[season]||{};
-  const rec=(pack.ol_players&&pack.ol_players[norm])||null;
+  const rec=olPlayerRec(season, _pcardOlWho(pid));
   if(!rec) return '<div class="pcard-loading">No OL grades available for this season.</div>';
 
   const teamCode=_olTeamCode(rec.team);
@@ -18811,23 +18939,86 @@ if(typeof TC_INFO_BOOK!=='undefined'){
 // Seed payload: NFLVERSE[season].def_weekly[normName] = {
 //   name,team,pos,group,totals:{...},weeks:[{week,opp,tackles,sacks,pressures,...}]
 // }
+// Two defenders who share a name (the Seattle tackle Byron Murphy II and the Minnesota
+// cornerback Byron Murphy) are keyed "normName|<gsis id>" instead, and there is NO bare-name
+// entry for them. Always read a record through defWeeklyRec — never def_weekly[name].
 
 const DEF_CARD_POS = new Set(['DE','DT','NT','DL','LB','MLB','OLB','ILB','WLB','SLB','DB','CB','S','FS','SS']);
 
-function _pcardDefNorm(pid){
-  const p=(typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
-  return ecrNormName(p.name||'');
+const _DW_GROUP_OF = {DE:'DL',DT:'DL',NT:'DL',DL:'DL',EDGE:'DL', LB:'LB',MLB:'LB',OLB:'LB',ILB:'LB',WLB:'LB',SLB:'LB',
+  DB:'DB',CB:'DB',S:'DB',FS:'DB',SS:'DB'};
+// The "name|gsis" keys under a name. A scan, not an index: it only runs when the bare name is
+// absent (a namesake, or a player the table does not have), and the in-season refresh swaps
+// rows into these tables in place, which a cached index would not see.
+function _dwShared(d, norm){
+  const pre=norm+'|', out=[];
+  for(const k in d){ if(k.length>pre.length && k.startsWith(pre)) out.push(k); }
+  return out;
+}
+// Does any season key this name "name|id" — is it a name two defenders are known to share?
+function _dwNameIsShared(norm){
+  if(typeof NFLVERSE==='undefined' || !NFLVERSE) return false;
+  return Object.keys(NFLVERSE).some(s=>{ const d=NFLVERSE[s]&&NFLVERSE[s].def_weekly; return !!d && _dwShared(d, norm).length>0; });
+}
+// One game a week: a record with the same week twice is two men's seasons appended together.
+// Seeds built before namesakes were split carry a few (and a phone can hold an old seed for a
+// long time); showing nothing beats showing a tackle 74 coverage targets.
+function _dwIsMerged(rec){
+  const seen=new Set();
+  for(const w of (rec&&rec.weeks)||[]){ if(w && w.week!=null){ if(seen.has(w.week)) return true; seen.add(w.week); } }
+  return false;
+}
+// A defender's weekly record for a season, or null. `who` is the player as Sleeper has him:
+// {name, team, pos, gsis_id}. A name one defender carries is read directly. Among namesakes
+// the player's own gsis id decides; without one (a rookie Sleeper has not mapped yet) his
+// position group narrows the field, then his team, and the record is returned only when
+// exactly one is left — a season he spent on another club still resolves by group.
+function defWeeklyRec(season, who){
+  const d=(typeof NFLVERSE!=='undefined' && NFLVERSE && NFLVERSE[season] && NFLVERSE[season].def_weekly) || null;
+  if(!d || !who) return null;
+  const norm=ecrNormName(who.name||'');
+  if(!norm) return null;
+  const gsis=String(who.gsis_id||'').trim();
+  const grp=_DW_GROUP_OF[String(who.pos||'').toUpperCase()];
+  const one=d[norm];
+  if(one){
+    if(_dwIsMerged(one)) return null;
+    // The only man of that name THIS season — but is it him? In 2021-23 the only Byron Murphy
+    // was the cornerback; the tackle of that name was in college. The record says whose it
+    // is. A different id is believed when the name is known to be shared (some season keys
+    // it "name|id") or the record is at another position group; otherwise it is more likely
+    // a wrong id in Sleeper's table than a second man, and the record stands.
+    const diffGroup = !!(grp && one.group && one.group!==grp);
+    if(gsis && one.gsis){
+      if(String(one.gsis)===gsis) return one;
+      return (diffGroup || _dwNameIsShared(norm)) ? null : one;
+    }
+    // no id on one side (a rookie Sleeper has not mapped, a seed from before records carried
+    // one): a shared name at another position group is the namesake
+    return (diffGroup && _dwNameIsShared(norm)) ? null : one;
+  }
+  const keys=_dwShared(d, norm);
+  if(!keys.length) return null;
+  if(gsis) return d[`${norm}|${gsis}`] || null;      // every keyed record names its man
+  let pool=keys.map(k=>d[k]).filter(Boolean);
+  if(grp){ const g=pool.filter(r=>r.group===grp); if(g.length) pool=g; }
+  const tm=String(who.team||'').toUpperCase();
+  if(tm && pool.length>1){ const t=pool.filter(r=>String(r.team||'').toUpperCase()===tm); if(t.length) pool=t; }
+  return pool.length===1 ? pool[0] : null;
+}
+function _pcardDefWho(pid){
+  return (typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
 }
 
-function pcardDefWeeklySeasons(normName){
+function pcardDefWeeklySeasons(who){
   if(typeof NFLVERSE==='undefined' || !NFLVERSE) return [];
   return Object.keys(NFLVERSE)
-    .filter(s=>{ const d=NFLVERSE[s]&&NFLVERSE[s].def_weekly; return d && d[normName]; })
+    .filter(s=>!!defWeeklyRec(s, who))
     .sort((a,b)=>b-a);
 }
 
 function pcardDefWeeklyAvailable(pid){
-  return pcardDefWeeklySeasons(_pcardDefNorm(pid)).length>0;
+  return pcardDefWeeklySeasons(_pcardDefWho(pid)).length>0;
 }
 
 // Format one weekly cell. `dp` = decimal places. `pct:true` means the SEED stores the value
@@ -18949,14 +19140,14 @@ function _dwWindowTip(key, win){
 }
 
 function renderPcardDefWeekly(pid){
-  const norm=_pcardDefNorm(pid);
-  const seasons=pcardDefWeeklySeasons(norm);
+  const who=_pcardDefWho(pid);
+  const seasons=pcardDefWeeklySeasons(who);
   if(!seasons.length) return '<div class="pcard-loading">No nflverse defensive weekly data for this player.</div>';
   const meta=(typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
   const notePlayer=noteTargetFromArgs(pid, meta.pos||'', meta.team||'');
   const seasonBlocks = [];
   for(const season of seasons){
-    const rec=NFLVERSE[season]&&NFLVERSE[season].def_weekly&&NFLVERSE[season].def_weekly[norm];
+    const rec=defWeeklyRec(season, who);
     if(!rec || !Array.isArray(rec.weeks) || !rec.weeks.length) continue;
     const cols=_dwCols(rec.group||'DB');
     const colHead = cols.map(c=>`<th>${c.l}</th>`).join('');
@@ -20617,56 +20808,50 @@ function _schemeResolveRosterPlayerCalc(team, pos, shortName, slot, season, slot
   const players = _schemePosPlayers(team, pos, season);
   const basePlayers = _schemeBasePosPlayers(team, pos);
   const slotRefKey = String(slotRef || '').trim();
-  if(!players.length){
-    if(basePlayers.length){
-      const slotIdx = Math.max(1, parseInt(String(slot||'').replace(/\D+/g,''), 10) || 1);
-      const pick = basePlayers[Math.min(slotIdx-1, basePlayers.length-1)] || basePlayers[0];
-      if(pick) return pick;
-    }
-    return { name: String(shortName||slot||'Unknown'), player_id:'', pos, team };
-  }
+  // the season's own roster when the seed has one; today's projections only stand in for it
+  const pool = players.length ? players : basePlayers;
   const tok = _schemeNormNameToken(shortName);
   const weakTok = /^(jr|sr|ii|iii|iv|v)$/.test(tok);
   const slotIdx = Math.max(1, parseInt(String(slot||'').replace(/\D+/g,''), 10) || 1);
+  const unknown = { name: String((!weakTok && shortName) || slot || 'Unknown'), player_id:'', pos, team };
 
+  // 1. The slot says WHO it is: a gsis id. The roster rows carry Sleeper ids, so the two
+  //    were being compared directly and never matched — every slot fell through to a guess
+  //    by surname. Go through the Sleeper table, which has both.
   if(slotRefKey){
     const byId = players.find(p=>String(p.player_id||'')===slotRefKey);
     if(byId) return byId;
-  }
-
-  if(weakTok && basePlayers.length){
-    const pick = basePlayers[Math.min(slotIdx-1, basePlayers.length-1)] || basePlayers[0];
-    if(pick){
-      if(tok==='jr' && pick.name && !/\bjr\.?$/i.test(pick.name)){
-        return Object.assign({}, pick, { name: `${pick.name} Jr.` });
-      }
-      return pick;
+    const sid = (typeof laPidFromGsis==='function') ? laPidFromGsis(slotRefKey) : null;
+    if(sid){
+      const bySid = players.find(p=>String(p.player_id||'')===String(sid)) || basePlayers.find(p=>String(p.player_id||'')===String(sid));
+      if(bySid) return bySid;
+      const sp = (typeof sleeperPlayers!=='undefined' && sleeperPlayers && sleeperPlayers[sid]) || null;
+      if(sp && sp.name) return { name:String(sp.name), player_id:String(sid), pos, team };
     }
   }
 
+  // 2. No id to go on: the surname the builder shipped. A suffix is not a name ("III" was
+  //    Kenneth Walker III, and slot order handed it to Zach Charbonnet) — say the slot rather
+  //    than guess. A real surname has to MATCH a word of the player's name: "hunt" is not
+  //    "hunter", and a man who matches nothing is not picked for playing the most snaps.
+  if(weakTok || !tok) return unknown;
+  const tokWords = tok.split(' ');
   let best = null;
-  let bestScore = -1;
-  players.forEach((p, i)=>{
+  let bestScore = 0;
+  pool.forEach((p, i)=>{
+    const words = p.norm.split(' ');
     let s = 0;
-    if(tok && !weakTok){
-      if(p.last === tok) s += 8;
-      if(p.first === tok) s += 5;
-      if(p.suffix === tok) s += 6;
-      if(p.norm.includes(tok)) s += 3;
-      if(tok.includes(p.last) || p.last.includes(tok)) s += 2;
-    }
+    if(p.last === tok) s += 8;
+    if(p.first === tok) s += 5;
+    if(p.suffix === tok) s += 6;
+    if(words.indexOf(tok) >= 0) s += 3;
+    if(tokWords.indexOf(p.last) >= 0) s += 2;          // "smith njigba" names Njigba
+    if(!s) return;
     if(i === (slotIdx-1)) s += 0.6;
     s += Math.min(2, _schemeNumber(p.vol, 0) / 120);
     if(s > bestScore){ bestScore = s; best = p; }
   });
-  if(!best){
-    best = players[Math.min(slotIdx-1, players.length-1)] || players[0];
-    if(weakTok && best && basePlayers.length){
-      const pick = basePlayers[Math.min(slotIdx-1, basePlayers.length-1)] || basePlayers[0];
-      if(pick) return pick;
-    }
-  }
-  return best || { name: String(shortName||slot||'Unknown'), player_id:'', pos, team };
+  return best || unknown;
 }
 
 function _schemePlayerOnclick(p){
@@ -32548,22 +32733,62 @@ async function loadSleeperPlayers(silent, force){
 // name(+pos) → player_id, so imported players (or any without an id) can be matched to a
 // Sleeper player_id and therefore get a Sleeper headshot.
 let sleeperNameIdx=null;
-function normName(s){ return (s||'').toLowerCase().replace(/[.'\-]/g,'').replace(/\s+(jr|sr|ii|iii|iv|v)$/,'').replace(/\s+/g,' ').trim(); }
+// Whitespace is collapsed BEFORE the suffix is stripped (a trailing space used to keep "Jr" on
+// the key) and a curly apostrophe is dropped like a straight one. The builders' _norm /
+// _norm_name do exactly the same — the keys have to agree.
+function normName(s){ return (s||'').toLowerCase().replace(/[.'’\-]/g,'').replace(/\s+/g,' ').trim().replace(/\s(jr|sr|ii|iii|iv|v)$/,''); }
+// name → pid, and name|POS → pid. The table holds every player Sleeper has ever listed, so a
+// name is often two people (Lamar Jackson the quarterback and a defensive back; an active
+// receiver and a retired one). Last-one-wins handed the name to whichever id was larger.
+// Now the man a fantasy app most likely means keeps it: on a roster today beats not, a
+// fantasy position beats a non-fantasy one; only a true tie still goes to the later id.
+let sleeperNamePos=null;     // name → the positions listed under it (for resolvePlayerId)
+function _sleeperNameRank(p){
+  const rostered = p && p.active!==false && !!p.team;
+  const fantasy = p && /^(QB|RB|WR|TE|K)$/.test(String(p.pos||''));
+  return (rostered?2:0) + (fantasy?1:0);
+}
 function buildSleeperNameIndex(){
-  sleeperNameIdx={};
+  sleeperNameIdx={}; sleeperNamePos={};
   if(!sleeperPlayers) return;
+  const put=(key, pid, p)=>{
+    const old=sleeperNameIdx[key];
+    if(old==null || _sleeperNameRank(p) >= _sleeperNameRank(sleeperPlayers[old])) sleeperNameIdx[key]=pid;
+  };
   for(const pid in sleeperPlayers){
-    const p=sleeperPlayers[pid];
-    sleeperNameIdx[normName(p.name)]=pid;
-    if(p.pos) sleeperNameIdx[normName(p.name)+'|'+p.pos]=pid;
+    const p=sleeperPlayers[pid], n=normName(p.name);
+    put(n, pid, p);
+    if(p.pos){
+      put(n+'|'+p.pos, pid, p);
+      const list=(sleeperNamePos[n]=sleeperNamePos[n]||[]);
+      if(list.indexOf(p.pos)<0) list.push(p.pos);
+    }
   }
 }
 // Resolve a player_id from a name (and optional position). Returns null if no match.
+// With a position: that exact label first; then another label of the same position FAMILY
+// (a caller's "RT" is Sleeper's "OT", "DB" is "CB"); and the bare name only when the man it
+// reaches is not plainly someone else — "Jonah Williams, RT" must not open the defensive
+// lineman Jonah Williams.
 function resolvePlayerId(name,pos){
   if(!sleeperNameIdx) buildSleeperNameIndex();
   if(!sleeperNameIdx) return null;
   const n=normName(name);
-  return (pos&&sleeperNameIdx[n+'|'+pos]) || sleeperNameIdx[n] || null;
+  if(!pos) return sleeperNameIdx[n] || null;
+  if(sleeperNameIdx[n+'|'+pos]) return sleeperNameIdx[n+'|'+pos];
+  if(!sleeperNamePos || !sleeperNamePos[n]) return sleeperNameIdx[n] || null;   // nobody of that name has a position to compare
+  const fam=(typeof NAME_POS_FAMILY!=='undefined') ? NAME_POS_FAMILY : {};
+  const want=fam[String(pos).toUpperCase()];
+  if(want && sleeperNamePos && sleeperNamePos[n]){
+    const q=sleeperNamePos[n].find(x=>fam[String(x).toUpperCase()]===want);
+    if(q) return sleeperNameIdx[n+'|'+q];
+  }
+  const bare=sleeperNameIdx[n] || null;
+  if(bare && want){
+    const got=fam[String((sleeperPlayers[bare]||{}).pos||'').toUpperCase()];
+    if(got && got!==want) return null;
+  }
+  return bare;
 }
 
 // Pull season team + identity off the stat/projection row itself, since a player's
@@ -35128,7 +35353,7 @@ function tcAiPlayerContext(p){
   if(p.tcPts!=null) bits.push(`TC model ${Math.round(p.tcPts)} pts`);
   if(bits.length) L.push('  board: '+bits.join(' · '));
   try{
-    const c=(typeof CONTRACTS!=='undefined' && CONTRACTS && CONTRACTS[ecrNormName(p.name)])||null;
+    const c=(typeof contractFor==='function') ? contractFor(p.name, p.pos) : null;   // never a namesake's deal
     if(c && c.apy) L.push(`  contract: $${Math.round(c.apy/1e6)}M/yr through ${c.fa?c.fa-1:'?'} (FA ${c.fa||'?'})`);
   }catch(e){}
   try{
@@ -35168,7 +35393,9 @@ function tcAiPlayerContext(p){
     if(IDP.has(String(p.pos||'').toUpperCase()) && typeof NFLVERSE!=='undefined' && NFLVERSE && typeof normName==='function'){
       const seasons=Object.keys(NFLVERSE).sort((a,b)=>b-a);
       for(const s of seasons){
-        const dw=NFLVERSE[s] && NFLVERSE[s].def_weekly && NFLVERSE[s].def_weekly[normName(p.name)];
+        // through the namesake-aware reader, with his gsis id when Sleeper has him
+        const sp=(typeof sleeperPlayers!=='undefined' && sleeperPlayers && p.player_id!=null && sleeperPlayers[p.player_id]) || null;
+        const dw=(typeof defWeeklyRec==='function') ? defWeeklyRec(s, {name:p.name, team:p.team, pos:p.pos, gsis_id:sp&&sp.gsis_id}) : null;
         const tot=dw && dw.totals;
         if(tot && typeof tot==='object'){
           const bits=Object.keys(tot).filter(k=>typeof tot[k]==='number' && tot[k]>0).slice(0,10).map(k=>`${tot[k]} ${k.replace(/_/g,' ')}`);
@@ -36196,7 +36423,14 @@ async function _ltWeekUsage(args){
   if(!pw || !pw.players) return 'No weekly usage yet — the in-season data lands after the first week’s games.';
   if(a.name){
     const q=_ltNorm(a.name);
-    const g=Object.keys(pw.players).find(k=>_ltNorm(pw.players[k].n)===q) || Object.keys(pw.players).find(k=>_ltNorm(pw.players[k].n).includes(q));
+    // the exact name, else a part of one — but a part several players share ("allen") is a
+    // question back to the asker, not the first Allen in the table
+    let g=Object.keys(pw.players).find(k=>_ltNorm(pw.players[k].n)===q);
+    if(!g){
+      const part=Object.keys(pw.players).filter(k=>_ltNorm(pw.players[k].n).includes(q));
+      if(part.length>1) return `"${a.name}" matches ${part.length} players: `+part.slice(0,8).map(k=>`${_ltCap(pw.players[k].n)} (${pw.players[k].p} ${pw.players[k].t})`).join(', ')+(part.length>8?', …':'')+'. Ask again with the full name.';
+      g=part[0];
+    }
     if(!g) return `No weekly usage for "${a.name}" this season.`;
     const p=pw.players[g]; const lines=[];
     Object.keys(p.w).map(Number).sort((x,y)=>x-y).forEach(wk=>{ const U=_ltUsage(wk); const u=U&&U.rows.find(r=>r.gsis===g); if(u) lines.push(`week ${wk}: ${_ltUsageLine(u)}`); });
@@ -36547,6 +36781,7 @@ function copyPlayerToWorking(pid,pos){
 let _tcOwnIdx = null;
 let _tcOwnStamp = null;      // which snapshot the index was built from
 let _tcOwnNameIdx = null;    // normalised name → same record, for entries without an id match
+let _tcOwnNameLooseIdx = null;   // the same, only for players the import could not give a real id
 
 // Build (or reuse) the ownership index for the current snapshot.
 //
@@ -36555,11 +36790,11 @@ let _tcOwnNameIdx = null;    // normalised name → same record, for entries wit
 // key too: looking back at an earlier season of the same league is a different roster set.
 function tcOwnerIndex(){
   const s = (typeof leagueSnapshot !== 'undefined') ? leagueSnapshot : null;
-  if(!s || !Array.isArray(s.teamList)) { _tcOwnIdx = null; _tcOwnNameIdx = null; _tcOwnStamp = null; return null; }
+  if(!s || !Array.isArray(s.teamList)) { _tcOwnIdx = null; _tcOwnNameIdx = null; _tcOwnNameLooseIdx = null; _tcOwnStamp = null; return null; }
   const stamp = `${s.provider||'sleeper'}|${s.leagueId}|${s.season}|${s.takenAt}`;
   if(_tcOwnIdx && _tcOwnStamp === stamp) return _tcOwnIdx;
 
-  const idx = {}, byName = {};
+  const idx = {}, byName = {}, byNameLoose = {};
   s.teamList.forEach(t=>{
     const rec = {
       rosterId: t.rosterId,
@@ -36572,10 +36807,15 @@ function tcOwnerIndex(){
       if(p.id) idx[String(p.id)] = rec;
       // Unresolved ESPN players carry a synthetic "espn:<id>" and their ESPN spelling. Index
       // them by name too so the chip still appears for a player we couldn't match to Sleeper.
-      if(p.name && typeof normName === 'function') byName[normName(p.name)] = rec;
+      if(p.name && typeof normName === 'function'){
+        byName[normName(p.name)] = rec;
+        // the ones with no real id: the only players a NAME is allowed to find when the
+        // caller already knows which player it is asking about (see tcOwnerOf)
+        if(p.unresolved || !p.id || /^espn:/.test(String(p.id))) byNameLoose[normName(p.name)] = rec;
+      }
     });
   });
-  _tcOwnIdx = idx; _tcOwnNameIdx = byName; _tcOwnStamp = stamp;
+  _tcOwnIdx = idx; _tcOwnNameIdx = byName; _tcOwnNameLooseIdx = byNameLoose; _tcOwnStamp = stamp;
   return idx;
 }
 
@@ -36585,8 +36825,15 @@ function tcOwnerOf(pid, name){
   const idx = tcOwnerIndex();
   if(!idx) return null;
   if(pid != null && idx[String(pid)]) return idx[String(pid)];
-  if(name && _tcOwnNameIdx && typeof normName === 'function'){
-    const hit = _tcOwnNameIdx[normName(name)];
+  // A caller that knows the player's id and did not find it has its answer: he is not
+  // rostered. Falling back to the NAME then would hand a namesake's owner to him — roster the
+  // receiver Antonio Williams and the running back of that name read as taken too. The name
+  // may still find a player the league import could not match to an id, which is what the
+  // fallback is for. With no id at all the name is all there is, so every roster is searched.
+  const known = pid != null && String(pid) !== '' && !/^espn:/.test(String(pid));
+  const byName = known ? _tcOwnNameLooseIdx : _tcOwnNameIdx;
+  if(name && byName && typeof normName === 'function'){
+    const hit = byName[normName(name)];
     if(hit) return hit;
   }
   return null;
@@ -36767,7 +37014,10 @@ function tcChatGroundPlayers(text){
   const hits=[], seen=new Set();
   const byLast={};
   for(const p of list){
-    const parts=_chatNorm(p.name).trim().split(' ');
+    // the SURNAME, not the last word: "James Cook III" ends in "iii", which was too short to
+    // index, so "cook" looked like a name only Brady Cook had and every question about Cook
+    // was answered about him
+    const parts=_chatNorm((typeof tcLastName==='function') ? tcLastName(p.name) : p.name).trim().split(' ');
     const ln=parts[parts.length-1];
     if(ln && ln.length>3) (byLast[ln]=byLast[ln]||[]).push(p);
   }
@@ -42395,8 +42645,11 @@ function laBestAvailView(s){
       <button class="format-btn ${lens==='value'?'active':''}" onclick="laState.baLens='value';renderLeagueAnalyzer()">Season value</button>
       <button class="format-btn ${lens==='week'?'active':''}" onclick="laState.baLens='week';renderLeagueAnalyzer()">This week</button></div>` : '';
   if(lens==='week') return lensBar + laWeekPickupsHTML(s);
-  const rostered=new Set();
-  s.teamList.forEach(t=>t.players.forEach(p=>rostered.add(ecrNormName(p.name))));
+  const rostered=new Set(), rosteredPos=new Map();
+  s.teamList.forEach(t=>t.players.forEach(p=>{
+    const k=ecrNormName(p.name); rostered.add(k);
+    if(p.pos){ if(!rosteredPos.has(k)) rosteredPos.set(k,new Set()); rosteredPos.get(k).add(p.pos); }
+  }));
   const pm=laProjMap();
   const posF=laState.baPos||'ALL';
   const rows=[];
@@ -42417,6 +42670,17 @@ function laBestAvailView(s){
       if(x.pos==='DEF' && x.team) kdefMeta.set(ecrNormName(x.team)+'|DEF', meta);
     });
     const seenDef=new Set();
+    // Two projections under one name at different positions are two people (the receiver
+    // Antonio Williams and the running back). Rostering one must not take the other off the
+    // wire, so for those names the position has to match as well. Any other name is matched
+    // as before, position label or not — sources disagree on hybrids.
+    const nameN=new Map();
+    laVorMap().forEach((vor,key)=>{ const i=key.lastIndexOf('|'); if(i>0){ const k=key.slice(0,i); nameN.set(k,(nameN.get(k)||0)+1); } });
+    const isRostered=(k,pos)=>{
+      if(!rostered.has(k)) return false;
+      const ps=rosteredPos.get(k);
+      return !((nameN.get(k)||0)>1 && ps && !ps.has(pos));
+    };
     laVorMap().forEach((vor,key)=>{
       const i=key.lastIndexOf('|'); if(i<0) return;
       const k=key.slice(0,i), pos=key.slice(i+1);
@@ -42434,7 +42698,7 @@ function laBestAvailView(s){
         const code=laDefTeamCode(k);
         if(code){ if(seenDef.has(code)) return; seenDef.add(code); team=code; name=`${teamDisplayName(code)} D/ST`; }
       }
-      if(rostered.has(k)) return;
+      if(isRostered(k,pos)) return;
       rows.push({name, pos, team, v:Math.max(0,Math.round(vor*LA_VOR_SCALE)),
                  fpts:pm.get(key)||0});
     });

@@ -23,6 +23,7 @@
 let _tcOwnIdx = null;
 let _tcOwnStamp = null;      // which snapshot the index was built from
 let _tcOwnNameIdx = null;    // normalised name → same record, for entries without an id match
+let _tcOwnNameLooseIdx = null;   // the same, only for players the import could not give a real id
 
 // Build (or reuse) the ownership index for the current snapshot.
 //
@@ -31,11 +32,11 @@ let _tcOwnNameIdx = null;    // normalised name → same record, for entries wit
 // key too: looking back at an earlier season of the same league is a different roster set.
 function tcOwnerIndex(){
   const s = (typeof leagueSnapshot !== 'undefined') ? leagueSnapshot : null;
-  if(!s || !Array.isArray(s.teamList)) { _tcOwnIdx = null; _tcOwnNameIdx = null; _tcOwnStamp = null; return null; }
+  if(!s || !Array.isArray(s.teamList)) { _tcOwnIdx = null; _tcOwnNameIdx = null; _tcOwnNameLooseIdx = null; _tcOwnStamp = null; return null; }
   const stamp = `${s.provider||'sleeper'}|${s.leagueId}|${s.season}|${s.takenAt}`;
   if(_tcOwnIdx && _tcOwnStamp === stamp) return _tcOwnIdx;
 
-  const idx = {}, byName = {};
+  const idx = {}, byName = {}, byNameLoose = {};
   s.teamList.forEach(t=>{
     const rec = {
       rosterId: t.rosterId,
@@ -48,10 +49,15 @@ function tcOwnerIndex(){
       if(p.id) idx[String(p.id)] = rec;
       // Unresolved ESPN players carry a synthetic "espn:<id>" and their ESPN spelling. Index
       // them by name too so the chip still appears for a player we couldn't match to Sleeper.
-      if(p.name && typeof normName === 'function') byName[normName(p.name)] = rec;
+      if(p.name && typeof normName === 'function'){
+        byName[normName(p.name)] = rec;
+        // the ones with no real id: the only players a NAME is allowed to find when the
+        // caller already knows which player it is asking about (see tcOwnerOf)
+        if(p.unresolved || !p.id || /^espn:/.test(String(p.id))) byNameLoose[normName(p.name)] = rec;
+      }
     });
   });
-  _tcOwnIdx = idx; _tcOwnNameIdx = byName; _tcOwnStamp = stamp;
+  _tcOwnIdx = idx; _tcOwnNameIdx = byName; _tcOwnNameLooseIdx = byNameLoose; _tcOwnStamp = stamp;
   return idx;
 }
 
@@ -61,8 +67,15 @@ function tcOwnerOf(pid, name){
   const idx = tcOwnerIndex();
   if(!idx) return null;
   if(pid != null && idx[String(pid)]) return idx[String(pid)];
-  if(name && _tcOwnNameIdx && typeof normName === 'function'){
-    const hit = _tcOwnNameIdx[normName(name)];
+  // A caller that knows the player's id and did not find it has its answer: he is not
+  // rostered. Falling back to the NAME then would hand a namesake's owner to him — roster the
+  // receiver Antonio Williams and the running back of that name read as taken too. The name
+  // may still find a player the league import could not match to an id, which is what the
+  // fallback is for. With no id at all the name is all there is, so every roster is searched.
+  const known = pid != null && String(pid) !== '' && !/^espn:/.test(String(pid));
+  const byName = known ? _tcOwnNameLooseIdx : _tcOwnNameIdx;
+  if(name && byName && typeof normName === 'function'){
+    const hit = byName[normName(name)];
     if(hit) return hit;
   }
   return null;

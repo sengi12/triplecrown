@@ -65,22 +65,30 @@ function lfPickByRole(cands, role){
   const skill=cands.find(x=>!LF_LINE.has(x.pos)); if(skill) return skill.pid;
   return cands[0].pid;
 }
-// The ESPN athlete id when the board carries one; else the team's man with that initial
-// and surname (the skill player among namesakes); else, when the surname is unique on the
-// team, that man whatever his initial — "H.Brown" is Marquise (Hollywood) Brown.
-function lfPidFor(token, team, espnId, role){
+// A name in a play → a Sleeper id, from TODAY'S rosters. In order:
+//   1. the ESPN athlete id, when the board carries one
+//   2. the team's man with that initial and surname (two-letter lead, then role, among namesakes)
+//   3. the same on `otherTeam`, when the caller knows the opponent — a play names both sides
+//   4. a surname only ONE man on the team carries, whatever his initial: "H.Brown" is
+//      Marquise (Hollywood) Brown. Never for an interceptor who is not a defender: that
+//      fallback is how a same-surname player on the wrong side got another man's pick.
+const LF_OFFENSE_POS = new Set(['QB','RB','FB','WR','TE','K','P','C','G','T','OL','OT','OG','LS']);
+function lfPidFor(token, team, espnId, role, otherTeam){
   if(espnId && typeof gcEspnIndex==='function'){ const p=gcEspnIndex()[String(espnId)]; if(p){ _lf.stat.byId++; return p; } }
   if(!token) return null;
   const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(String(token)); if(!m) return null;
   const prefix=m[1].toLowerCase(), init=prefix[0];
   const norm=(typeof gcNameNorm==='function') ? gcNameNorm(m[2]) : String(m[2]).toLowerCase();
-  const idx=lfNameIndex(); const tm=String(team||'').toUpperCase();
-  let cands=idx[`${tm}|${init}.${norm}`];
-  if(cands && cands.length>1 && prefix.length>1){ const nn=cands.filter(c=>String(c.first||'').startsWith(prefix)); if(nn.length) cands=nn; }   // two-letter lead tells namesakes apart
-  const exact=lfPickByRole(cands, role);
+  const idx=lfNameIndex(); const tm=String(team||'').toUpperCase(), ot=String(otherTeam||'').toUpperCase();
+  const named=(t)=>{
+    let cands=t ? idx[`${t}|${init}.${norm}`] : null;
+    if(cands && cands.length>1 && prefix.length>1){ const nn=cands.filter(c=>String(c.first||'').startsWith(prefix)); if(nn.length) cands=nn; }   // two-letter lead tells namesakes apart
+    return lfPickByRole(cands, role);
+  };
+  const exact=named(tm) || (ot && ot!==tm ? named(ot) : null);
   if(exact){ _lf.stat.byName++; return exact; }
   const bySur=idx[`${tm}|*.${norm}`];
-  if(bySur && bySur.length===1){ _lf.stat.bySurname++; return bySur[0].pid; }
+  if(bySur && bySur.length===1 && !(role==='picker' && LF_OFFENSE_POS.has(bySur[0].pos))){ _lf.stat.bySurname++; return bySur[0].pid; }
   _lf.stat.unresolved++;
   return null;
 }
@@ -92,23 +100,12 @@ function lfPidFor(token, team, espnId, role){
 // Namesakes in one game are told apart by a two-letter lead when the text has one, then by
 // who handles the ball. Returns the box-score record ({id, name, team, pid, pos}) or null.
 function lfRosterHit(roster, tok, team, role){
-  if(!roster || !roster.bySur || !tok) return null;
-  const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(String(tok)); if(!m) return null;
-  const prefix=m[1].toLowerCase();
-  const sur=(typeof gcNameNorm==='function') ? gcNameNorm(m[2]) : String(m[2]).toLowerCase();
-  const pick=(list)=>{
-    let c=(list||[]).filter(r=>String(r.first||'').startsWith(prefix));
-    if(!c.length) c=(list||[]).filter(r=>String(r.first||'')[0]===prefix[0]);
-    if(c.length<2) return c[0]||null;
-    const pid=lfPickByRole(c.map(r=>({pid:r.id, pos:r.pos})), role);
-    return c.find(r=>r.id===pid) || c[0];
-  };
+  if(!roster || !roster.bySur || !tok || typeof gcFindAth!=='function') return null;
+  // one set of rules for every reading of a play's names: gcFindAth (32b-game-detail.js).
+  // An interceptor is looked for on the other club first.
   const tm=String(team||'').toUpperCase();
-  const own=pick(roster.bySur[`${tm}|${sur}`.toLowerCase()]);
-  if(own) return own;
-  // a defender, or a play filed under the other club: the same surname anywhere in the game
-  const all=[]; for(const k in roster.bySur){ if(k.slice(k.indexOf('|')+1)===sur) all.push.apply(all, roster.bySur[k]); }
-  return pick(all);
+  const side = role==='picker' ? ((typeof gcOtherTeam==='function' && gcOtherTeam(roster, tm)) || tm) : tm;
+  return gcFindAth(roster, side, tok, role);
 }
 
 // ── What a play did, in fantasy stats ────────────────────────────────────────
@@ -152,14 +149,22 @@ function lfReadPlay(lp){
   ['primary','receiver','picker'].forEach(r=>{
     const tok=roleTok[r]; if(!tok) return;
     const m=/^([A-Za-z][a-z]?)\.(.+)$/.exec(tok); const last=m?m[2]:'';
-    const hit=ath.find(a=>{
+    // the play's own athletes: the one with that surname AND that initial; a lone surname
+    // match only when nobody in the play fits both (the board lists nicknames)
+    const sameSur=ath.filter(a=>{
       const nm=String(a.name||''); const i=nm.indexOf(' '); const ln=i>0?nm.slice(i+1):nm;
       return (typeof gcNameNorm==='function') ? gcNameNorm(ln)===gcNameNorm(last) : ln.toLowerCase()===last.toLowerCase();
     });
+    const ini=m?m[1][0].toLowerCase():'';
+    const hit=sameSur.find(a=>String(a.name||'').trim()[0].toLowerCase()===ini) || (sameSur.length===1 ? sameSur[0] : null);
     // the game's box score first (a whole-game read hands it over as lp.roster)
     const rh=lp.roster ? lfRosterHit(lp.roster, tok, lp.team, r) : null;
     if(rh){ roles[r]=rh.pid || lfPidFor(`${String(rh.first||'').slice(0,2)}.${last}`, rh.team, rh.id, r) || null; return; }
-    roles[r]=lfPidFor(tok, (hit&&hit.team)||lp.team, hit&&hit.id, r);
+    // an interceptor is on the OTHER club. When the play does not say who that is, he is
+    // left unnamed rather than looked for among the quarterback's own teammates.
+    const opp=String(lp.opp || (lp.roster && typeof gcOtherTeam==='function' ? gcOtherTeam(lp.roster, lp.team) : '') || '').toUpperCase();
+    const side=(hit&&hit.team) || (r==='picker' ? opp : lp.team);
+    roles[r]=lfPidFor(tok, side, hit&&hit.id, r, r==='picker' ? '' : opp);
   });
   const nm=(role, tok)=>{
     const pid=roles[role];
@@ -250,7 +255,8 @@ function lfOnBoard(teams){
     if(prev && prev.text.trim()===String(lp.text||'').trim() && prev.scoreValue===Number(lp.scoreValue||0)) return;   // the same play again
     if(prev && prev.src==='sum') return;   // the summary already has this play, with its own clock — the board adds nothing
     _lf.seen[eid]=id;
-    const read=lfReadPlay(lp);
+    // the board knows both clubs: tell the reader who the defense is
+    const read=lfReadPlay(Object.assign({}, lp, { opp: lp.team ? (lp.team===g.home ? g.away : g.home) : '' }));
     if(read.kind==='other' && !lp.text) return;
     const row={
       key, eid, id, at:Number(lp.at)||Date.now(), src:'board',
