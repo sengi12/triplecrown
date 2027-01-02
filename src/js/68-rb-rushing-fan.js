@@ -164,11 +164,11 @@ function _rbTeamCode(team){
 }
 
 // A lineman's OL-card record from the newest season that graded him.
-function _rbOlCardRec(name){
-  if(typeof NFLVERSE==='undefined' || !NFLVERSE) return null;
-  const key=(typeof ecrNormName==='function') ? ecrNormName(name) : _rbNormName(name);
-  const seasons=Object.keys(NFLVERSE).filter(s=>NFLVERSE[s]&&NFLVERSE[s].ol_players&&NFLVERSE[s].ol_players[key]).sort((a,b)=>b-a);
-  return seasons.length ? NFLVERSE[seasons[0]].ol_players[key] : null;
+function _rbOlCardRec(name, teamCode){
+  if(typeof NFLVERSE==='undefined' || !NFLVERSE || typeof olPlayerRec!=='function') return null;
+  const who={name, team:teamCode||''};      // the team tells namesakes apart (olPlayerRec)
+  const seasons=Object.keys(NFLVERSE).filter(s=>!!olPlayerRec(s, who)).sort((a,b)=>b-a);
+  return seasons.length ? olPlayerRec(seasons[0], who) : null;
 }
 function pcardRbFanSeasons(normName){
   if(typeof NFLVERSE==='undefined' || !NFLVERSE) return [];
@@ -365,7 +365,7 @@ function _rbGradesSlotHints(){
       if(!(sl==='LT'||sl==='LG'||sl==='C'||sl==='RG'||sl==='RT')) continue;
       const tkey=`${tm}|${nm}`;
       if(!byTeam[tkey]) byTeam[tkey]=sl;
-      if(!global[nm]) global[nm]=sl;
+      if(!global[nm] && k.indexOf('|')<0) global[nm]=sl;   // a namesake has no league-wide answer
     }
   }
   _rbGradesSlotHintsCache = {byTeam, global};
@@ -474,7 +474,7 @@ function _rbRosterLine(season, teamCode, fallbackLine){
     const g=byName[_rbNormName(rr.name)]||{};
     // The season in progress has no graded line yet: read the lineman's own OL card
     // (newest graded season) so the fan and his card say the same letter.
-    const card=(!g.run_grade || !g.pass_grade) ? _rbOlCardRec(rr.name) : null;
+    const card=(!g.run_grade || !g.pass_grade) ? _rbOlCardRec(rr.name, teamCode) : null;
     out[sl]={
       name:rr.name,
       run_grade:g.run_grade||(card&&card.run_grade)||null,

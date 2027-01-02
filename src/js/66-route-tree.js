@@ -295,7 +295,10 @@ function tcSeedNameFor(pid){
   if(sp<0) return norm;
   const first=norm.slice(0,sp), rest=norm.slice(sp+1);
   // 1) Same surname, first name under an alias.
-  const alias=_tcFirstAliases(first).map(a=>`${a} ${rest}`).find(_tcSeedHasName);
+  //    …unless that name is another player's own: Sleeper lists a "Mike Thomas" AND a
+  //    "Michael Thomas", and the first must not open the second's route tree.
+  const others=(a)=>{ const o=(typeof resolvePlayerId==='function') ? resolvePlayerId(a) : null; return !!o && String(o)!==String(pid); };
+  const alias=_tcFirstAliases(first).map(a=>`${a} ${rest}`).find(a=>_tcSeedHasName(a) && !others(a));
   if(alias){ _tcSeedNameMemo[ck]=alias; return alias; }
   // 2) One player on his team with that surname (and position) in the target trees.
   const team=String(p.team||'').toUpperCase(), pos=String(p.position||p.pos||'').toUpperCase();

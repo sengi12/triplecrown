@@ -2,23 +2,86 @@
 // Seed payload: NFLVERSE[season].def_weekly[normName] = {
 //   name,team,pos,group,totals:{...},weeks:[{week,opp,tackles,sacks,pressures,...}]
 // }
+// Two defenders who share a name (the Seattle tackle Byron Murphy II and the Minnesota
+// cornerback Byron Murphy) are keyed "normName|<gsis id>" instead, and there is NO bare-name
+// entry for them. Always read a record through defWeeklyRec — never def_weekly[name].
 
 const DEF_CARD_POS = new Set(['DE','DT','NT','DL','LB','MLB','OLB','ILB','WLB','SLB','DB','CB','S','FS','SS']);
 
-function _pcardDefNorm(pid){
-  const p=(typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
-  return ecrNormName(p.name||'');
+const _DW_GROUP_OF = {DE:'DL',DT:'DL',NT:'DL',DL:'DL',EDGE:'DL', LB:'LB',MLB:'LB',OLB:'LB',ILB:'LB',WLB:'LB',SLB:'LB',
+  DB:'DB',CB:'DB',S:'DB',FS:'DB',SS:'DB'};
+// The "name|gsis" keys under a name. A scan, not an index: it only runs when the bare name is
+// absent (a namesake, or a player the table does not have), and the in-season refresh swaps
+// rows into these tables in place, which a cached index would not see.
+function _dwShared(d, norm){
+  const pre=norm+'|', out=[];
+  for(const k in d){ if(k.length>pre.length && k.startsWith(pre)) out.push(k); }
+  return out;
+}
+// Does any season key this name "name|id" — is it a name two defenders are known to share?
+function _dwNameIsShared(norm){
+  if(typeof NFLVERSE==='undefined' || !NFLVERSE) return false;
+  return Object.keys(NFLVERSE).some(s=>{ const d=NFLVERSE[s]&&NFLVERSE[s].def_weekly; return !!d && _dwShared(d, norm).length>0; });
+}
+// One game a week: a record with the same week twice is two men's seasons appended together.
+// Seeds built before namesakes were split carry a few (and a phone can hold an old seed for a
+// long time); showing nothing beats showing a tackle 74 coverage targets.
+function _dwIsMerged(rec){
+  const seen=new Set();
+  for(const w of (rec&&rec.weeks)||[]){ if(w && w.week!=null){ if(seen.has(w.week)) return true; seen.add(w.week); } }
+  return false;
+}
+// A defender's weekly record for a season, or null. `who` is the player as Sleeper has him:
+// {name, team, pos, gsis_id}. A name one defender carries is read directly. Among namesakes
+// the player's own gsis id decides; without one (a rookie Sleeper has not mapped yet) his
+// position group narrows the field, then his team, and the record is returned only when
+// exactly one is left — a season he spent on another club still resolves by group.
+function defWeeklyRec(season, who){
+  const d=(typeof NFLVERSE!=='undefined' && NFLVERSE && NFLVERSE[season] && NFLVERSE[season].def_weekly) || null;
+  if(!d || !who) return null;
+  const norm=ecrNormName(who.name||'');
+  if(!norm) return null;
+  const gsis=String(who.gsis_id||'').trim();
+  const grp=_DW_GROUP_OF[String(who.pos||'').toUpperCase()];
+  const one=d[norm];
+  if(one){
+    if(_dwIsMerged(one)) return null;
+    // The only man of that name THIS season — but is it him? In 2021-23 the only Byron Murphy
+    // was the cornerback; the tackle of that name was in college. The record says whose it
+    // is. A different id is believed when the name is known to be shared (some season keys
+    // it "name|id") or the record is at another position group; otherwise it is more likely
+    // a wrong id in Sleeper's table than a second man, and the record stands.
+    const diffGroup = !!(grp && one.group && one.group!==grp);
+    if(gsis && one.gsis){
+      if(String(one.gsis)===gsis) return one;
+      return (diffGroup || _dwNameIsShared(norm)) ? null : one;
+    }
+    // no id on one side (a rookie Sleeper has not mapped, a seed from before records carried
+    // one): a shared name at another position group is the namesake
+    return (diffGroup && _dwNameIsShared(norm)) ? null : one;
+  }
+  const keys=_dwShared(d, norm);
+  if(!keys.length) return null;
+  if(gsis) return d[`${norm}|${gsis}`] || null;      // every keyed record names its man
+  let pool=keys.map(k=>d[k]).filter(Boolean);
+  if(grp){ const g=pool.filter(r=>r.group===grp); if(g.length) pool=g; }
+  const tm=String(who.team||'').toUpperCase();
+  if(tm && pool.length>1){ const t=pool.filter(r=>String(r.team||'').toUpperCase()===tm); if(t.length) pool=t; }
+  return pool.length===1 ? pool[0] : null;
+}
+function _pcardDefWho(pid){
+  return (typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
 }
 
-function pcardDefWeeklySeasons(normName){
+function pcardDefWeeklySeasons(who){
   if(typeof NFLVERSE==='undefined' || !NFLVERSE) return [];
   return Object.keys(NFLVERSE)
-    .filter(s=>{ const d=NFLVERSE[s]&&NFLVERSE[s].def_weekly; return d && d[normName]; })
+    .filter(s=>!!defWeeklyRec(s, who))
     .sort((a,b)=>b-a);
 }
 
 function pcardDefWeeklyAvailable(pid){
-  return pcardDefWeeklySeasons(_pcardDefNorm(pid)).length>0;
+  return pcardDefWeeklySeasons(_pcardDefWho(pid)).length>0;
 }
 
 // Format one weekly cell. `dp` = decimal places. `pct:true` means the SEED stores the value
@@ -140,14 +203,14 @@ function _dwWindowTip(key, win){
 }
 
 function renderPcardDefWeekly(pid){
-  const norm=_pcardDefNorm(pid);
-  const seasons=pcardDefWeeklySeasons(norm);
+  const who=_pcardDefWho(pid);
+  const seasons=pcardDefWeeklySeasons(who);
   if(!seasons.length) return '<div class="pcard-loading">No nflverse defensive weekly data for this player.</div>';
   const meta=(typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
   const notePlayer=noteTargetFromArgs(pid, meta.pos||'', meta.team||'');
   const seasonBlocks = [];
   for(const season of seasons){
-    const rec=NFLVERSE[season]&&NFLVERSE[season].def_weekly&&NFLVERSE[season].def_weekly[norm];
+    const rec=defWeeklyRec(season, who);
     if(!rec || !Array.isArray(rec.weeks) || !rec.weeks.length) continue;
     const cols=_dwCols(rec.group||'DB');
     const colHead = cols.map(c=>`<th>${c.l}</th>`).join('');

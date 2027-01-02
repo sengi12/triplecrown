@@ -115,6 +115,14 @@ will pull half-finished edits into a commit that claims to have passed.
   (`src/js/93c-ai-local-tools.js`); `tests/test_ask_parity.js` fails when the MCP has a section the
   on-device browser does not.
 - Never do O(board) work per cell in the rankings row renderer; `tests/test_rank_cols.js` pins it.
+- **A name is not a player.** Two players share one more often than you would think (Travis and
+  Danielle Hunter in one game; the tackle Byron Murphy II and the cornerback Byron Murphy, whose
+  keys are identical once the suffix is stripped). Join on an id where there is one (gsis, Sleeper,
+  ESPN). Where a table is keyed by name, check the entry's own position or team before believing
+  it, and never let "the only one on this team" outrank a first initial that does not fit.
+  `def_weekly` and `ol_players` key namesakes `name|<gsis id>` with no bare-name entry: read them
+  through `defWeeklyRec` / `olPlayerRec`, never `table[name]`. `tests/test_name_match.js` and
+  `tests/test_builder_namesakes.py` pin all of it, the committed seeds included.
 
 ## The playbook diagrams
 

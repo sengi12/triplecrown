@@ -495,7 +495,9 @@ function tcAiPlayerContext(p){
     if(IDP.has(String(p.pos||'').toUpperCase()) && typeof NFLVERSE!=='undefined' && NFLVERSE && typeof normName==='function'){
       const seasons=Object.keys(NFLVERSE).sort((a,b)=>b-a);
       for(const s of seasons){
-        const dw=NFLVERSE[s] && NFLVERSE[s].def_weekly && NFLVERSE[s].def_weekly[normName(p.name)];
+        // through the namesake-aware reader, with his gsis id when Sleeper has him
+        const sp=(typeof sleeperPlayers!=='undefined' && sleeperPlayers && p.player_id!=null && sleeperPlayers[p.player_id]) || null;
+        const dw=(typeof defWeeklyRec==='function') ? defWeeklyRec(s, {name:p.name, team:p.team, pos:p.pos, gsis_id:sp&&sp.gsis_id}) : null;
         const tot=dw && dw.totals;
         if(tot && typeof tot==='object'){
           const bits=Object.keys(tot).filter(k=>typeof tot[k]==='number' && tot[k]>0).slice(0,10).map(k=>`${tot[k]} ${k.replace(/_/g,' ')}`);

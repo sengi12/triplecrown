@@ -280,9 +280,25 @@ import re as _re
 def _norm(name):
     """Normalize a player name to the seed's key convention (matches build_seed._norm_name)."""
     s = (name or "").lower()
-    s = _re.sub(r"[.'\-]", "", s)
-    s = _re.sub(r"\s+(jr|sr|ii|iii|iv|v)$", "", s)
-    return _re.sub(r"\s+", " ", s).strip()
+    s = _re.sub(r"[.'’\-]", "", s)
+    # whitespace first, THEN the suffix: a trailing space used to keep "jr" on the key.
+    # Must stay identical to the app's normName / ecrNormName.
+    s = _re.sub(r"\s+", " ", s).strip()
+    return _re.sub(r"\s(jr|sr|ii|iii|iv|v)$", "", s)
+
+_NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
+
+def _surname(full_name):
+    """The surname in a roster name: the last word that is not a generational suffix.
+
+    "Kenneth Walker III" → "Walker", "Deebo Samuel Sr." → "Samuel". Taking the last word
+    shipped "III" and "Sr." as players' names in the playbook (43 slots across 2023-26), and
+    the app then had to guess who "III" was."""
+    bits = str(full_name or "").split()
+    while len(bits) > 1 and bits[-1].lower().strip(".,") in _NAME_SUFFIXES:
+        bits.pop()
+    return bits[-1] if bits else ""
+
 
 def _passer_rating_df(df):
     """Official NFL passer rating for a set of attempts (or None for empty input)."""
@@ -3685,8 +3701,26 @@ def _ol_grades_by_player(season=None, utilization_by_team=None, team_ol_context=
     if g.empty:
         _OL_GRADES_BY_PLAYER[skey] = out
         return out
-    # If a name appears multiple times, keep the highest-snap record.
-    g = g.sort_values(["name", "pass_snaps"], ascending=[True, False]).groupby("name", as_index=False).first()
+    # One record per PLAYER, the highest-snap row when he has several. This used to be one per
+    # NAME (groupby("name").first()), which dropped a namesake outright — the Jets centre
+    # Connor McGovern vanished behind the Cowboys/Bills guard of the same name, whose team and
+    # grades his card then showed — and, because first() takes the first non-null value column
+    # by column, could fill one man's gaps from the other. Identity is the gsis id the grades
+    # file carries; a row without one falls back to its name, as before.
+    g = g.sort_values(["name", "pass_snaps"], ascending=[True, False])
+    _ident = g["name"].astype(str)
+    if "gsis_id" in g.columns:
+        _gid = g["gsis_id"].astype(str).str.strip()
+        _has = g["gsis_id"].notna() & ~_gid.str.lower().isin(["", "nan", "none"])
+        _ident = _gid.where(_has, _ident)
+        g["_gsis"] = _gid.where(_has, "")
+    else:
+        g["_gsis"] = ""
+    g = g.assign(_ident=_ident).drop_duplicates("_ident", keep="first").drop(columns=["_ident"])
+    # Names more than one lineman carries: each is keyed "name|<gsis id>" (or "name|TEAM"
+    # without an id) and the bare name is left out, so a reader that only has the name finds
+    # nobody rather than the wrong man (olPlayerRec in src/js/69-ol-player-card.js).
+    _name_n = g["name"].map(_norm).value_counts().to_dict()
 
     # Model-layer enrichment lives in ol_grades_pipeline.py; nflverse.py only shapes payloads.
     if utilization_by_team is not None or team_ol_context is not None or starters_by_team is not None or player_snap_pct_by_team is not None:
@@ -3710,8 +3744,11 @@ def _ol_grades_by_player(season=None, utilization_by_team=None, team_ol_context=
         def _v(col):
             v = r.get(col)
             return None if pd.isna(v) else v
+        if _name_n.get(key, 0) > 1:
+            key = f"{key}|{r.get('_gsis') or _v('team') or ''}"
         out[key] = {
             "name": _v("name"),
+            "gsis": (r.get("_gsis") or None),   # lets the app tell a bare-name hit is a namesake
             "team": _v("team"),
             "slot": _v("slot"),
             "pos": _v("pos"),
@@ -3942,16 +3979,23 @@ def defensive_weekly_players(season):
     if not rows:
         return {}
 
+    # One record per PLAYER (his gsis id), never per name. Two defenders can share a name —
+    # in 2025 the Seattle tackle Byron Murphy II and the Minnesota cornerback Byron Murphy
+    # (the suffix is stripped from the key), the two Byron Youngs, Jordan Phillips, Jaylon
+    # Jones — and keyed by name their weeks were appended into ONE record: 34 games, a
+    # defensive tackle with 74 coverage targets. The name key is assigned at the very end
+    # (_defenders_by_name), once it is known which names are shared.
     out = {}
     for rec in rows:
         key = _norm(rec["name"])
         if not key:
             continue
-        d = out.setdefault(key, {
+        d = out.setdefault(rec["gsis_id"], {
             "name": rec["name"],
             "team": rec["team"],
             "pos": rec["pos"],
             "group": rec["group"],
+            "_norm": key,
             "_gsis": rec["gsis_id"],   # join key for snap counts; stripped before return
             "weeks": [],
             "totals": {},
@@ -4122,6 +4166,30 @@ def defensive_weekly_players(season):
             t[f] = (None if not vals else round(float(sum(vals) / len(vals)), 2))
         d["totals"] = {k: _num(v) for k, v in t.items() if v is not None}
         d["weeks"] = [_pack_week(w) for w in d["weeks"]]
+    return _defenders_by_name(out)
+
+
+def _defenders_by_name(by_id):
+    """{gsis id: record carrying "_norm"} → {key: record}, the shape the seed ships.
+
+    The key is the normalized name, as it always was, for every name one defender carries.
+    Namesakes each get "name|<gsis id>" and NO bare-name entry, so a reader that only knows
+    the name finds nothing rather than the wrong man. The app resolves them by the player's
+    own gsis id, then his team, then his position group (defWeeklyRec in
+    src/js/71-def-weekly-card.js).
+
+    EVERY record also carries its "gsis". Splitting namesakes inside one season is not
+    enough: in 2021-23 the only Byron Murphy in the data was the cornerback, under the bare
+    name, and the tackle's card (he was in college) read those seasons as his own. With the
+    id on the record the app can tell a bare-name hit is another man."""
+    shared = {}
+    for d in by_id.values():
+        shared[d["_norm"]] = shared.get(d["_norm"], 0) + 1
+    out = {}
+    for gid, d in by_id.items():
+        nm = d.pop("_norm")
+        d["gsis"] = str(gid)
+        out[nm if shared[nm] == 1 else f"{nm}|{gid}"] = d
     return out
 
 
@@ -5003,8 +5071,7 @@ def coaching_scheme(season, min_group_plays=1, max_groups=40, allow_charting_onl
         nm = str(rmap.at[pid, "full_name"] or "").strip()
         if not nm:
             return "—"
-        bits = nm.split()
-        return bits[-1] if bits else nm
+        return _surname(nm) or nm
 
     def _jersey(pid):
         if pid is None or pd.isna(pid) or len(rmap) == 0 or pid not in rmap.index:

@@ -18,21 +18,54 @@ function _pcardOlNorm(pid){
   const p=(typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
   return ecrNormName(p.name||'');
 }
+function _pcardOlWho(pid){
+  return (typeof sleeperPlayers!=='undefined'&&sleeperPlayers&&sleeperPlayers[pid])||{};
+}
+// A lineman's record in one season's ol_players, or null. The table is keyed by normalized
+// name; two linemen who share one (the Jets centre Connor McGovern and the Cowboys/Bills
+// guard) are keyed "name|<gsis id>" — "name|TEAM" when the grades file had no id — with no
+// bare-name entry. Always read through here, never ol_players[name]. `who` is
+// {name, team, gsis_id}; among namesakes his gsis id decides, then his team, and a name that
+// is still two men returns null rather than one of them.
+function olPlayerRec(season, who){
+  const pl=(typeof NFLVERSE!=='undefined' && NFLVERSE && NFLVERSE[season] && NFLVERSE[season].ol_players) || null;
+  if(!pl || !who) return null;
+  const norm=ecrNormName(who.name||'');
+  if(!norm) return null;
+  const gsis=String(who.gsis_id||'').trim();
+  const pre=norm+'|';
+  const keyed=(t)=>{ const out=[]; for(const k in t){ if(k.length>pre.length && k.startsWith(pre)) out.push(k); } return out; };
+  if(pl[norm]){
+    // the only lineman of that name this season — unless the record says it is another man
+    // and the name is one two linemen are known to share (keyed "name|id" in some season)
+    const one=pl[norm];
+    const other = gsis && one.gsis && String(one.gsis)!==gsis;
+    if(other && Object.keys(NFLVERSE).some(s=>{ const t=NFLVERSE[s]&&NFLVERSE[s].ol_players; return !!t && keyed(t).length>0; })) return null;
+    return one;
+  }
+  const keys=keyed(pl);
+  if(!keys.length) return null;
+  if(gsis && pl[pre+gsis]) return pl[pre+gsis];
+  const tm=_olTeamCode(who.team||'');
+  const onTeam=tm ? keys.filter(k=>_olTeamCode((pl[k]||{}).team)===tm) : [];
+  if(onTeam.length===1) return pl[onTeam[0]];
+  return keys.length===1 ? pl[keys[0]] : null;
+}
 
 function _olTeamCode(team){
   const t=String(team||'').toUpperCase();
   return OL_TEAM_FIX[t] || t;
 }
 
-function pcardOlSeasons(normName){
+function pcardOlSeasons(who){
   if(typeof NFLVERSE==='undefined' || !NFLVERSE) return [];
   return Object.keys(NFLVERSE)
-    .filter(s=>{ const d=NFLVERSE[s]&&NFLVERSE[s].ol_players; return d && d[normName]; })
+    .filter(s=>!!olPlayerRec(s, who))
     .sort((a,b)=>b-a);
 }
 
 function pcardOlAvailable(pid){
-  return pcardOlSeasons(_pcardOlNorm(pid)).length>0 || !!(typeof pcardOlCollege==='function' && pcardOlCollege(pid));
+  return pcardOlSeasons(_pcardOlWho(pid)).length>0 || !!(typeof pcardOlCollege==='function' && pcardOlCollege(pid));
 }
 
 // A pre-snap (rookie prior) grade wears an asterisk everywhere it prints: it is draft
@@ -248,7 +281,7 @@ function _olGradesSlotHints(){
       if(!(sl==='LT'||sl==='LG'||sl==='C'||sl==='RG'||sl==='RT')) continue;
       const tkey=`${tm}|${nm}`;
       if(!byTeam[tkey]) byTeam[tkey]=sl;
-      if(!global[nm]) global[nm]=sl;
+      if(!global[nm] && k.indexOf('|')<0) global[nm]=sl;   // a namesake has no league-wide answer
     }
   }
   _olGradesSlotHintsCache = {byTeam, global};
@@ -524,7 +557,8 @@ function _olPlayerMetaLatest(){
   const seasons=Object.keys(NFLVERSE||{}).filter(s=>NFLVERSE[s]&&NFLVERSE[s].ol_players).sort((a,b)=>b-a);
   for(const s of seasons){
     const pl=NFLVERSE[s].ol_players||{};
-    for(const k in pl){ const nm=_olNormName((pl[k]||{}).name); if(nm && !out[nm]) out[nm]=pl[k]; }
+    // a "name|id" key is a namesake: a map by name alone cannot say which, so it says neither
+    for(const k in pl){ if(k.indexOf('|')>0) continue; const nm=_olNormName((pl[k]||{}).name); if(nm && !out[nm]) out[nm]=pl[k]; }
   }
   return out;
 }
@@ -667,7 +701,7 @@ function _olLatestPlayerPctileByName(){
     for(const k in pl){
       const r=pl[k]||{};
       const nm=_olNormName(r.name||k);
-      if(!nm || out[nm]) continue;
+      if(!nm || out[nm] || k.indexOf('|')>0) continue;   // namesakes are not served by name alone
       const passPct=(r.pass_pctile!=null && !Number.isNaN(Number(r.pass_pctile))) ? Number(r.pass_pctile) : _olGradeToPct(r.pass_grade);
       const runPct=(r.run_pctile!=null && !Number.isNaN(Number(r.run_pctile))) ? Number(r.run_pctile) : _olGradeToPct(r.run_grade);
       out[nm]={
@@ -1361,7 +1395,7 @@ function renderPcardOlGrades(pid){
 }
 function _renderPcardOlGradesNfl(pid){
   const norm=_pcardOlNorm(pid);
-  const seasons=pcardOlSeasons(norm);
+  const seasons=pcardOlSeasons(_pcardOlWho(pid));
   if(!seasons.length) return '<div class="pcard-loading">No OL grades available for this player.</div>';
   if(pcardOlSeason==null || !seasons.includes(String(pcardOlSeason))) pcardOlSeason=seasons[0];
   const season=String(pcardOlSeason);
@@ -1369,7 +1403,7 @@ function _renderPcardOlGradesNfl(pid){
   const noteCtx = _olIsProjSeason(season) ? `${season} projections · OL grades` : `${season} OL grades`;
 
   const pack=NFLVERSE[season]||{};
-  const rec=(pack.ol_players&&pack.ol_players[norm])||null;
+  const rec=olPlayerRec(season, _pcardOlWho(pid));
   if(!rec) return '<div class="pcard-loading">No OL grades available for this season.</div>';
 
   const teamCode=_olTeamCode(rec.team);

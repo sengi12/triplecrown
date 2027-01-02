@@ -27,7 +27,10 @@ const app=new Function(code+`return { gcFindAth, gcOtherTeam, gcAthletes, gcFeed
   ecrEntry, contractFor, contractEntry, contractSummaryHTML, nameSamePosFamily, tcOwnerOf, resolvePlayerIdLoose, tcChatGroundPlayers,
   setPlayers:(m)=>{ sleeperPlayers=m; sleeperNameIdx=null; _gcEspnIdx=null; _lf.nameIdx=null; _lf.nameIdxHot=false; },
   setTables:(e,c)=>{ ECR=e; CONTRACTS=c; rankFormat='half_ppr'; }, setSnapshot:(x)=>{ leagueSnapshot=x; },
-  setBoard:(b)=>{ _chat.board=b; }, setTeam:(t)=>{ currentTeam=t; } };`)();
+  setBoard:(b)=>{ _chat.board=b; }, setTeam:(t)=>{ currentTeam=t; },
+  defWeeklyRec, pcardDefWeeklyAvailable, olPlayerRec, pcardOlSeasons, _rbOlCardRec, _schemeResolveRosterPlayerCalc,
+  setNflverse:(n)=>{ NFLVERSE=n; if(typeof _schemeLookupBump==='function') _schemeLookupBump(); },
+  normName, ecrNormName, resolvePlayerId, tcSeedNameFor, _ltWeekUsage, setInseason:(x)=>{ TC_INSEASON=x; } };`)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
 
 // Today's player table (Sleeper).
@@ -205,5 +208,122 @@ chk(named('is walker a buy').join()==='Kenneth Walker III', '"walker" finds Kenn
 chk(named('thoughts on james cook iii').join()==='James Cook III' && named('brown or bust').join()==='Chase Brown', 'full names and unique surnames still work');
 app.setBoard(null);
 
-console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);
-process.exit(pass===total?0:1);
+// ══ Tables the seed builders key by name: namesakes are keyed "name|<gsis id>". ══
+console.log('=== defenders: two Byron Murphys are two records ===');
+const wk=(n,extra)=>Object.assign({week:n, opp:'XXX', tackles:3}, extra||{});
+app.setNflverse({
+  '2025':{def_weekly:{
+    'byron murphy|00-0039309':{name:'Byron Murphy II', team:'SEA', pos:'DT', group:'DL', totals:{tackles:62}, weeks:[wk(1),wk(2)]},
+    'byron murphy|00-0035236':{name:'Byron Murphy', team:'MIN', pos:'CB', group:'DB', totals:{targets:74}, weeks:[wk(1),wk(2)]},
+    'david long|00-0035665':{name:'David Long', team:'MIA', pos:'LB', group:'LB', totals:{}, weeks:[wk(1)]},
+    'david long|00-0035292':{name:'David Long', team:'LV', pos:'CB', group:'DB', totals:{}, weeks:[wk(1)]},
+    'will anderson':{name:'Will Anderson Jr.', team:'HOU', pos:'DE', group:'DL', totals:{sacks:12}, weeks:[wk(1)]}}},
+  // a seed built before the split: one record, two men's weeks appended
+  '2024':{def_weekly:{'byron murphy':{name:'Byron Murphy II', team:'SEA', pos:'DT', group:'DL', totals:{targets:74}, weeks:[wk(1,{opp:'SF'}),wk(1,{opp:'CHI'}),wk(2)]},
+    'will anderson':{name:'Will Anderson Jr.', team:'HOU', pos:'DE', group:'DL', totals:{}, weeks:[wk(1),wk(2)]}}}});
+const dw=(s,w)=>{ const r=app.defWeeklyRec(s,w); return r?`${r.name}/${r.team}`:null; };
+chk(dw('2025',{name:'Byron Murphy II', team:'SEA', pos:'DT', gsis_id:'00-0039309'})==='Byron Murphy II/SEA', 'the Seattle tackle, by his own id');
+chk(dw('2025',{name:'Byron Murphy', team:'MIN', pos:'CB', gsis_id:'00-0035236'})==='Byron Murphy/MIN', 'the Minnesota cornerback, by his');
+chk(dw('2025',{name:'Byron Murphy II', team:'SEA', pos:'DT'})==='Byron Murphy II/SEA' && dw('2025',{name:'Byron Murphy', team:'MIN', pos:'CB'})==='Byron Murphy/MIN', 'with no id: position group and team tell them apart');
+chk(dw('2025',{name:'David Long', team:'SF', pos:'LB'})==='David Long/MIA', 'a season spent on another club still resolves by position group');
+chk(dw('2025',{name:'Byron Murphy'})===null, 'a bare name that is two men is nobody');
+chk(dw('2025',{name:'Will Anderson Jr.', team:'HOU', pos:'DE'})==='Will Anderson Jr./HOU', 'a name one defender carries reads as it always did');
+chk(dw('2024',{name:'Byron Murphy II', team:'SEA', pos:'DT'})===null, 'an old seed\'s glued record (the same week twice) is not shown');
+chk(dw('2024',{name:'Will Anderson Jr.', team:'HOU', pos:'DE'})==='Will Anderson Jr./HOU', 'while every ordinary record in that old seed still is');
+// a season only ONE of the two played: his record sits under the bare name
+app.setNflverse({
+  '2025':{def_weekly:{
+    'byron murphy|00-0039309':{name:'Byron Murphy II', team:'SEA', pos:'DT', group:'DL', gsis:'00-0039309', totals:{}, weeks:[wk(1)]},
+    'byron murphy|00-0035236':{name:'Byron Murphy', team:'MIN', pos:'CB', group:'DB', gsis:'00-0035236', totals:{}, weeks:[wk(1)]},
+    'danielle hunter':{name:'Danielle Hunter', team:'HOU', pos:'DE', group:'DL', gsis:'00-0031941', totals:{}, weeks:[wk(1)]}}},
+  '2022':{def_weekly:{
+    'byron murphy':{name:'Byron Murphy', team:'ARI', pos:'CB', group:'DB', gsis:'00-0035236', totals:{}, weeks:[wk(1)]},
+    'danielle hunter':{name:'Danielle Hunter', team:'MIN', pos:'LB', group:'LB', gsis:'00-0031941', totals:{}, weeks:[wk(1)]}}}});
+chk(dw('2022',{name:'Byron Murphy II', team:'SEA', pos:'DT', gsis_id:'00-0039309'})===null, '2022 had one Byron Murphy, the cornerback: the tackle (in college) does not wear that season');
+chk(dw('2022',{name:'Byron Murphy', team:'MIN', pos:'CB', gsis_id:'00-0035236'})==='Byron Murphy/ARI', 'the cornerback does, by his id, on the club he played for then');
+chk(dw('2022',{name:'Byron Murphy II', team:'SEA', pos:'DT'})===null, 'even with no id: a shared name at another position group is the namesake');
+chk(dw('2022',{name:'Danielle Hunter', team:'HOU', pos:'DE', gsis_id:'00-0031941'})==='Danielle Hunter/MIN', 'an edge rusher listed LB one year and DL the next is one man: his id says so');
+chk(dw('2022',{name:'Danielle Hunter', team:'HOU', pos:'DE'})==='Danielle Hunter/MIN' && dw('2022',{name:'Danielle Hunter', team:'HOU', pos:'DE', gsis_id:'00-9999999'})===null, 'with no id an unshared name still reads; a different id at another group does not');
+chk(dw('2025',{name:'Byron Murphy', team:'DAL', pos:'CB', gsis_id:'00-0000001'})===null, 'a third man of the name, known by id, gets neither record');
+chk(dw('2025',{name:'Nobody Here', pos:'LB'})===null && dw('1999',{name:'Will Anderson Jr.'})===null && dw('2025',null)===null, 'unknown player, unknown season, no player: null');
+app.setPlayers({'BM2':{name:'Byron Murphy II', pos:'DT', team:'SEA', gsis_id:'00-0039309', active:true}, 'BM1':{name:'Byron Murphy', pos:'CB', team:'MIN', gsis_id:'00-0035236', active:true}});
+chk(app.pcardDefWeeklyAvailable('BM2') && app.pcardDefWeeklyAvailable('BM1'), 'both players\' cards find their defense tab');
+
+console.log('=== linemen: two Connor McGoverns ===');
+app.setNflverse({'2023':{ol_players:{
+  'connor mcgovern|00-0035262':{name:'Connor McGovern', team:'BUF', slot:'LG', pass_grade:'B+'},
+  'connor mcgovern|00-0032371':{name:'Connor McGovern', team:'NYJ', slot:'C', pass_grade:'C'},
+  'penei sewell':{name:'Penei Sewell', team:'DET', slot:'RT', pass_grade:'A'}}}});
+const ol=(w)=>{ const r=app.olPlayerRec('2023',w); return r?`${r.team}/${r.slot}`:null; };
+chk(ol({name:'Connor McGovern', team:'NYJ'})==='NYJ/C' && ol({name:'Connor McGovern', team:'BUF'})==='BUF/LG', 'each on his own team');
+chk(ol({name:'Connor McGovern', team:'DAL', gsis_id:'00-0035262'})==='BUF/LG', 'his id finds him whatever team Sleeper lists today');
+chk(ol({name:'Connor McGovern'})===null && ol({name:'Connor McGovern', team:'DAL'})===null, 'a name that is still two men is nobody');
+chk(ol({name:'Penei Sewell'})==='DET/RT' && ol({name:'Nobody'})===null, 'a unique name reads as before');
+chk(app.pcardOlSeasons({name:'Connor McGovern', team:'NYJ'}).join()==='2023', 'the card lists the season for the Jets centre');
+chk((app._rbOlCardRec('Connor McGovern','NYJ')||{}).slot==='C' && app._rbOlCardRec('Connor McGovern','')===null, 'the rushing fan reads his grade by team, and does not guess without one');
+
+console.log('=== the playbook: a slot is the player its id names ===');
+// rosters rows: [name, pos, jersey, yrs_exp, age, sleeper_id, status, snaps]
+app.setNflverse({'2025':{rosters:{SEA:[
+  ['Zach Charbonnet','RB','26',2,24,'S2',null,520],
+  ['Kenneth Walker III','RB','9',3,24,'S1',null,480],
+  ['Cooper Kupp','WR','10',8,32,'S3',null,700]]}}});
+app.setPlayers({'S1':{name:'Kenneth Walker III', pos:'RB', team:'SEA', gsis_id:'00-0038134', active:true},
+  'S2':{name:'Zach Charbonnet', pos:'RB', team:'SEA', gsis_id:'00-0039165', active:true},
+  'S9':{name:'Kareem Hunt', pos:'RB', team:'KC', gsis_id:'00-0033923', active:true}});
+const slot=(short, sl, gsis, pos)=>{ const r=app._schemeResolveRosterPlayerCalc('SEA', pos||'RB', short, sl, '2025', gsis); return `${r.name}#${r.player_id}`; };
+chk(slot('III','RB1','00-0038134')==='Kenneth Walker III#S1', 'RB1 "III" is Kenneth Walker III, by id (it was Zach Charbonnet, by slot order)');
+chk(slot('Walker','RB1','00-0038134')==='Kenneth Walker III#S1' && slot('Charbonnet','RB2','00-0039165')==='Zach Charbonnet#S2', 'a repaired seed resolves the same way');
+chk(slot('Hunt','RB2','00-0033923')==='Kareem Hunt#S9', 'a man the season roster does not list is still himself, from the player table');
+chk(slot('III','RB1','')==='RB1#', 'a suffix with no id is nobody: the slot is named rather than guessed');
+chk(slot('Walker','RB1','')==='Kenneth Walker III#S1', 'with no id a real surname still finds its man');
+chk(slot('Hunter','RB1','')==='Hunter#' && slot('Walk','RB1','')==='Walk#', 'a surname has to match a whole word: nobody is picked for playing the most snaps');
+chk(slot('Kupp','WR1','','WR')==='Cooper Kupp#S3', 'other positions resolve the same way');
+
+console.log('=== one normaliser, app and builders ===');
+chk(app.normName('Brian Thomas Jr. ')==='brian thomas' && app.ecrNormName('  Kenneth  Walker III ')==='kenneth walker', 'a trailing space no longer keeps the suffix on the key');
+chk(app.normName('D’Andre Swift')==='dandre swift' && app.normName("D'Andre Swift")==='dandre swift', 'a curly apostrophe is dropped like a straight one');
+chk(app.normName('Amon-Ra St. Brown')==='amonra st brown' && app.normName('Ivy Lee V')==='ivy lee' && app.normName('V')==='v' && app.normName(null)==='', 'ordinary names are untouched');
+chk(['Marvin Harrison Jr.','Odell Beckham Jr','C.J. Stroud','Ja\'Marr Chase','Michael Pittman Jr.'].every(n=>app.normName(n)===app.ecrNormName(n)), 'normName and ecrNormName agree');
+
+console.log('=== the Sleeper name index: who a bare name means ===');
+app.setPlayers({
+  '4881':{name:'Lamar Jackson', pos:'QB', team:'BAL', active:true},
+  '6994':{name:'Lamar Jackson', pos:'DB', team:null, active:false},
+  '7344':{name:'Jonah Williams', pos:'DL', team:'LAR', active:true},
+  '100':{name:'Mike Williams', pos:'WR', team:'LAC', active:true},
+  '9100':{name:'Mike Williams', pos:'WR', team:null, active:false},
+  '200':{name:'Penei Sewell', pos:'OT', team:'DET', active:true},
+  '300':{name:'Trent McDuffie', pos:'CB', team:'KC', active:true}});
+chk(app.resolvePlayerId('Lamar Jackson')==='4881', 'the quarterback on a roster, not the later id of a namesake');
+chk(app.resolvePlayerId('Lamar Jackson','DB')==='6994' && app.resolvePlayerId('Lamar Jackson','QB')==='4881', 'a position still picks between them');
+chk(app.resolvePlayerId('Mike Williams','WR')==='100' && app.resolvePlayerId('Mike Williams')==='100', 'same name and position: the one on a roster today, not the retired one');
+chk(app.resolvePlayerId('Jonah Williams','RT')===null, '"Jonah Williams, RT" is not the defensive lineman Jonah Williams');
+chk(app.resolvePlayerId('Jonah Williams','DE')==='7344' && app.resolvePlayerId('Jonah Williams')==='7344', 'the same family (DE for a DL) and the bare name still find him');
+chk(app.resolvePlayerId('Penei Sewell','RT')==='200' && app.resolvePlayerId('Trent McDuffie','DB')==='300', 'a caller\'s RT is Sleeper\'s OT, its DB a CB');
+chk(app.resolvePlayerId('Penei Sewell','DEF')==='200' && app.resolvePlayerId('Nobody At All','QB')===null, 'an unknown label never rules a man out; an unknown name is null');
+
+console.log('=== route trees: an alias that is another player\'s own name ===');
+app.setNflverse({'2025':{routes:{'michael thomas':{}, 'joshua palmer':{}}}});
+app.setPlayers({
+  'MT1':{name:'Mike Thomas', pos:'WR', team:'CIN', active:true},
+  'MT2':{name:'Michael Thomas', pos:'WR', team:'NO', active:true},
+  'JP':{name:'Josh Palmer', pos:'WR', team:'BUF', active:true}});
+chk(app.tcSeedNameFor('MT1')==='mike thomas', '"Mike Thomas" does not borrow Michael Thomas\'s route tree');
+chk(app.tcSeedNameFor('MT2')==='michael thomas', 'Michael Thomas has his own');
+chk(app.tcSeedNameFor('JP')==='joshua palmer', 'a real alias (Josh Palmer is the seed\'s Joshua Palmer) still resolves');
+
+(async()=>{
+  console.log('=== the on-device usage tool: a part of a name several players share ===');
+  app.setInseason({player_weekly:{cols:[], players:{
+    g1:{n:'josh allen', p:'QB', t:'BUF', w:{}}, g2:{n:'keenan allen', p:'WR', t:'LAC', w:{}}, g3:{n:'puka nacua', p:'WR', t:'LAR', w:{}}}}});
+  const many=await app._ltWeekUsage({name:'allen'});
+  chk(/matches 2 players/.test(many) && /Josh Allen/i.test(many) && /Keenan Allen/i.test(many), '"allen" asks which Allen instead of answering about the first');
+  const one=await app._ltWeekUsage({name:'nacua'});
+  chk(/Puka Nacua/i.test(one) && !/matches/.test(one), 'a part only one player has still finds him');
+  const exact=await app._ltWeekUsage({name:'Josh Allen'});
+  chk(/Josh Allen/i.test(exact) && !/matches/.test(exact), 'and a full name is never ambiguous');
+
+  console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);
+  process.exit(pass===total?0:1);
+})();

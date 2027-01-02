@@ -286,7 +286,14 @@ async function _ltWeekUsage(args){
   if(!pw || !pw.players) return 'No weekly usage yet — the in-season data lands after the first week’s games.';
   if(a.name){
     const q=_ltNorm(a.name);
-    const g=Object.keys(pw.players).find(k=>_ltNorm(pw.players[k].n)===q) || Object.keys(pw.players).find(k=>_ltNorm(pw.players[k].n).includes(q));
+    // the exact name, else a part of one — but a part several players share ("allen") is a
+    // question back to the asker, not the first Allen in the table
+    let g=Object.keys(pw.players).find(k=>_ltNorm(pw.players[k].n)===q);
+    if(!g){
+      const part=Object.keys(pw.players).filter(k=>_ltNorm(pw.players[k].n).includes(q));
+      if(part.length>1) return `"${a.name}" matches ${part.length} players: `+part.slice(0,8).map(k=>`${_ltCap(pw.players[k].n)} (${pw.players[k].p} ${pw.players[k].t})`).join(', ')+(part.length>8?', …':'')+'. Ask again with the full name.';
+      g=part[0];
+    }
     if(!g) return `No weekly usage for "${a.name}" this season.`;
     const p=pw.players[g]; const lines=[];
     Object.keys(p.w).map(Number).sort((x,y)=>x-y).forEach(wk=>{ const U=_ltUsage(wk); const u=U&&U.rows.find(r=>r.gsis===g); if(u) lines.push(`week ${wk}: ${_ltUsageLine(u)}`); });

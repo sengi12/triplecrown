@@ -458,6 +458,8 @@ def _encode_defweekly(seed):
             pl[pname] = [p.get("name"), p.get("team"), p.get("pos"), p.get("group"),
                          enc_dict(p.get("totals")),
                          [enc_dict(w) for w in p.get("weeks", [])]]
+            if p.get("gsis"):                 # 7th slot: the player's id (see _defenders_by_name)
+                pl[pname].append(p["gsis"])
         years[y] = pl
     return {"v": 1, "kind": "def_weekly", "wf": wf, "years": years}
 
@@ -528,9 +530,11 @@ FANTASYPROS_URLS = {
 
 def _norm_name(s):
     s = (s or "").lower()
-    s = _re.sub(r"[.'\-]", "", s)
-    s = _re.sub(r"\s+(jr|sr|ii|iii|iv|v)$", "", s)
-    return _re.sub(r"\s+", " ", s).strip()
+    s = _re.sub(r"[.'’\-]", "", s)
+    # whitespace first, THEN the suffix: a trailing space used to keep "jr" on the key.
+    # Must stay identical to the app's normName / ecrNormName.
+    s = _re.sub(r"\s+", " ", s).strip()
+    return _re.sub(r"\s(jr|sr|ii|iii|iv|v)$", "", s)
 
 def _extract_ecr_json(html):
     """Extract the ecrData object using brace-counting (robust against nested objects

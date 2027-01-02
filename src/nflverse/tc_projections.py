@@ -218,7 +218,12 @@ def build_tc_projections(season, players_raw, refresh=False):
         rec = {"sleeper_id": str(spid), "team_next": v.get("team"), "by": by}
         if v.get("gsis_id"):
             by_gsis[str(v["gsis_id"]).strip()] = rec
-        by_name[(_norm_name(v.get("full_name")), v["position"])] = rec
+        # The table holds every player Sleeper ever listed. A name+position two of them share
+        # went to whichever came later, retired or not; a man on a roster keeps it now.
+        nk = (_norm_name(v.get("full_name")), v["position"])
+        old = by_name.get(nk)
+        if old is None or rec["team_next"] or not old["team_next"]:
+            by_name[nk] = rec
         fk = (_fuzz_name(v.get("full_name")), v["position"])
         by_fuzz[fk] = None if fk in by_fuzz else rec  # ambiguous fuzzy keys are dropped
 

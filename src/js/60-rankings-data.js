@@ -49,7 +49,7 @@ function calcBaflCat(p){
 // ── FantasyPros ECR lookup (replaces ADP) ──
 // Normalize a name to match the ECR keys built by build_seed.py.
 function ecrNormName(s){
-  return (s||'').toLowerCase().replace(/[.'\-]/g,'').replace(/\s+(jr|sr|ii|iii|iv|v)$/,'').replace(/\s+/g,' ').trim();
+  return (s||'').toLowerCase().replace(/[.'’\-]/g,'').replace(/\s+/g,' ').trim().replace(/\s(jr|sr|ii|iii|iv|v)$/,'');   // = normName
 }
 // Which ECR table to read for the current format. Superflex uses the half-PPR superflex
 // page by default; dynasty/std/ppr/half each have their own.
