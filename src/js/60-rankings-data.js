@@ -61,10 +61,38 @@ function ecrTableFor(fmt){
   if(fmt==='ppr')       return ECR.ppr || {};
   return ECR.half_ppr || {};  // half_ppr default
 }
+// ── Namesakes ────────────────────────────────────────────────────────────────
+// The ECR, contract and KTC tables are keyed by a NAME, and two players can share one: the
+// receiver Antonio Williams (WAS) and a free-agent running back, the running back Michael
+// Carter and the cornerback Michael Carter II (the suffix is stripped from the key), the
+// tackle Byron Murphy II and the cornerback Byron Murphy. Each entry carries the position of
+// the man it was written for, so a lookup can tell when it has reached the other one.
+//
+// Positions are compared by FAMILY, not label: sources disagree on hybrids (a tight end
+// listed as a receiver, a fullback as a running back, an edge rusher as a linebacker), and
+// those are the same person. A different family is a different person.
+const NAME_POS_FAMILY = {
+  QB:'skill', RB:'skill', FB:'skill', HB:'skill', WR:'skill', TE:'skill',
+  LT:'line', RT:'line', T:'line', OT:'line', G:'line', LG:'line', RG:'line', OG:'line', C:'line', OL:'line', IOL:'line',
+  EDGE:'front', IDL:'front', DE:'front', DT:'front', NT:'front', DL:'front', LB:'front', OLB:'front', ILB:'front', MLB:'front',
+  CB:'back', S:'back', FS:'back', SS:'back', DB:'back',
+  K:'spec', P:'spec', LS:'spec',
+};
+// Could these two position labels be one player? Unknown or missing labels never rule it out.
+function nameSamePosFamily(a, b){
+  const fa=NAME_POS_FAMILY[String(a||'').toUpperCase()], fb=NAME_POS_FAMILY[String(b||'').toUpperCase()];
+  return !fa || !fb || fa===fb;
+}
 // Look up a player's ECR entry for the active format. Returns {rank_ecr, tier, age} or null.
+// The entry names its own position and team. A different position on a different team is a
+// namesake: the receiver must not wear the running back's rank. (A different position on
+// the SAME team is one man two sources label differently — Connor Heyward, RB here, TE there.)
 function ecrEntry(p){
   const tbl=ecrTableFor(rankFormat);
-  return tbl[ecrNormName(p.name)] || null;
+  const e=tbl[ecrNormName(p.name)] || null;
+  if(e && e.pos && p.pos && String(e.pos).toUpperCase()!==String(p.pos).toUpperCase()
+     && !(e.team && p.team && String(e.team).toUpperCase()===String(p.team).toUpperCase())) return null;
+  return e;
 }
 function ecrFor(p){
   const e=ecrEntry(p);
@@ -295,7 +323,14 @@ function _sumerVolColCompute(pos){
 
 // ── OverTheCap contract lookup (Dynasty tab only: Age / APY / Free-Agency year) ──
 // Reuses the same name-normalization as ECR so the keys line up with build_seed.py.
-function contractEntry(p){ return CONTRACTS[ecrNormName(p.name)] || null; }
+// The entry names the position it was signed at; a contract from another position family
+// belongs to a namesake (Michael Carter the running back is not on a cornerback's deal).
+function contractFor(name, pos){
+  const c = (typeof CONTRACTS!=='undefined' && CONTRACTS) ? CONTRACTS[ecrNormName(name)] : null;
+  if(!c) return null;
+  return nameSamePosFamily(pos, c.pos) ? c : null;
+}
+function contractEntry(p){ return contractFor(p.name, p.pos); }
 
 // Rankings age source should match player cards: Sleeper player metadata first.
 // Falls back to base-seed age, then contract age if neither is available.
@@ -349,9 +384,9 @@ function fmtAPY(v){
 // A compact contract band for the top of a player card, built from the baked OverTheCap data
 // (already loaded in CONTRACTS — no network). Shows APY, derived length, total value, guaranteed
 // and free-agency year. Returns '' when we have no contract for the player (rendered nowhere).
-function contractSummaryHTML(name){
+function contractSummaryHTML(name, pos){
   if(!hasContracts() || !name) return '';
-  const c = CONTRACTS[ecrNormName(name)];
+  const c = contractFor(name, pos);
   if(!c || (c.apy==null && c.total==null && c.fa==null)) return '';
   // Every part carries a long and a short form; a narrow phone shows the short ones
   // (5 yrs · $275M total → 5y · $275M, FA 2030 → FA '30) so the band stays one line.

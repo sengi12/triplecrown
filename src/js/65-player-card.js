@@ -289,29 +289,42 @@ function resolvePlayerIdLoose(name, pos, team){
   if(!raw) return null;
   const bits = raw.split(/\s+/).filter(Boolean);
   const first = normName(bits[0]||'');
-  const last = normName(bits[bits.length-1]||'');
+  // the SURNAME, not the last word: "Gardner Minshew II" ends in a suffix
+  const lastOf = (n)=> normName((typeof tcLastName==='function' ? tcLastName(n) : String(n||'').split(/\s+/).slice(-1)[0]) || '');
+  const last = lastOf(raw);
   if(!last) return null;
   const teamHint = String(team||'').toUpperCase() || String(currentTeam||'').toUpperCase();
-  let bestPid = null;
-  let bestScore = -1;
+  // Same rule as a play's names (gcFindAth): a man whose first initial fits always beats a
+  // namesake whose initial does not, whatever team the hint names. Without that, "T. Hunter"
+  // opened from a Texans page scored Danielle Hunter (team) over Travis Hunter (initial).
+  // A namesake with the wrong initial is taken only when nobody fits AND he is the only one
+  // the team hint leaves — a nickname ("Hollywood Brown" for Marquise).
+  let bestPid = null, bestScore = -1;      // initial agrees (or the name gave none)
+  let missPid = null, missN = 0;           // initial disagrees, on the hinted team
   for(const pid in sleeperPlayers){
     const p = sleeperPlayers[pid] || {};
-    const pLast = normName(p.last_name || ((p.name||'').split(/\s+/).slice(-1)[0]||''));
+    const pLast = p.last_name ? normName(p.last_name) : lastOf(p.name);
     if(!pLast || pLast!==last) continue;
     const pPos = p.pos || p.position || '';
     if(!pcardPosCompatible(pos, pPos)) continue;
-    const pFirst = normName(p.first_name || (p.name||''));
+    const pFirst = normName(p.first_name || String(p.name||'').split(/\s+/)[0] || '');
+    const onTeam = !!teamHint && String(p.team||'').toUpperCase()===teamHint;
+    if(first && pFirst && pFirst[0]!==first[0]){
+      if(onTeam){ missN++; missPid = pid; }
+      continue;
+    }
     let score = 0;
     if(first && pFirst===first) score += 4;
-    else if(first && pFirst && pFirst[0]===first[0]) score += 2;
-    if(teamHint && String(p.team||'').toUpperCase()===teamHint) score += 3;
+    else if(first && pFirst) score += 2;
+    if(onTeam) score += 3;
     if(p.active===true) score += 1;
     if(score > bestScore){
       bestScore = score;
       bestPid = pid;
     }
   }
-  return bestScore >= 3 ? bestPid : null;
+  if(bestScore >= 3) return bestPid;
+  return (bestPid===null && missN===1) ? missPid : null;
 }
 
 function openPlayerCard(nameOrId, pos, team){
@@ -491,7 +504,7 @@ function renderPlayerCardShell(pid, pos, team){
   const metaItem=(label,val)=> (val==null||val==='–'||val==='') ?
     `<div class="pcard-meta-item"><span class="pcard-meta-label">${label}</span><span class="pcard-meta-val pcard-meta-empty">–</span></div>` :
     `<div class="pcard-meta-item"><span class="pcard-meta-label">${label}</span><span class="pcard-meta-val">${val}</span></div>`;
-  const contractBand = pro ? '' : contractSummaryHTML(name);
+  const contractBand = pro ? '' : contractSummaryHTML(name, posc);   // by position family: never a namesake's deal
   const ktcBand = pro ? '' : ktcLinkHTML(name, posc);
   const noteCount = playerNoteCount(pid, posc, tm);
   // Sleeper-style hero: an injury BANNER across the top; the name stacked on two lines; the

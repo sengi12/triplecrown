@@ -455,7 +455,7 @@ function tcAiPlayerContext(p){
   if(p.tcPts!=null) bits.push(`TC model ${Math.round(p.tcPts)} pts`);
   if(bits.length) L.push('  board: '+bits.join(' · '));
   try{
-    const c=(typeof CONTRACTS!=='undefined' && CONTRACTS && CONTRACTS[ecrNormName(p.name)])||null;
+    const c=(typeof contractFor==='function') ? contractFor(p.name, p.pos) : null;   // never a namesake's deal
     if(c && c.apy) L.push(`  contract: $${Math.round(c.apy/1e6)}M/yr through ${c.fa?c.fa-1:'?'} (FA ${c.fa||'?'})`);
   }catch(e){}
   try{

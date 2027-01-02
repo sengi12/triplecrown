@@ -10754,10 +10754,38 @@ function ecrTableFor(fmt){
   if(fmt==='ppr')       return ECR.ppr || {};
   return ECR.half_ppr || {};  // half_ppr default
 }
+// ── Namesakes ────────────────────────────────────────────────────────────────
+// The ECR, contract and KTC tables are keyed by a NAME, and two players can share one: the
+// receiver Antonio Williams (WAS) and a free-agent running back, the running back Michael
+// Carter and the cornerback Michael Carter II (the suffix is stripped from the key), the
+// tackle Byron Murphy II and the cornerback Byron Murphy. Each entry carries the position of
+// the man it was written for, so a lookup can tell when it has reached the other one.
+//
+// Positions are compared by FAMILY, not label: sources disagree on hybrids (a tight end
+// listed as a receiver, a fullback as a running back, an edge rusher as a linebacker), and
+// those are the same person. A different family is a different person.
+const NAME_POS_FAMILY = {
+  QB:'skill', RB:'skill', FB:'skill', HB:'skill', WR:'skill', TE:'skill',
+  LT:'line', RT:'line', T:'line', OT:'line', G:'line', LG:'line', RG:'line', OG:'line', C:'line', OL:'line', IOL:'line',
+  EDGE:'front', IDL:'front', DE:'front', DT:'front', NT:'front', DL:'front', LB:'front', OLB:'front', ILB:'front', MLB:'front',
+  CB:'back', S:'back', FS:'back', SS:'back', DB:'back',
+  K:'spec', P:'spec', LS:'spec',
+};
+// Could these two position labels be one player? Unknown or missing labels never rule it out.
+function nameSamePosFamily(a, b){
+  const fa=NAME_POS_FAMILY[String(a||'').toUpperCase()], fb=NAME_POS_FAMILY[String(b||'').toUpperCase()];
+  return !fa || !fb || fa===fb;
+}
 // Look up a player's ECR entry for the active format. Returns {rank_ecr, tier, age} or null.
+// The entry names its own position and team. A different position on a different team is a
+// namesake: the receiver must not wear the running back's rank. (A different position on
+// the SAME team is one man two sources label differently — Connor Heyward, RB here, TE there.)
 function ecrEntry(p){
   const tbl=ecrTableFor(rankFormat);
-  return tbl[ecrNormName(p.name)] || null;
+  const e=tbl[ecrNormName(p.name)] || null;
+  if(e && e.pos && p.pos && String(e.pos).toUpperCase()!==String(p.pos).toUpperCase()
+     && !(e.team && p.team && String(e.team).toUpperCase()===String(p.team).toUpperCase())) return null;
+  return e;
 }
 function ecrFor(p){
   const e=ecrEntry(p);
@@ -10988,7 +11016,14 @@ function _sumerVolColCompute(pos){
 
 // ── OverTheCap contract lookup (Dynasty tab only: Age / APY / Free-Agency year) ──
 // Reuses the same name-normalization as ECR so the keys line up with build_seed.py.
-function contractEntry(p){ return CONTRACTS[ecrNormName(p.name)] || null; }
+// The entry names the position it was signed at; a contract from another position family
+// belongs to a namesake (Michael Carter the running back is not on a cornerback's deal).
+function contractFor(name, pos){
+  const c = (typeof CONTRACTS!=='undefined' && CONTRACTS) ? CONTRACTS[ecrNormName(name)] : null;
+  if(!c) return null;
+  return nameSamePosFamily(pos, c.pos) ? c : null;
+}
+function contractEntry(p){ return contractFor(p.name, p.pos); }
 
 // Rankings age source should match player cards: Sleeper player metadata first.
 // Falls back to base-seed age, then contract age if neither is available.
@@ -11042,9 +11077,9 @@ function fmtAPY(v){
 // A compact contract band for the top of a player card, built from the baked OverTheCap data
 // (already loaded in CONTRACTS — no network). Shows APY, derived length, total value, guaranteed
 // and free-agency year. Returns '' when we have no contract for the player (rendered nowhere).
-function contractSummaryHTML(name){
+function contractSummaryHTML(name, pos){
   if(!hasContracts() || !name) return '';
-  const c = CONTRACTS[ecrNormName(name)];
+  const c = contractFor(name, pos);
   if(!c || (c.apy==null && c.total==null && c.fa==null)) return '';
   // Every part carries a long and a short form; a narrow phone shows the short ones
   // (5 yrs · $275M total → 5y · $275M, FA 2030 → FA '30) so the band stays one line.
@@ -12345,29 +12380,42 @@ function resolvePlayerIdLoose(name, pos, team){
   if(!raw) return null;
   const bits = raw.split(/\s+/).filter(Boolean);
   const first = normName(bits[0]||'');
-  const last = normName(bits[bits.length-1]||'');
+  // the SURNAME, not the last word: "Gardner Minshew II" ends in a suffix
+  const lastOf = (n)=> normName((typeof tcLastName==='function' ? tcLastName(n) : String(n||'').split(/\s+/).slice(-1)[0]) || '');
+  const last = lastOf(raw);
   if(!last) return null;
   const teamHint = String(team||'').toUpperCase() || String(currentTeam||'').toUpperCase();
-  let bestPid = null;
-  let bestScore = -1;
+  // Same rule as a play's names (gcFindAth): a man whose first initial fits always beats a
+  // namesake whose initial does not, whatever team the hint names. Without that, "T. Hunter"
+  // opened from a Texans page scored Danielle Hunter (team) over Travis Hunter (initial).
+  // A namesake with the wrong initial is taken only when nobody fits AND he is the only one
+  // the team hint leaves — a nickname ("Hollywood Brown" for Marquise).
+  let bestPid = null, bestScore = -1;      // initial agrees (or the name gave none)
+  let missPid = null, missN = 0;           // initial disagrees, on the hinted team
   for(const pid in sleeperPlayers){
     const p = sleeperPlayers[pid] || {};
-    const pLast = normName(p.last_name || ((p.name||'').split(/\s+/).slice(-1)[0]||''));
+    const pLast = p.last_name ? normName(p.last_name) : lastOf(p.name);
     if(!pLast || pLast!==last) continue;
     const pPos = p.pos || p.position || '';
     if(!pcardPosCompatible(pos, pPos)) continue;
-    const pFirst = normName(p.first_name || (p.name||''));
+    const pFirst = normName(p.first_name || String(p.name||'').split(/\s+/)[0] || '');
+    const onTeam = !!teamHint && String(p.team||'').toUpperCase()===teamHint;
+    if(first && pFirst && pFirst[0]!==first[0]){
+      if(onTeam){ missN++; missPid = pid; }
+      continue;
+    }
     let score = 0;
     if(first && pFirst===first) score += 4;
-    else if(first && pFirst && pFirst[0]===first[0]) score += 2;
-    if(teamHint && String(p.team||'').toUpperCase()===teamHint) score += 3;
+    else if(first && pFirst) score += 2;
+    if(onTeam) score += 3;
     if(p.active===true) score += 1;
     if(score > bestScore){
       bestScore = score;
       bestPid = pid;
     }
   }
-  return bestScore >= 3 ? bestPid : null;
+  if(bestScore >= 3) return bestPid;
+  return (bestPid===null && missN===1) ? missPid : null;
 }
 
 function openPlayerCard(nameOrId, pos, team){
@@ -12547,7 +12595,7 @@ function renderPlayerCardShell(pid, pos, team){
   const metaItem=(label,val)=> (val==null||val==='–'||val==='') ?
     `<div class="pcard-meta-item"><span class="pcard-meta-label">${label}</span><span class="pcard-meta-val pcard-meta-empty">–</span></div>` :
     `<div class="pcard-meta-item"><span class="pcard-meta-label">${label}</span><span class="pcard-meta-val">${val}</span></div>`;
-  const contractBand = pro ? '' : contractSummaryHTML(name);
+  const contractBand = pro ? '' : contractSummaryHTML(name, posc);   // by position family: never a namesake's deal
   const ktcBand = pro ? '' : ktcLinkHTML(name, posc);
   const noteCount = playerNoteCount(pid, posc, tm);
   // Sleeper-style hero: an injury BANNER across the top; the name stacked on two lines; the
@@ -35170,7 +35218,7 @@ function tcAiPlayerContext(p){
   if(p.tcPts!=null) bits.push(`TC model ${Math.round(p.tcPts)} pts`);
   if(bits.length) L.push('  board: '+bits.join(' · '));
   try{
-    const c=(typeof CONTRACTS!=='undefined' && CONTRACTS && CONTRACTS[ecrNormName(p.name)])||null;
+    const c=(typeof contractFor==='function') ? contractFor(p.name, p.pos) : null;   // never a namesake's deal
     if(c && c.apy) L.push(`  contract: $${Math.round(c.apy/1e6)}M/yr through ${c.fa?c.fa-1:'?'} (FA ${c.fa||'?'})`);
   }catch(e){}
   try{
@@ -36589,6 +36637,7 @@ function copyPlayerToWorking(pid,pos){
 let _tcOwnIdx = null;
 let _tcOwnStamp = null;      // which snapshot the index was built from
 let _tcOwnNameIdx = null;    // normalised name → same record, for entries without an id match
+let _tcOwnNameLooseIdx = null;   // the same, only for players the import could not give a real id
 
 // Build (or reuse) the ownership index for the current snapshot.
 //
@@ -36597,11 +36646,11 @@ let _tcOwnNameIdx = null;    // normalised name → same record, for entries wit
 // key too: looking back at an earlier season of the same league is a different roster set.
 function tcOwnerIndex(){
   const s = (typeof leagueSnapshot !== 'undefined') ? leagueSnapshot : null;
-  if(!s || !Array.isArray(s.teamList)) { _tcOwnIdx = null; _tcOwnNameIdx = null; _tcOwnStamp = null; return null; }
+  if(!s || !Array.isArray(s.teamList)) { _tcOwnIdx = null; _tcOwnNameIdx = null; _tcOwnNameLooseIdx = null; _tcOwnStamp = null; return null; }
   const stamp = `${s.provider||'sleeper'}|${s.leagueId}|${s.season}|${s.takenAt}`;
   if(_tcOwnIdx && _tcOwnStamp === stamp) return _tcOwnIdx;
 
-  const idx = {}, byName = {};
+  const idx = {}, byName = {}, byNameLoose = {};
   s.teamList.forEach(t=>{
     const rec = {
       rosterId: t.rosterId,
@@ -36614,10 +36663,15 @@ function tcOwnerIndex(){
       if(p.id) idx[String(p.id)] = rec;
       // Unresolved ESPN players carry a synthetic "espn:<id>" and their ESPN spelling. Index
       // them by name too so the chip still appears for a player we couldn't match to Sleeper.
-      if(p.name && typeof normName === 'function') byName[normName(p.name)] = rec;
+      if(p.name && typeof normName === 'function'){
+        byName[normName(p.name)] = rec;
+        // the ones with no real id: the only players a NAME is allowed to find when the
+        // caller already knows which player it is asking about (see tcOwnerOf)
+        if(p.unresolved || !p.id || /^espn:/.test(String(p.id))) byNameLoose[normName(p.name)] = rec;
+      }
     });
   });
-  _tcOwnIdx = idx; _tcOwnNameIdx = byName; _tcOwnStamp = stamp;
+  _tcOwnIdx = idx; _tcOwnNameIdx = byName; _tcOwnNameLooseIdx = byNameLoose; _tcOwnStamp = stamp;
   return idx;
 }
 
@@ -36627,8 +36681,15 @@ function tcOwnerOf(pid, name){
   const idx = tcOwnerIndex();
   if(!idx) return null;
   if(pid != null && idx[String(pid)]) return idx[String(pid)];
-  if(name && _tcOwnNameIdx && typeof normName === 'function'){
-    const hit = _tcOwnNameIdx[normName(name)];
+  // A caller that knows the player's id and did not find it has its answer: he is not
+  // rostered. Falling back to the NAME then would hand a namesake's owner to him — roster the
+  // receiver Antonio Williams and the running back of that name read as taken too. The name
+  // may still find a player the league import could not match to an id, which is what the
+  // fallback is for. With no id at all the name is all there is, so every roster is searched.
+  const known = pid != null && String(pid) !== '' && !/^espn:/.test(String(pid));
+  const byName = known ? _tcOwnNameLooseIdx : _tcOwnNameIdx;
+  if(name && byName && typeof normName === 'function'){
+    const hit = byName[normName(name)];
     if(hit) return hit;
   }
   return null;
@@ -36809,7 +36870,10 @@ function tcChatGroundPlayers(text){
   const hits=[], seen=new Set();
   const byLast={};
   for(const p of list){
-    const parts=_chatNorm(p.name).trim().split(' ');
+    // the SURNAME, not the last word: "James Cook III" ends in "iii", which was too short to
+    // index, so "cook" looked like a name only Brady Cook had and every question about Cook
+    // was answered about him
+    const parts=_chatNorm((typeof tcLastName==='function') ? tcLastName(p.name) : p.name).trim().split(' ');
     const ln=parts[parts.length-1];
     if(ln && ln.length>3) (byLast[ln]=byLast[ln]||[]).push(p);
   }
@@ -42437,8 +42501,11 @@ function laBestAvailView(s){
       <button class="format-btn ${lens==='value'?'active':''}" onclick="laState.baLens='value';renderLeagueAnalyzer()">Season value</button>
       <button class="format-btn ${lens==='week'?'active':''}" onclick="laState.baLens='week';renderLeagueAnalyzer()">This week</button></div>` : '';
   if(lens==='week') return lensBar + laWeekPickupsHTML(s);
-  const rostered=new Set();
-  s.teamList.forEach(t=>t.players.forEach(p=>rostered.add(ecrNormName(p.name))));
+  const rostered=new Set(), rosteredPos=new Map();
+  s.teamList.forEach(t=>t.players.forEach(p=>{
+    const k=ecrNormName(p.name); rostered.add(k);
+    if(p.pos){ if(!rosteredPos.has(k)) rosteredPos.set(k,new Set()); rosteredPos.get(k).add(p.pos); }
+  }));
   const pm=laProjMap();
   const posF=laState.baPos||'ALL';
   const rows=[];
@@ -42459,6 +42526,17 @@ function laBestAvailView(s){
       if(x.pos==='DEF' && x.team) kdefMeta.set(ecrNormName(x.team)+'|DEF', meta);
     });
     const seenDef=new Set();
+    // Two projections under one name at different positions are two people (the receiver
+    // Antonio Williams and the running back). Rostering one must not take the other off the
+    // wire, so for those names the position has to match as well. Any other name is matched
+    // as before, position label or not — sources disagree on hybrids.
+    const nameN=new Map();
+    laVorMap().forEach((vor,key)=>{ const i=key.lastIndexOf('|'); if(i>0){ const k=key.slice(0,i); nameN.set(k,(nameN.get(k)||0)+1); } });
+    const isRostered=(k,pos)=>{
+      if(!rostered.has(k)) return false;
+      const ps=rosteredPos.get(k);
+      return !((nameN.get(k)||0)>1 && ps && !ps.has(pos));
+    };
     laVorMap().forEach((vor,key)=>{
       const i=key.lastIndexOf('|'); if(i<0) return;
       const k=key.slice(0,i), pos=key.slice(i+1);
@@ -42476,7 +42554,7 @@ function laBestAvailView(s){
         const code=laDefTeamCode(k);
         if(code){ if(seenDef.has(code)) return; seenDef.add(code); team=code; name=`${teamDisplayName(code)} D/ST`; }
       }
-      if(rostered.has(k)) return;
+      if(isRostered(k,pos)) return;
       rows.push({name, pos, team, v:Math.max(0,Math.round(vor*LA_VOR_SCALE)),
                  fpts:pm.get(key)||0});
     });

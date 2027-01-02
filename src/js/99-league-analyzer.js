@@ -1884,8 +1884,11 @@ function laBestAvailView(s){
       <button class="format-btn ${lens==='value'?'active':''}" onclick="laState.baLens='value';renderLeagueAnalyzer()">Season value</button>
       <button class="format-btn ${lens==='week'?'active':''}" onclick="laState.baLens='week';renderLeagueAnalyzer()">This week</button></div>` : '';
   if(lens==='week') return lensBar + laWeekPickupsHTML(s);
-  const rostered=new Set();
-  s.teamList.forEach(t=>t.players.forEach(p=>rostered.add(ecrNormName(p.name))));
+  const rostered=new Set(), rosteredPos=new Map();
+  s.teamList.forEach(t=>t.players.forEach(p=>{
+    const k=ecrNormName(p.name); rostered.add(k);
+    if(p.pos){ if(!rosteredPos.has(k)) rosteredPos.set(k,new Set()); rosteredPos.get(k).add(p.pos); }
+  }));
   const pm=laProjMap();
   const posF=laState.baPos||'ALL';
   const rows=[];
@@ -1906,6 +1909,17 @@ function laBestAvailView(s){
       if(x.pos==='DEF' && x.team) kdefMeta.set(ecrNormName(x.team)+'|DEF', meta);
     });
     const seenDef=new Set();
+    // Two projections under one name at different positions are two people (the receiver
+    // Antonio Williams and the running back). Rostering one must not take the other off the
+    // wire, so for those names the position has to match as well. Any other name is matched
+    // as before, position label or not — sources disagree on hybrids.
+    const nameN=new Map();
+    laVorMap().forEach((vor,key)=>{ const i=key.lastIndexOf('|'); if(i>0){ const k=key.slice(0,i); nameN.set(k,(nameN.get(k)||0)+1); } });
+    const isRostered=(k,pos)=>{
+      if(!rostered.has(k)) return false;
+      const ps=rosteredPos.get(k);
+      return !((nameN.get(k)||0)>1 && ps && !ps.has(pos));
+    };
     laVorMap().forEach((vor,key)=>{
       const i=key.lastIndexOf('|'); if(i<0) return;
       const k=key.slice(0,i), pos=key.slice(i+1);
@@ -1923,7 +1937,7 @@ function laBestAvailView(s){
         const code=laDefTeamCode(k);
         if(code){ if(seenDef.has(code)) return; seenDef.add(code); team=code; name=`${teamDisplayName(code)} D/ST`; }
       }
-      if(rostered.has(k)) return;
+      if(isRostered(k,pos)) return;
       rows.push({name, pos, team, v:Math.max(0,Math.round(vor*LA_VOR_SCALE)),
                  fpts:pm.get(key)||0});
     });

@@ -24,7 +24,10 @@ global.Chart=function(){return{destroy(){}}};global.confirm=()=>true;global.btoa
 const fs=require('fs');
 const code=fs.readFileSync(require('path').join(__dirname,'check.js'),'utf8');
 const app=new Function(code+`return { gcFindAth, gcOtherTeam, gcAthletes, gcFeedBuild, gcPlayNames, lfReadPlay, lfRosterHit, lfPidFor,
-  setPlayers:(m)=>{ sleeperPlayers=m; _gcEspnIdx=null; _lf.nameIdx=null; _lf.nameIdxHot=false; } };`)();
+  ecrEntry, contractFor, contractEntry, contractSummaryHTML, nameSamePosFamily, tcOwnerOf, resolvePlayerIdLoose, tcChatGroundPlayers,
+  setPlayers:(m)=>{ sleeperPlayers=m; sleeperNameIdx=null; _gcEspnIdx=null; _lf.nameIdx=null; _lf.nameIdxHot=false; },
+  setTables:(e,c)=>{ ECR=e; CONTRACTS=c; rankFormat='half_ppr'; }, setSnapshot:(x)=>{ leagueSnapshot=x; },
+  setBoard:(b)=>{ _chat.board=b; }, setTeam:(t)=>{ currentTeam=t; } };`)();
 let pass=0,total=0;const chk=(c,l)=>{total++;if(c){pass++;console.log('  PASS:',l);}else console.log('  FAIL:',l);};
 
 // Today's player table (Sleeper).
@@ -148,6 +151,59 @@ chk(app.lfPidFor('H.Brown','KC',null,'receiver')==='HB', '"H.Brown" is still Mar
 chk(app.lfPidFor('T.Stroud','HOU',null,'picker')===null, 'an interceptor is never a quarterback who happens to share the surname');
 chk(app.lfPidFor('T.Stroud','HOU',null,'primary')==='CS', 'the same loose match is still allowed for a ball handler');
 chk(app.lfPidFor('K.Hunter','KC',null,'primary')===null, 'Hunt is not Hunter');
+
+// ══ The rest of the app joins tables on a NAME. Two players can share one. ══
+console.log('=== rankings and contracts: a namesake\'s entry is not yours ===');
+app.setTables(
+  {half_ppr:{'antonio williams':{rank_ecr:510, tier:12, team:'FA', pos:'RB'},
+             'connor heyward':{rank_ecr:623, tier:14, team:'LV', pos:'TE'},
+             'jahmyr gibbs':{rank_ecr:1, tier:1, team:'DET', pos:'RB'}}},
+  {'michael carter':{apy:2750000, fa:2027, total:2750000, pos:'CB'},
+   'byron murphy':{apy:18000000, fa:2028, total:54000000, pos:'CB'},
+   'elijah higgins':{apy:8333333, fa:2029, total:25000000, pos:'WR'},
+   'jahmyr gibbs':{apy:4461158, fa:2027, total:17844632, pos:'RB'}});
+chk(app.ecrEntry({name:'Antonio Williams', pos:'WR', team:'WAS'})===null, 'the receiver Antonio Williams (WAS) does not wear the free-agent running back\'s rank');
+chk((app.ecrEntry({name:'Antonio Williams', pos:'RB', team:'FA'})||{}).rank_ecr===510, 'the running back still gets it');
+chk((app.ecrEntry({name:'Connor Heyward', pos:'RB', team:'LV'})||{}).rank_ecr===623, 'one man two sources label differently (RB here, TE there, same club) keeps his rank');
+chk((app.ecrEntry({name:'Jahmyr Gibbs', pos:'RB', team:'DET'})||{}).rank_ecr===1 && (app.ecrEntry({name:'Jahmyr Gibbs'})||{}).rank_ecr===1, 'an ordinary lookup, with or without a position, is unchanged');
+chk(app.contractEntry({name:'Michael Carter', pos:'RB'})===null, 'the running back Michael Carter is not on the cornerback Michael Carter II\'s contract');
+chk(app.contractFor('Byron Murphy II','DT')===null && (app.contractFor('Byron Murphy','CB')||{}).apy===18000000, 'the tackle Byron Murphy II does not get the cornerback\'s deal; the cornerback does');
+chk((app.contractFor('Elijah Higgins','TE')||{}).apy===8333333, 'a tight end the cap site lists as a receiver is one man: same family');
+chk((app.contractFor('Jahmyr Gibbs')||{}).apy===4461158, 'no position given: the name alone, as before');
+chk(app.contractSummaryHTML('Michael Carter','RB')==='' && app.contractSummaryHTML('Jahmyr Gibbs','RB')!=='', 'the player card shows no contract band for the namesake, and still shows a real one');
+chk(app.nameSamePosFamily('LB','EDGE') && app.nameSamePosFamily('LT','OT') && app.nameSamePosFamily('','QB') && app.nameSamePosFamily('DEF','QB') && !app.nameSamePosFamily('RB','CB') && !app.nameSamePosFamily('DT','CB') && !app.nameSamePosFamily('K','WR'), 'position families: hybrids and unknown labels match, different sides of the ball do not');
+
+console.log('=== who owns him: an id that is not rostered is not rostered ===');
+app.setSnapshot({provider:'sleeper', leagueId:'L1', season:2026, takenAt:1, myUserId:'u1', teamList:[
+  {rosterId:1, teamName:'Mine', owner:'me', ownerId:'u1', players:[{id:'13301', name:'Antonio Williams', pos:'WR'}]},
+  {rosterId:2, teamName:'Theirs', owner:'them', ownerId:'u2', players:[{id:'espn:999', name:'Unmatched Player', pos:'WR', unresolved:true}]}]});
+chk((app.tcOwnerOf('13301','Antonio Williams')||{}).teamName==='Mine', 'the rostered receiver is owned');
+chk(app.tcOwnerOf('7777','Antonio Williams')===null, 'the running back of the same name, a different id, is a free agent');
+chk((app.tcOwnerOf('5555','Unmatched Player')||{}).teamName==='Theirs', 'a player the import could not match is still found by name');
+chk((app.tcOwnerOf(null,'Antonio Williams')||{}).teamName==='Mine', 'with no id at all the name is all there is');
+app.setSnapshot(null);
+
+console.log('=== opening a player card from a short name ===');
+// as the app stores them: every current player carries active:true
+app.setPlayers({'TH':{name:'Travis Hunter', pos:'WR', team:'JAX', active:true}, 'DH':{name:'Danielle Hunter', pos:'DE', team:'HOU', active:true},
+  'HB':{name:'Marquise Brown', pos:'WR', team:'KC', active:true}, 'KH':{name:'Kareem Hunt', pos:'RB', team:'KC', active:true}});
+chk(app.resolvePlayerIdLoose('T. Hunter','','HOU')==='TH', '"T. Hunter" with a Texans hint is Travis Hunter: the initial outranks the team');
+app.setTeam('HOU');
+chk(app.resolvePlayerIdLoose('T. Hunter','','')==='TH', 'and while the Texans page is open');
+chk(app.resolvePlayerIdLoose('D. Hunter','','HOU')==='DH', '"D. Hunter" is Danielle');
+chk(app.resolvePlayerIdLoose('Hollywood Brown','WR','KC')==='HB', 'a nickname still finds the only Brown on the club');
+chk(app.resolvePlayerIdLoose('Z. Hunter','','DAL')===null, 'nobody fits and the team has no Hunter: no guess');
+app.setPlayers({'GM':{name:'Gardner Minshew II', pos:'QB', team:'KC', active:true}, 'TH':{name:'Travis Hunter', pos:'WR', team:'JAX', active:true}});
+chk(app.resolvePlayerIdLoose('G. Minshew','QB','KC')==='GM', 'a suffix is not a surname: "G. Minshew" finds Gardner Minshew II');
+app.setTeam('');
+
+console.log('=== the chat: a surname is not a suffix ===');
+app.setBoard([{name:'James Cook III', pos:'RB', team:'BUF'},{name:'Brady Cook', pos:'QB', team:'NYJ'},{name:'Kenneth Walker III', pos:'RB', team:'SEA'},{name:'Chase Brown', pos:'RB', team:'CIN'}]);
+const named=(t)=>app.tcChatGroundPlayers(t).map(p=>p.name);
+chk(named('should i start cook this week').length===0, '"cook" is two players (James Cook III and Brady Cook): the chat does not pick Brady');
+chk(named('is walker a buy').join()==='Kenneth Walker III', '"walker" finds Kenneth Walker III');
+chk(named('thoughts on james cook iii').join()==='James Cook III' && named('brown or bust').join()==='Chase Brown', 'full names and unique surnames still work');
+app.setBoard(null);
 
 console.log(`\nRESULT: ${pass}/${total} ${pass===total?'ALL PASS':'SOME FAILED'}`);
 process.exit(pass===total?0:1);
